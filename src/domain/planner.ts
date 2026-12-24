@@ -84,7 +84,7 @@ export function buildPlan(input: PlannerInput): PlanResult {
         id,
         relativePath,
         direction: "outbound",
-        action: comparison.status === "add" ? "add" : "update",
+        action: comparison.status,
         reason: comparison.reason,
         bytes,
         requiresApproval: true,

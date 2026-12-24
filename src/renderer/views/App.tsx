@@ -104,12 +104,11 @@ export default function App() {
       .catch((error: unknown) =>
         setMessage(error instanceof Error ? error.message : "Unable to load local state."),
       );
-    void refreshVolumes();
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => setTheme(media.matches ? "dark" : "light");
     apply();
     media.addEventListener("change", apply);
-    const volumeTimer = window.setInterval(() => void refreshVolumes(), 5000);
+    const volumeTimer = window.setInterval(() => void refreshVolumes(false), 5000);
     return () => {
       media.removeEventListener("change", apply);
       window.clearInterval(volumeTimer);
@@ -315,15 +314,13 @@ export default function App() {
     }
   }, [selectedVolume, visibleVolumes]);
 
-  async function refreshVolumes() {
+  async function refreshVolumes(refresh = true) {
     try {
-      const volumes = await window.rocksync.listVolumes();
+      const volumes = await window.rocksync.listVolumes(refresh);
       setSnapshot((current) => ({ ...current, volumes }));
       setSelectedVolume((current) => {
         if (!current) return undefined;
-        return getVisibleVolumes(volumes, snapshot.library?.rootPath, showReadOnlyVolumes).find(
-          (volume) => volume.id === current.id,
-        );
+        return volumes.find((volume) => volume.id === current.id);
       });
     } catch {
       setMessage("Mounted-volume discovery is unavailable on this host.");
@@ -565,7 +562,7 @@ export default function App() {
     setReviewedOperationIds(
       new Set(
         nextPlan.operations
-          .filter((operation) => operation.direction === "outbound")
+          .filter((operation) => operation.direction === "outbound" && operation.action === "add")
           .map((operation) => operation.id),
       ),
     );
@@ -615,6 +612,7 @@ export default function App() {
       setPlan(approved);
       setMessage("Selection approved. You can synchronise whenever you are ready.");
     } catch (error: unknown) {
+      setReviewOpen(false);
       setMessage(error instanceof Error ? error.message : "Unable to approve this plan.");
     } finally {
       setBusy(false);
@@ -745,8 +743,22 @@ export default function App() {
     }
   }
 
+  async function cancelPlanning() {
+    setMessage("Stopping the file checks…");
+    try {
+      await window.rocksync.cancelPlanning();
+    } catch (error) {
+      setMessage(displayError(error, "Unable to stop the file checks."));
+    }
+  }
+
   const approved = Boolean(
-    plan && !plan.blocked && plan.operations.some((operation) => operation.approved),
+    plan &&
+    !plan.blocked &&
+    reviewedOperationIds.size > 0 &&
+    plan.operations.every(
+      (operation) => Boolean(operation.approved) === reviewedOperationIds.has(operation.id),
+    ),
   );
   const operationGroups = useMemo(() => {
     const groups = new Map<string, SyncPlan["operations"]>();
@@ -1025,12 +1037,11 @@ export default function App() {
         </button>
       </footer>
       {planning && (
-        <Modal titleId="planning-title">
+        <Modal titleId="planning-title" onDismiss={() => void cancelPlanning()}>
           <section className="planningPanel">
             <h2 id="planning-title">Preparing synchronisation review</h2>
-            <p>{message}</p>
             <div className="planningProgress" role="status">
-              {planProgress ? describePlanProgress(planProgress) : "Starting the read-only checks…"}
+              {message}
             </div>
             <div className="planningTrack" aria-hidden="true">
               <span
@@ -1043,9 +1054,11 @@ export default function App() {
               />
             </div>
             <small>
-              RockSync is reading the library and device without changing either. The review will
-              appear as soon as these checks finish.
+              RockSync is reading the library and device. No files will change during these checks.
             </small>
+            <button type="button" onClick={() => void cancelPlanning()}>
+              Cancel
+            </button>
           </section>
         </Modal>
       )}
@@ -1218,23 +1231,28 @@ export default function App() {
                               return next;
                             })
                           }
-                          disabled={Boolean(operation.approved)}
+                          disabled={busy || plan.blocked}
                         />
                         <span className="operationType">
-                          {operation.direction === "outbound"
-                            ? "Add to device"
-                            : operation.direction === "inbound"
-                              ? "Import to library"
-                              : operation.action === "remove"
-                                ? "Remove from device"
-                                : "Adopt"}
+                          {
+                            {
+                              add: "Add to device",
+                              update: "Replace on device",
+                              restore: "Restore to device",
+                              import: "Import to library",
+                              remove: "Remove from device",
+                              adopt: "Adopt",
+                            }[operation.action]
+                          }
                         </span>
                         <span className="operationPath">
                           {operation.relativePath}
                           <small>{operation.reason}</small>
                         </span>
                         <span className="operationBytes">{formatBytes(operation.bytes)}</span>
-                        {operation.approved && <span className="operationApproved">Approved</span>}
+                        {approved && operation.approved && (
+                          <span className="operationApproved">Approved</span>
+                        )}
                       </label>
                     ))}
                   </div>
@@ -1250,7 +1268,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void approvePlan()}
-                disabled={busy || plan.blocked || plan.operations.length === 0}
+                disabled={busy || plan.blocked || !reviewedOperationIds.size || approved}
               >
                 Continue with selected
               </button>

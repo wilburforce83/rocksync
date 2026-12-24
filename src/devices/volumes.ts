@@ -54,6 +54,7 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
   const drives = await list();
   const volumes: MountedVolume[] = [];
   for (const drive of drives) {
+    if (drive.isSystem) continue;
     for (const mountpoint of drive.mountpoints) {
       const mountPath = path.resolve(mountpoint.path);
       const identity = await identifyMountedVolume(mountPath, drive.devicePath ?? drive.device);
@@ -87,5 +88,5 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
       });
     }
   }
-  return deduplicateMountedVolumes(volumes.filter((volume) => !volume.isSystem));
+  return deduplicateMountedVolumes(volumes);
 }

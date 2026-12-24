@@ -6,7 +6,7 @@ const api: RockSyncApi = {
   getSnapshot: () => ipcRenderer.invoke("app:get-snapshot"),
   chooseLibrary: () => ipcRenderer.invoke("library:choose"),
   scanLibrary: () => ipcRenderer.invoke("library:scan"),
-  listVolumes: () => ipcRenderer.invoke("device:list-volumes"),
+  listVolumes: (refresh = true) => ipcRenderer.invoke("device:list-volumes", refresh),
   scanDevice: (profileId: string, volumeId: string) =>
     ipcRenderer.invoke("device:scan", profileId, volumeId),
   chooseDeviceMusicDirectory: (volumeId: string) =>
@@ -27,6 +27,7 @@ const api: RockSyncApi = {
     ipcRenderer.invoke("plan:review", planId, operationIds),
   executePlan: (planId: string) => ipcRenderer.invoke("plan:execute", planId),
   cancelPlan: (planId: string) => ipcRenderer.invoke("plan:cancel", planId),
+  cancelPlanning: () => ipcRenderer.invoke("plan:cancel-build"),
   onSyncProgress: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: unknown) => {
       if (progress && typeof progress === "object")

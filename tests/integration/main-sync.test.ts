@@ -15,6 +15,7 @@ const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const app = new EventEmitter();
 const list = vi.fn<() => Promise<MountedVolume[]>>();
 const loaded = vi.fn();
+const quit = vi.fn(() => app.emit("before-quit", { preventDefault: vi.fn() }));
 let root: string;
 
 vi.mock("electron-squirrel-startup", () => ({ default: false }));
@@ -26,7 +27,7 @@ vi.mock("electron", () => ({
   app: Object.assign(app, {
     getPath: () => root,
     whenReady: () => Promise.resolve(),
-    quit: vi.fn(() => app.emit("before-quit", { preventDefault: vi.fn() })),
+    quit,
   }),
   ipcMain: {
     handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
@@ -142,6 +143,10 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await fs.writeFile(markerPath, marker);
   expect(await cleanup()).toMatchObject({ remainingJobs: 0, cleanedOperations: 88 });
   expect(await inspect()).toEqual([]);
+  const cancelled = build();
+  await invoke("plan:cancel-build");
+  await expect(cancelled).rejects.toThrow(/cancelled/i);
+  expect(await inspect()).toEqual([]);
   const plan = await build();
   expect(plan.operations.map((op) => op.relativePath)).toEqual(["87.flac"]);
   await invoke("plan:review", plan.id, [plan.operations[0].id]);
@@ -153,4 +158,40 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   expect(await build()).toMatchObject({ blocked: false, operations: [] });
   expect(await fs.readdir(library)).toHaveLength(88);
   expect(await fs.readdir(device)).toHaveLength(89);
+  await fs.unlink(path.join(device, "87.flac"));
+  const restore = await build();
+  expect(restore.operations.map((op) => op.action)).toEqual(["restore"]);
+  await invoke("plan:review", restore.id, [restore.operations[0].id]);
+  expect(await invoke("plan:execute", restore.id)).toMatchObject({
+    state: "completed",
+    completedOperations: 1,
+  });
+  expect(await fs.readFile(path.join(device, "87.flac"), "utf8")).toBe("fixture-87");
+  await fs.writeFile(path.join(device, "87.flac"), "device changed independently");
+  const blocked = await build();
+  expect(blocked.blocked).toBe(true);
+  expect(blocked.blockReasons[0]).toMatch(/changed/);
+  await expect(invoke("plan:execute", blocked.id)).rejects.toThrow(/approved/);
+  expect(await inspect()).toEqual([]);
+
+  // A native drive worker must never call back into a torn-down Node environment.
+  list.mockClear();
+  let finishDiscovery!: (volumes: MountedVolume[]) => void;
+  list.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishDiscovery = resolve;
+    }),
+  );
+  const discovery = invoke("device:list-volumes", true);
+  const other = invoke("device:list-volumes", true);
+  await invoke("device:list-volumes", false);
+  expect(list).toHaveBeenCalledOnce();
+  const preventDefault = vi.fn();
+  app.emit("before-quit", { preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(quit).not.toHaveBeenCalled();
+  finishDiscovery([]);
+  await Promise.all([discovery, other]);
+  await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+  await expect(invoke("device:list-volumes", true)).rejects.toThrow(/closing/);
 });

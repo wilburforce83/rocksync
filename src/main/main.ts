@@ -70,6 +70,44 @@ let databaseClosed = false;
 let volumePollTimer: NodeJS.Timeout | undefined;
 let mainWindow: BrowserWindow | undefined;
 let lastAutomaticSyncStatusKey = "";
+const shutdown = new AbortController();
+const pending = new Set<Promise<unknown>>();
+let discovery: Promise<MountedVolume[]> | undefined;
+let lastMounts: string | undefined;
+let manualPlanning: AbortController | undefined;
+
+function track<T>(task: Promise<T>): Promise<T> {
+  pending.add(task);
+  return task.finally(() => pending.delete(task));
+}
+
+function handle(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (isShuttingDown) throw new Error("RockSync is closing.");
+    const result = handler(event, ...args);
+    return result instanceof Promise ? track(result) : result;
+  });
+}
+
+function requestAutoSync(): void {
+  if (!isShuttingDown)
+    void track(runAutoSync()).catch((error) => {
+      reportAutomaticSync(
+        "failed",
+        error instanceof Error ? error.message : "Automatic sync failed.",
+      );
+    });
+}
+
+function sendToWindow(channel: string, value: unknown): void {
+  if (
+    !isShuttingDown &&
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    !mainWindow.webContents.isDestroyed()
+  )
+    mainWindow.webContents.send(channel, value);
+}
 
 function reportAutomaticSync(state: AutomaticSyncState, message: string, profileId?: string): void {
   const key = `${state}:${profileId ?? ""}:${message}`;
@@ -81,7 +119,7 @@ function reportAutomaticSync(state: AutomaticSyncState, message: string, profile
     message,
     updatedAtMs: Date.now(),
   };
-  mainWindow?.webContents.send("sync:auto-status", status);
+  sendToWindow("sync:auto-status", status);
 }
 
 function reportPlanProgress(
@@ -90,7 +128,7 @@ function reportPlanProgress(
   total: number,
   relativePath?: string,
 ): void {
-  mainWindow?.webContents.send("plan:progress", { phase, completed, total, relativePath });
+  sendToWindow("plan:progress", { phase, completed, total, relativePath });
 }
 
 async function listVolumesSafely(): Promise<MountedVolume[] | undefined> {
@@ -101,12 +139,30 @@ async function listVolumesSafely(): Promise<MountedVolume[] | undefined> {
   }
 }
 
-async function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]> {
-  if (isShuttingDown) return currentVolumes;
-  const discovered = await listVolumesSafely();
-  if (discovered) currentVolumes = preserveConfidentVolumeIdentities(currentVolumes, discovered);
-  if (triggerAutoSync && !isShuttingDown) void runAutoSync();
-  return currentVolumes;
+function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]> {
+  if (isShuttingDown) return Promise.resolve(currentVolumes);
+  if (discovery) return discovery;
+  discovery = track(
+    listVolumesSafely().then((discovered) => {
+      if (!discovered || isShuttingDown) return currentVolumes;
+      currentVolumes = preserveConfidentVolumeIdentities(currentVolumes, discovered);
+      // Free space changes during every copy. Only a mount/identity change should
+      // start another automatic comparison. Scan and selection changes trigger their own.
+      const mounts = JSON.stringify(
+        currentVolumes
+          .map((v) => JSON.stringify([v.id, v.identityConfidence, v.isReadOnly, v.isRemovable]))
+          .sort(),
+      );
+      if (triggerAutoSync && mounts !== lastMounts) {
+        lastMounts = mounts;
+        requestAutoSync();
+      }
+      return currentVolumes;
+    }),
+  ).finally(() => {
+    discovery = undefined;
+  });
+  return discovery;
 }
 
 function rootsOverlap(first: string, second: string): boolean {
@@ -329,7 +385,10 @@ function assertKnownProfile(profileId: string): void {
 async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
   const library = database.getLibrary();
   if (!library) return undefined;
-  const result = await scanDirectory(library.rootPath, { rootKind: "library" });
+  const result = await scanDirectory(library.rootPath, {
+    rootKind: "library",
+    signal: shutdown.signal,
+  });
   currentScan = result;
   database.upsertLibrary({
     ...library,
@@ -346,6 +405,7 @@ async function hashScanFiles(
   scan: ScanResult,
   pathsToHash?: ReadonlySet<string>,
   onProgress?: (progress: { completed: number; total: number; relativePath: string }) => void,
+  signal = shutdown.signal,
 ): Promise<Map<string, FileEvidence>> {
   if (!scan.complete) throw new Error("A complete scan is required before a plan can be built.");
   const files = new Map<string, FileEvidence>();
@@ -354,7 +414,17 @@ async function hashScanFiles(
   );
   const total = hashableEntries.length;
   let completed = 0;
+  let lastReport = 0;
+  const report = (relativePath: string) => {
+    completed++;
+    const now = Date.now();
+    if (completed === total || now - lastReport >= 100) {
+      lastReport = now;
+      onProgress?.({ completed, total, relativePath });
+    }
+  };
   for (const entry of scan.entries) {
+    signal.throwIfAborted();
     if (entry.kind !== "file") continue;
     if (pathsToHash && !pathsToHash.has(entry.relativePath)) {
       files.set(entry.relativePath, { ...entry });
@@ -370,11 +440,10 @@ async function hashScanFiles(
       cached.changedAtMs === entry.changedAtMs
     ) {
       files.set(entry.relativePath, { ...entry, sha256: cached.sha256 });
-      completed += 1;
-      onProgress?.({ completed, total, relativePath: entry.relativePath });
+      report(entry.relativePath);
       continue;
     }
-    const sha256 = await sha256File(filePath);
+    const sha256 = await sha256File(filePath, signal);
     fileHashCache.set(cacheKey, {
       bytes: entry.bytes,
       modifiedAtMs: entry.modifiedAtMs,
@@ -382,19 +451,28 @@ async function hashScanFiles(
       sha256,
     });
     files.set(entry.relativePath, { ...entry, sha256 });
-    completed += 1;
-    onProgress?.({ completed, total, relativePath: entry.relativePath });
+    report(entry.relativePath);
   }
   return files;
 }
 
-async function assertFreshPlanEvidence(plan: SyncPlan): Promise<void> {
+async function assertFreshPlanEvidence(plan: SyncPlan, signal: AbortSignal): Promise<void> {
   if (!plan.libraryEvidenceHash || !plan.deviceEvidenceHash)
     throw new Error("The plan has no complete evidence fingerprint; build a fresh plan.");
-  const libraryScan = await scanDirectory(plan.libraryRoot, { rootKind: "library" });
-  const deviceScan = await scanDirectory(plan.deviceMusicRoot, { rootKind: "device" });
-  const deviceFiles = await hashScanFiles(plan.deviceMusicRoot, deviceScan, undefined, (progress) =>
-    reportPlanProgress("hashing-device", progress.completed, progress.total, progress.relativePath),
+  const libraryScan = await scanDirectory(plan.libraryRoot, { rootKind: "library", signal });
+  const deviceScan = await scanDirectory(plan.deviceMusicRoot, { rootKind: "device", signal });
+  const deviceFiles = await hashScanFiles(
+    plan.deviceMusicRoot,
+    deviceScan,
+    undefined,
+    (progress) =>
+      reportPlanProgress(
+        "hashing-device",
+        progress.completed,
+        progress.total,
+        progress.relativePath,
+      ),
+    signal,
   );
   const libraryFiles = await hashScanFiles(
     plan.libraryRoot,
@@ -407,6 +485,7 @@ async function assertFreshPlanEvidence(plan: SyncPlan): Promise<void> {
         progress.total,
         progress.relativePath,
       ),
+    signal,
   );
   if (hashEvidence(libraryFiles) !== plan.libraryEvidenceHash)
     throw new Error("The library changed after review; build a fresh plan.");
@@ -437,6 +516,7 @@ function getMountedProfile(
 async function buildPlanForDevice(
   profileId: string,
   volumeId: string,
+  signal = shutdown.signal,
 ): Promise<SyncPlan | undefined> {
   if (recovering || database.hasRecoveryJobs(profileId))
     throw new Error("Resolve the interrupted sync before preparing another transfer.");
@@ -451,16 +531,29 @@ async function buildPlanForDevice(
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; writes are disabled.");
   reportPlanProgress("scanning-device", 0, 1);
-  const deviceScan = await scanDirectory(musicRoot, { rootKind: "device" });
+  const deviceScan = await scanDirectory(musicRoot, { rootKind: "device", signal });
   reportPlanProgress("scanning-device", 1, 1);
-  const deviceFiles = await hashScanFiles(musicRoot, deviceScan, undefined, (progress) =>
-    reportPlanProgress("hashing-device", progress.completed, progress.total, progress.relativePath),
+  const deviceFiles = await hashScanFiles(
+    musicRoot,
+    deviceScan,
+    undefined,
+    (progress) =>
+      reportPlanProgress(
+        "hashing-device",
+        progress.completed,
+        progress.total,
+        progress.relativePath,
+      ),
+    signal,
   );
   const libraryPaths = new Set(
     currentScan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.relativePath),
   );
+  const managedEntries = database.getManagedEntries(profileId);
   const libraryHashPaths = new Set(
-    [...deviceFiles.keys()].filter((relativePath) => libraryPaths.has(relativePath)),
+    [...deviceFiles.keys(), ...managedEntries.map((entry) => entry.relativePath)].filter(
+      (relativePath) => libraryPaths.has(relativePath),
+    ),
   );
   reportPlanProgress("hashing-library", 0, libraryHashPaths.size);
   const libraryFiles = await hashScanFiles(
@@ -474,8 +567,8 @@ async function buildPlanForDevice(
         progress.total,
         progress.relativePath,
       ),
+    signal,
   );
-  const managedEntries = database.getManagedEntries(profileId);
   const managed = new Set(managedEntries.map((entry) => entry.relativePath));
   const baseline = new Map<string, FileEvidence>(
     managedEntries.map((entry) => [
@@ -572,6 +665,7 @@ async function buildPlanForDevice(
   capacity.masterReserveBytes = masterCapacity.reserveBytes;
   capacity.masterMeasured = masterCapacity.measured;
   const capacityResult = calculateCapacity(capacity, operations);
+  signal.throwIfAborted();
   const plan = createImmutablePlan({
     id: newId(),
     profileId,
@@ -580,12 +674,21 @@ async function buildPlanForDevice(
     libraryScanGeneration: currentScan.generationId,
     deviceScanGeneration: deviceScan.generationId,
     operations,
-    blocked: !capacityResult.fits,
-    blockReasons: capacityResult.reason ? [capacityResult.reason] : [],
+    blocked: domainResult.blocked || !capacityResult.fits,
+    blockReasons: [
+      ...domainResult.blockReasons,
+      ...(capacityResult.reason ? [capacityResult.reason] : []),
+    ],
     capacity: capacityResult,
     libraryEvidenceHash: hashEvidence(libraryFiles),
     deviceEvidenceHash: hashEvidence(deviceFiles),
   });
+  for (const stored of plans.values()) {
+    if (stored.profileId === profileId && !activeControllers.has(stored.id)) {
+      plans.delete(stored.id);
+      planLibraryHashPaths.delete(stored.id);
+    }
+  }
   plans.set(plan.id, plan);
   planLibraryHashPaths.set(plan.id, libraryHashPaths);
   return plan;
@@ -602,7 +705,12 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
     throw new Error(
       "This device is already synchronising. RockSync will continue the current transfer; try again when it finishes.",
     );
+  if (isShuttingDown || plan.blocked || !plan.operations.some((op) => op.approved))
+    throw new Error("A valid plan with approved changes is required.");
   activeSyncProfiles.add(profile.id);
+  const controller = new AbortController();
+  activeControllers.set(plan.id, controller);
+  const byPath = new Map(plan.operations.map((op) => [op.relativePath, op]));
   try {
     const matchingVolumes = currentVolumes.filter(
       (item) =>
@@ -630,11 +738,10 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       currentScan.generationId !== plan.libraryScanGeneration
     )
       throw new Error("The library scan is stale; scan again and review a fresh plan.");
-    await assertFreshPlanEvidence(plan);
+    await assertFreshPlanEvidence(plan, controller.signal);
     const capacity = await readCapacity(musicRoot);
     const journal = new SqliteJournal(database);
-    const controller = new AbortController();
-    activeControllers.set(plan.id, controller);
+    controller.signal.throwIfAborted();
     database.startSyncJob(plan);
     try {
       const result = await executeSyncPlan({
@@ -667,8 +774,8 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
             bytes,
             sha256,
           };
-          mainWindow?.webContents.send("sync:progress", progress);
-          const operation = plan.operations.find((item) => item.relativePath === relativePath);
+          sendToWindow("sync:progress", progress);
+          const operation = byPath.get(relativePath);
           if (!operation) return;
           const verifiedSourceSha256 = operation.sourceSha256 ?? sha256;
           if (
@@ -679,7 +786,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
               profileId: plan.profileId,
               relativePath,
               sourceSha256: verifiedSourceSha256,
-              deviceSha256: operation.expectedDestinationSha256 ?? verifiedSourceSha256,
+              deviceSha256: verifiedSourceSha256,
               bytes: bytes || operation.bytes,
               verifiedAtMs: Date.now(),
             });
@@ -693,11 +800,12 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
     } catch (error) {
       database.finishSyncJob(plan.id, "failed");
       throw error;
-    } finally {
-      activeControllers.delete(plan.id);
     }
   } finally {
+    activeControllers.delete(plan.id);
     activeSyncProfiles.delete(profile.id);
+    plans.delete(plan.id);
+    planLibraryHashPaths.delete(plan.id);
   }
 }
 
@@ -705,6 +813,8 @@ async function runAutoSync(): Promise<void> {
   if (
     isShuttingDown ||
     autoSyncRunning ||
+    manualPlanning ||
+    recovering ||
     !database ||
     databaseClosed ||
     database.getBooleanSetting("automatic_sync_paused")
@@ -713,6 +823,7 @@ async function runAutoSync(): Promise<void> {
   autoSyncRunning = true;
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
+      if (isShuttingDown) return;
       if (activeSyncProfiles.has(profile.id)) continue;
       if (recovering || database.hasRecoveryJobs(profile.id)) {
         reportAutomaticSync(
@@ -759,6 +870,16 @@ async function runAutoSync(): Promise<void> {
             "Automatic sync is waiting for a complete library scan.",
             profile.id,
           );
+          continue;
+        }
+        if (isShuttingDown) return;
+        if (
+          database.getBooleanSetting("automatic_sync_paused") ||
+          !database
+            .getDeviceProfiles()
+            .some((item) => item.id === profile.id && item.autoSyncEnabled)
+        ) {
+          reportAutomaticSync("waiting", "Automatic sync is paused.", profile.id);
           continue;
         }
         if (!isSafeAutomaticAddPlan(plan)) {
@@ -830,7 +951,7 @@ async function chooseLibrary(): Promise<{
   const library: LibraryRecord = { id: "primary-library", rootPath: selected };
   database.upsertLibrary(library);
   currentScan = await scanCurrentLibrary();
-  void runAutoSync();
+  requestAutoSync();
   return { library: database.getLibrary(), scan: currentScan, cancelled: false };
 }
 
@@ -867,7 +988,17 @@ function createWindow(): BrowserWindow {
   return mainWindow;
 }
 
-app.whenReady().then(async () => {
+app
+  .whenReady()
+  .then(() => track(asyncStartup()))
+  .catch((error) => {
+    if (!isShuttingDown) {
+      console.error("RockSync startup failed", error);
+      app.quit();
+    }
+  });
+
+async function asyncStartup() {
   database = new AppDatabase(path.join(app.getPath("userData"), "rocksync.sqlite"));
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
@@ -883,46 +1014,57 @@ app.whenReady().then(async () => {
   await scanCurrentLibrary().catch(() => undefined);
   database.markInterruptedJobs();
   await refreshMountedVolumes(false);
+  if (isShuttingDown) return;
   volumePollTimer = setInterval(() => void refreshMountedVolumes(), 5000);
   mainWindow = createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow();
   });
-});
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (databaseClosed) return;
+  const firstAttempt = !isShuttingDown;
   isShuttingDown = true;
   if (volumePollTimer) clearInterval(volumePollTimer);
-  if (!databaseClosed) {
-    databaseClosed = true;
-    database?.close();
+  shutdown.abort();
+  manualPlanning?.abort();
+  for (const controller of activeControllers.values()) controller.abort();
+  // Keep Node and SQLite alive until the native drive worker has returned and
+  // cancelled transfers have recorded their final journal state.
+  if (pending.size) {
+    event.preventDefault();
+    if (firstAttempt) void Promise.allSettled(pending).then(() => app.quit());
+    return;
   }
+  databaseClosed = true;
+  database?.close();
 });
 
-ipcMain.handle("app:get-snapshot", (event) => {
+handle("app:get-snapshot", (event) => {
   assertTrustedSender(event);
   return getSnapshot();
 });
-ipcMain.handle("library:choose", (event) => {
+handle("library:choose", (event) => {
   assertTrustedSender(event);
   return chooseLibrary();
 });
-ipcMain.handle("library:scan", (event) => {
+handle("library:scan", (event) => {
   assertTrustedSender(event);
   return scanCurrentLibrary().then((scan) => {
-    if (scan) void runAutoSync();
+    if (scan) requestAutoSync();
     return scan;
   });
 });
-ipcMain.handle("device:list-volumes", async (event) => {
+handle("device:list-volumes", async (event, refresh: unknown) => {
   assertTrustedSender(event);
-  return refreshMountedVolumes();
+  return refresh === false ? currentVolumes : refreshMountedVolumes();
 });
-ipcMain.handle("device:scan", async (event, profileId: unknown, volumeId: unknown) => {
+handle("device:scan", async (event, profileId: unknown, volumeId: unknown) => {
   assertTrustedSender(event);
   if (typeof profileId !== "string" || typeof volumeId !== "string")
     throw new Error("Invalid device scan scope.");
@@ -937,7 +1079,7 @@ ipcMain.handle("device:scan", async (event, profileId: unknown, volumeId: unknow
   database.saveScanCache(`device:${profile.id}`, result);
   return result;
 });
-ipcMain.handle("device:choose-music-directory", async (event, volumeId: unknown) => {
+handle("device:choose-music-directory", async (event, volumeId: unknown) => {
   assertTrustedSender(event);
   if (typeof volumeId !== "string") throw new Error("Invalid volume.");
   const volume = currentVolumes.find((item) => item.id === volumeId);
@@ -954,7 +1096,7 @@ ipcMain.handle("device:choose-music-directory", async (event, volumeId: unknown)
     throw new Error("Choose a directory on or below the selected volume.");
   return { cancelled: false, relativePath: relative.split(path.sep).join("/") };
 });
-ipcMain.handle("device:register", async (event, input: unknown) => {
+handle("device:register", async (event, input: unknown) => {
   assertTrustedSender(event);
   if (!input || typeof input !== "object") throw new Error("Invalid device registration.");
   const value = input as {
@@ -993,7 +1135,7 @@ ipcMain.handle("device:register", async (event, input: unknown) => {
   database.upsertDeviceProfile(profile);
   return profile;
 });
-ipcMain.handle("device:set-auto-sync", (event, profileId: unknown, enabled: unknown) => {
+handle("device:set-auto-sync", (event, profileId: unknown, enabled: unknown) => {
   assertTrustedSender(event);
   if (typeof profileId !== "string" || typeof enabled !== "boolean")
     throw new Error("Invalid automatic sync setting.");
@@ -1007,10 +1149,10 @@ ipcMain.handle("device:set-auto-sync", (event, profileId: unknown, enabled: unkn
   )
     throw new Error("Automatic sync is disabled for fixed volumes; use explicit review instead.");
   database.upsertDeviceProfile({ ...profile, autoSyncEnabled: enabled });
-  if (enabled) void runAutoSync();
+  if (enabled) requestAutoSync();
   return database.getDeviceProfiles().find((item) => item.id === profileId);
 });
-ipcMain.handle("device:rename-profile", (event, profileId: unknown, label: unknown) => {
+handle("device:rename-profile", (event, profileId: unknown, label: unknown) => {
   assertTrustedSender(event);
   if (typeof profileId !== "string" || typeof label !== "string")
     throw new Error("Invalid device profile name.");
@@ -1021,14 +1163,14 @@ ipcMain.handle("device:rename-profile", (event, profileId: unknown, label: unkno
   if (!profile) throw new Error("The device profile is not registered.");
   return profile;
 });
-ipcMain.handle("settings:set-auto-sync-paused", (event, paused: unknown) => {
+handle("settings:set-auto-sync-paused", (event, paused: unknown) => {
   assertTrustedSender(event);
   if (typeof paused !== "boolean") throw new Error("Invalid automatic sync pause setting.");
   database.setBooleanSetting("automatic_sync_paused", paused);
-  if (!paused) void runAutoSync();
+  if (!paused) requestAutoSync();
   return paused;
 });
-ipcMain.handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
+handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
   assertTrustedSender(event);
   if (!Array.isArray(rules) || rules.some((rule) => !rule || typeof rule !== "object"))
     throw new Error("Invalid selection rules.");
@@ -1057,23 +1199,32 @@ ipcMain.handle("selection:set-rules", (event, rules: unknown, profileId: unknown
     }
   });
   database.replaceSelectionRules(safeRules, safeProfileId);
-  void runAutoSync();
+  requestAutoSync();
   return database.getSelectionRules(safeProfileId);
 });
-ipcMain.handle("selection:get-rules", (event, profileId: unknown) => {
+handle("selection:get-rules", (event, profileId: unknown) => {
   assertTrustedSender(event);
   if (typeof profileId !== "string" || profileId.length === 0) throw new Error("Invalid profile.");
   assertKnownProfile(profileId);
   return database.getSelectionRules(profileId);
 });
-ipcMain.handle("plan:build", (event, profileId: unknown, volumeId: unknown) => {
+handle("plan:build", (event, profileId: unknown, volumeId: unknown) => {
   assertTrustedSender(event);
   if (typeof profileId !== "string" || typeof volumeId !== "string")
     throw new Error("Invalid plan scope.");
   assertKnownProfile(profileId);
-  return buildPlanForDevice(profileId, volumeId);
+  if (manualPlanning || autoSyncRunning || activeSyncProfiles.size)
+    throw new Error("Wait for the current sync check to finish.");
+  manualPlanning = new AbortController();
+  return buildPlanForDevice(profileId, volumeId, manualPlanning.signal).finally(() => {
+    manualPlanning = undefined;
+  });
 });
-ipcMain.handle("plan:review", (event, planId: unknown, operationIds: unknown) => {
+handle("plan:cancel-build", (event) => {
+  assertTrustedSender(event);
+  manualPlanning?.abort(new Error("Review cancelled. No files were changed."));
+});
+handle("plan:review", (event, planId: unknown, operationIds: unknown) => {
   assertTrustedSender(event);
   if (
     typeof planId !== "string" ||
@@ -1084,7 +1235,8 @@ ipcMain.handle("plan:review", (event, planId: unknown, operationIds: unknown) =>
   const plan = plans.get(planId);
   if (!plan) throw new Error("The plan has expired; build a fresh plan.");
   const approved = new Set(operationIds as string[]);
-  if ([...approved].some((id) => !plan.operations.some((operation) => operation.id === id)))
+  const knownIds = new Set(plan.operations.map((op) => op.id));
+  if ([...approved].some((id) => !knownIds.has(id)))
     throw new Error("The review contains an operation that is not in the plan.");
   const reviewed = createImmutablePlan({
     id: plan.id,
@@ -1106,41 +1258,41 @@ ipcMain.handle("plan:review", (event, planId: unknown, operationIds: unknown) =>
   plans.set(reviewed.id, reviewed);
   return reviewed;
 });
-ipcMain.handle("plan:execute", (event, planId: unknown) => {
+handle("plan:execute", (event, planId: unknown) => {
   assertTrustedSender(event);
   if (typeof planId !== "string") throw new Error("Invalid plan.");
   return executeStoredPlan(planId);
 });
-ipcMain.handle("plan:cancel", (event, planId: unknown) => {
+handle("plan:cancel", (event, planId: unknown) => {
   assertTrustedSender(event);
   if (typeof planId !== "string") throw new Error("Invalid plan.");
   activeControllers.get(planId)?.abort();
 });
-ipcMain.handle("settings:set-theme", (event, theme: unknown) => {
+handle("settings:set-theme", (event, theme: unknown) => {
   assertTrustedSender(event);
   if (!["light", "dark", "system"].includes(String(theme))) throw new Error("Invalid theme.");
 });
-ipcMain.handle("recovery:list", async (event) => {
+handle("recovery:list", async (event) => {
   assertTrustedSender(event);
   return getRecoveryDetails();
 });
-ipcMain.handle("recovery:restore", async (event, jobId: unknown, operationId: unknown) => {
+handle("recovery:restore", async (event, jobId: unknown, operationId: unknown) => {
   assertTrustedSender(event);
   if (typeof jobId !== "string" || typeof operationId !== "string")
     throw new Error("Invalid recovery operation.");
   return runRecovery(() => withRecoveryContext(jobId, operationId, "restore"));
 });
-ipcMain.handle("recovery:cleanup", async (event, jobId: unknown, operationId: unknown) => {
+handle("recovery:cleanup", async (event, jobId: unknown, operationId: unknown) => {
   assertTrustedSender(event);
   if (typeof jobId !== "string" || typeof operationId !== "string")
     throw new Error("Invalid recovery operation.");
   return runRecovery(() => withRecoveryContext(jobId, operationId, "cleanup"));
 });
-ipcMain.handle("recovery:cleanup-all", async (event) => {
+handle("recovery:cleanup-all", async (event) => {
   assertTrustedSender(event);
   return runRecovery(cleanupAllRecovery);
 });
-ipcMain.handle("recovery:export-log", async (event, jobId: unknown) => {
+handle("recovery:export-log", async (event, jobId: unknown) => {
   assertTrustedSender(event);
   if (typeof jobId !== "string") throw new Error("Invalid recovery job.");
   const detail = getRecoveryDetails().find((item) => item.job.jobId === jobId);
@@ -1171,7 +1323,7 @@ ipcMain.handle("recovery:export-log", async (event, jobId: unknown) => {
   await fs.writeFile(result.filePath, contents, { encoding: "utf8", flag: "wx" });
   return { path: result.filePath, contents };
 });
-ipcMain.handle("shell:show-path", (event, value: unknown) => {
+handle("shell:show-path", (event, value: unknown) => {
   assertTrustedSender(event);
   if (typeof value !== "string") throw new Error("Invalid path.");
   const knownRoots = [

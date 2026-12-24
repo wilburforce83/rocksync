@@ -18,7 +18,7 @@ export interface RockSyncApi {
   getSnapshot(): Promise<AppSnapshot>;
   chooseLibrary(): Promise<{ library?: LibraryRecord; scan?: ScanResult; cancelled: boolean }>;
   scanLibrary(): Promise<ScanResult | undefined>;
-  listVolumes(): Promise<MountedVolume[]>;
+  listVolumes(refresh?: boolean): Promise<MountedVolume[]>;
   scanDevice(profileId: string, volumeId: string): Promise<ScanResult>;
   chooseDeviceMusicDirectory(
     volumeId: string,
@@ -37,6 +37,7 @@ export interface RockSyncApi {
   reviewPlan(planId: string, operationIds: string[]): Promise<SyncPlan>;
   executePlan(planId: string): Promise<ExecutionReport>;
   cancelPlan(planId: string): Promise<void>;
+  cancelPlanning(): Promise<void>;
   onSyncProgress(callback: (progress: SyncProgress) => void): () => void;
   onPlanProgress(callback: (progress: PlanProgress) => void): () => void;
   onAutomaticSyncStatus(callback: (status: AutomaticSyncStatus) => void): () => void;

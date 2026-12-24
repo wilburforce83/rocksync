@@ -131,7 +131,7 @@ export interface PlanOperation {
   id: string;
   relativePath: string;
   direction: PlanDirection;
-  action: "add" | "update" | "remove" | "import" | "adopt";
+  action: "add" | "restore" | "update" | "remove" | "import" | "adopt";
   reason: string;
   bytes: bigint;
   requiresApproval: boolean;
