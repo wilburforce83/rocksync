@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import started from "electron-squirrel-startup";
 import { AppDatabase } from "../db/database";
-import { listMountedVolumes } from "../devices/volumes";
+import { listMountedVolumes, preserveConfidentVolumeIdentities } from "../devices/volumes";
 import { readDeviceMarker, registerDevice } from "../devices/registration";
 import { scanDirectory, sha256File } from "../filesystem/scan";
 import { readCapacity } from "../filesystem/space";
@@ -76,17 +76,18 @@ function reportAutomaticSync(state: AutomaticSyncState, message: string, profile
   mainWindow?.webContents.send("sync:auto-status", status);
 }
 
-async function listVolumesSafely() {
+async function listVolumesSafely(): Promise<MountedVolume[] | undefined> {
   try {
     return await listMountedVolumes();
   } catch {
-    return [];
+    return undefined;
   }
 }
 
 async function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]> {
   if (isShuttingDown) return currentVolumes;
-  currentVolumes = await listVolumesSafely();
+  const discovered = await listVolumesSafely();
+  if (discovered) currentVolumes = preserveConfidentVolumeIdentities(currentVolumes, discovered);
   if (triggerAutoSync && !isShuttingDown) void runAutoSync();
   return currentVolumes;
 }

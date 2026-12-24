@@ -23,6 +23,33 @@ export function deduplicateMountedVolumes(volumes: MountedVolume[]): MountedVolu
   return [...unique.values()];
 }
 
+function mountKey(mountPath: string): string {
+  return mountPath.replaceAll("\\", "/").replace(/\/+$/, "").toLocaleLowerCase();
+}
+
+/** Keep a previously verified identity through a transient discovery downgrade. */
+export function preserveConfidentVolumeIdentities(
+  previous: MountedVolume[],
+  discovered: MountedVolume[],
+): MountedVolume[] {
+  const previousByMount = new Map(
+    previous
+      .filter((volume) => volume.identityConfidence === "high" && volume.volumeIdentity)
+      .map((volume) => [mountKey(volume.mountPath), volume]),
+  );
+  return discovered.map((volume) => {
+    const known = previousByMount.get(mountKey(volume.mountPath));
+    if (!known || volume.identityConfidence === "high") return volume;
+    return {
+      ...volume,
+      id: known.id,
+      volumeIdentity: known.volumeIdentity,
+      identitySource: known.identitySource,
+      identityConfidence: known.identityConfidence,
+    };
+  });
+}
+
 export async function listMountedVolumes(): Promise<MountedVolume[]> {
   const drives = await list();
   const volumes: MountedVolume[] = [];

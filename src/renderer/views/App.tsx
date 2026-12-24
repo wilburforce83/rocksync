@@ -551,6 +551,7 @@ export default function App() {
       relativePath: "",
       bytes: 0n,
     });
+    setMessage("Verifying the library and device before copying…");
     try {
       const result = await window.rocksync.executePlan(executablePlan.id);
       setMessage(
