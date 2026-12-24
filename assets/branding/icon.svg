@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">RockSync transfer mark</title>
+  <desc id="desc">Two storage blocks connected by yellow and off-white transfer arrows.</desc>
+  <g fill="none" stroke-linejoin="miter">
+    <path fill="#E7BD47" stroke="#B88712" stroke-width="10" d="M96 126h228v-34l108 72-108 72v-34H96l-34 34V160z"/>
+    <path fill="#F1F1EA" stroke="#B8C0C5" stroke-width="10" d="M416 386H188v34L80 348l108-72v34h228l34-34v76z"/>
+    <path fill="#E7BD47" stroke="#B88712" stroke-width="10" d="M96 224h150l46 46v56l-46 46H96z"/>
+    <path fill="#F1F1EA" stroke="#B8C0C5" stroke-width="10" d="M416 224H266l-46 46v56l46 46h150z"/>
+    <path stroke="#14171A" stroke-width="18" d="M146 274h86M280 322h86"/>
+  </g>
+</svg>

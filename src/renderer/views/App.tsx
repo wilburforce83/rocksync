@@ -11,6 +11,7 @@ import type {
   SyncPlan,
   SyncProgress,
 } from "../../shared/types";
+import brandIconUrl from "../../../assets/branding/icon.svg";
 
 const EMPTY_SNAPSHOT: AppSnapshot = {
   rules: [],
@@ -319,10 +320,7 @@ export default function App() {
     <main className="appShell">
       <header className="appToolbar">
         <div className="brandLockup">
-          <span className="brandMark" aria-hidden="true">
-            <i />
-            <i />
-          </span>
+          <img className="brandMarkImage" src={brandIconUrl} alt="" aria-hidden="true" />
           <span>
             <strong>RockSync</strong>
             <small>Library sync for Rockbox devices</small>
@@ -352,6 +350,16 @@ export default function App() {
             aria-label="Toggle light and dark theme"
           >
             {theme === "light" ? "Dark" : "Light"}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setMessage(
+                "RockSync 0.1.0-alpha.0 · GPL-3.0-or-later · Independent software for Rockbox-compatible devices.",
+              )
+            }
+          >
+            About
           </button>
         </div>
       </header>

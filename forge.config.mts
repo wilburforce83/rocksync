@@ -7,14 +7,29 @@ import { AutoUnpackNativesPlugin } from "@electron-forge/plugin-auto-unpack-nati
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
+import path from "node:path";
+
+const brandingRoot = path.resolve("assets/branding");
 
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     name: "RockSync",
+    icon: path.join(brandingRoot, "generated", "rocksync"),
   },
   rebuildConfig: {},
-  makers: [new MakerSquirrel({}), new MakerZIP({}, ["darwin"]), new MakerRpm({}), new MakerDeb({})],
+  makers: [
+    new MakerSquirrel({ setupIcon: path.join(brandingRoot, "generated", "rocksync.ico") }),
+    new MakerZIP({}, ["darwin"]),
+    new MakerRpm({}),
+    new MakerDeb({
+      options: {
+        icon: path.join(brandingRoot, "icon.svg"),
+        categories: ["AudioVideo", "Audio"],
+        homepage: "https://github.com/wilburforce83/rocksync",
+      },
+    }),
+  ],
   plugins: [
     new AutoUnpackNativesPlugin({}),
     new VitePlugin({

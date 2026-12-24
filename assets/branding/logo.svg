@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 760" role="img" aria-labelledby="title desc">
+  <title id="title">RockSync logo</title>
+  <desc id="desc">RockSync transfer mark above a two-tone wordmark.</desc>
+  <rect width="1500" height="760" fill="none"/>
+  <g transform="translate(494 32) scale(.42)">
+    <path fill="#E7BD47" stroke="#B88712" stroke-width="10" stroke-linejoin="miter" d="M96 126h228v-34l108 72-108 72v-34H96l-34 34V160z"/>
+    <path fill="#F1F1EA" stroke="#B8C0C5" stroke-width="10" stroke-linejoin="miter" d="M416 386H188v34L80 348l108-72v34h228l34-34v76z"/>
+    <path fill="#E7BD47" stroke="#B88712" stroke-width="10" stroke-linejoin="miter" d="M96 224h150l46 46v56l-46 46H96z"/>
+    <path fill="#F1F1EA" stroke="#B8C0C5" stroke-width="10" stroke-linejoin="miter" d="M416 224H266l-46 46v56l46 46h150z"/>
+    <path stroke="#14171A" stroke-width="18" d="M146 274h86M280 322h86"/>
+  </g>
+  <text x="150" y="708" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="194" font-weight="800" letter-spacing="-10">
+    <tspan fill="#E7BD47">Rock</tspan><tspan fill="#F1F1EA">Sync</tspan>
+  </text>
+</svg>

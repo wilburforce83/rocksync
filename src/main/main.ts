@@ -468,12 +468,14 @@ async function chooseLibrary(): Promise<{
 }
 
 function createWindow(): BrowserWindow {
+  const appIcon = path.join(__dirname, "../../assets/branding/generated/rocksync-256.png");
   const mainWindow = new BrowserWindow({
     width: 1180,
     height: 760,
     minWidth: 900,
     minHeight: 600,
     title: "RockSync",
+    icon: appIcon,
     backgroundColor: "#E9E9E3",
     webPreferences: {
       preload: path.join(__dirname, "../preload/preload.cjs"),
