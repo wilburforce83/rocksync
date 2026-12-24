@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { copyVerifiedFileBetween } from "./copy";
+import { fileIdentity, copyVerifiedFileBetween } from "./copy";
 import type { JournalEntry, JournalStore } from "./journal";
 import { readCapacity } from "../filesystem/space";
 import { sha256File } from "../filesystem/scan";
@@ -12,6 +12,7 @@ export interface RecoveryContext {
   job: RecoveryJob;
   deviceRoot: string;
   recoveryRoot: string;
+  libraryRoot?: string;
   reserveBytes: bigint;
   journal: JournalStore;
   assertCurrentDevice?: () => Promise<void>;
@@ -24,6 +25,16 @@ export interface CleanupRecoveryBatchResult {
 
 export interface RecoveryInspectionOptions {
   verifyContent?: boolean;
+}
+
+function pendingPublication(entry: RecoveryJob["operations"][number]) {
+  return (
+    !!entry.copy &&
+    !["committed", "restored", "cleaned", "skipped"].includes(entry.state) &&
+    (entry.copy.method === "direct" ||
+      entry.copy.step === "publishing" ||
+      entry.copy.step === "verified")
+  );
 }
 
 // Opening recovery must work even when the volume has stopped responding.
@@ -41,7 +52,10 @@ export function describeRecoveryJob(job: RecoveryJob): RecoveryDetail {
       backupBytes: 0n,
       backupVerified: false,
       destinationState: "unavailable",
-      message: operation.message,
+      needsReview: pendingPublication(operation),
+      message: pendingPublication(operation)
+        ? "An unfinished file may still exist. Keep it for inspection or move it aside before retrying."
+        : operation.message,
     })),
   };
 }
@@ -131,27 +145,17 @@ export async function inspectRecoveryJob(
   recoveryRoot: string,
   options: RecoveryInspectionOptions = {},
 ): Promise<RecoveryDetail> {
-  const files = await Promise.all(
-    job.operations.map((operation) =>
-      inspectRecoveryOperation(
-        {
-          jobId: operation.jobId,
-          operationId: operation.operationId,
-          relativePath: operation.relativePath,
-          state: operation.state as JournalEntry["state"],
-          backupPath: operation.backupPath,
-          tempPath: operation.tempPath,
-          expectedSha256: operation.expectedSha256,
-          expectedBytes: operation.expectedBytes,
-          message: operation.message,
-          updatedAtMs: operation.updatedAtMs,
-        },
+  const files: RecoveryFileStatus[] = [];
+  for (const operation of job.operations) {
+    files.push(
+      await inspectRecoveryOperation(
+        { ...operation, state: operation.state as JournalEntry["state"] },
         deviceRoot,
         recoveryRoot,
         options,
       ),
-    ),
-  );
+    );
+  }
   return {
     job: { ...job, storageBytes: files.reduce((total, file) => total + file.backupBytes, 0n) },
     files,
@@ -227,11 +231,28 @@ export async function cleanupRecoveryOperation(
   context: RecoveryContext,
   operationId: string,
 ): Promise<void> {
-  const result = await cleanupRecoveryOperations(context, [operationId]);
+  const result = await cleanupRecoveryOperations(context, [operationId], true);
   if (result.errors.length > 0) throw new Error(result.errors[0].message);
 }
 
-async function cleanupRecoveryEntry(context: RecoveryContext, entry: JournalEntry): Promise<void> {
+async function cleanupRecoveryEntry(
+  context: RecoveryContext,
+  entry: JournalEntry,
+  individual: boolean,
+): Promise<void> {
+  const incoming = entry.operationId.startsWith("import:");
+  const root = incoming ? context.libraryRoot : context.deviceRoot;
+  if (!root && (entry.tempPath || pendingPublication(entry)))
+    throw new Error("Reconnect the original library to review this file.");
+  const relative = entry.copy?.destination ?? entry.relativePath;
+  if (pendingPublication(entry) && root) {
+    const file = resolveAuthorisedPath(root, relative);
+    await assertNoLinkComponents(root, file);
+    if ((await statRegular(file)) && !individual)
+      throw new Error(
+        "An incomplete file may exist. Review this item individually to keep its bytes.",
+      );
+  }
   const backup = await backupInfo(entry, context.recoveryRoot);
   if (entry.backupPath && !backup.verified)
     throw new Error("The recovery backup is ambiguous or unverifiable; it was not deleted.");
@@ -246,23 +267,41 @@ async function cleanupRecoveryEntry(context: RecoveryContext, entry: JournalEntr
   }
   if (entry.tempPath) {
     const temporaryPath = path.resolve(entry.tempPath);
-    assertContained(context.deviceRoot, temporaryPath);
+    const stageRoot = root!;
+    assertContained(stageRoot, temporaryPath);
     const allowedParents = [
-      context.deviceRoot,
+      stageRoot,
       context.recoveryRoot,
       path.join(context.recoveryRoot, "removed"),
-    ].map((root) => path.dirname(resolveAuthorisedPath(root, entry.relativePath)));
+    ].map((root) => path.dirname(resolveAuthorisedPath(root, relative)));
     if (
       !allowedParents.includes(path.dirname(temporaryPath)) ||
       !path.basename(temporaryPath).startsWith(".rocksync-tmp-")
     )
       throw new Error("The temporary path is not a RockSync-owned file.");
-    await assertNoLinkComponents(context.deviceRoot, temporaryPath);
+    await assertNoLinkComponents(stageRoot, temporaryPath);
     const stat = await statRegular(temporaryPath);
     if (stat) {
-      await assertRecoveryDevice(context);
-      await assertNoLinkComponents(context.deviceRoot, temporaryPath, false);
-      await fs.unlink(temporaryPath);
+      const identity = entry.copy?.identity;
+      const digest = entry.copy?.sha256;
+      if (
+        !identity ||
+        identity !== fileIdentity(stat) ||
+        !digest ||
+        (await sha256File(temporaryPath)) !== digest
+      ) {
+        if (!individual)
+          throw new Error(
+            "Temporary file ownership is uncertain. Review individually to keep the file.",
+          );
+      } else {
+        await assertRecoveryDevice(context);
+        await assertNoLinkComponents(stageRoot, temporaryPath, false);
+        const current = await fs.lstat(temporaryPath);
+        if (fileIdentity(current) !== identity || current.ctimeMs !== stat.ctimeMs)
+          throw new Error("Temporary file changed. Both files have been kept.");
+        await fs.unlink(temporaryPath);
+      }
     }
   }
   if (backup.path) {
@@ -281,6 +320,7 @@ async function cleanupRecoveryEntry(context: RecoveryContext, entry: JournalEntr
 export async function cleanupRecoveryOperations(
   context: RecoveryContext,
   operationIds: string[],
+  individual = false,
 ): Promise<CleanupRecoveryBatchResult> {
   await assertRecoveryDevice(context);
   const result: CleanupRecoveryBatchResult = { cleaned: 0, errors: [] };
@@ -292,7 +332,7 @@ export async function cleanupRecoveryOperations(
       const entry = entries.get(operationId);
       if (!entry) throw new Error("The recovery operation no longer exists.");
       if (entry.state === "cleaned") continue;
-      await cleanupRecoveryEntry(context, entry);
+      await cleanupRecoveryEntry(context, entry, individual);
       result.cleaned += 1;
     } catch (error) {
       result.errors.push({

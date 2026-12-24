@@ -1,22 +1,24 @@
-import { streamFile } from "./io";
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, type Stats } from "node:fs";
 import path from "node:path";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { openRegularFile } from "../filesystem/open";
-import type { CopyPhase } from "../shared/types";
-
-const hashAndCopy = streamFile;
+import type { CopyCheckpoint, CopyPhase, TransferMethod } from "../shared/types";
+import { moveExclusive, streamFile } from "./io";
 
 export interface CopyOptions {
+  method?: TransferMethod;
   onActivity?: (phase: CopyPhase, bytes: bigint) => void;
   signal?: AbortSignal;
-  expectedDestinationSha256?: string;
   expectedSourceSha256?: string;
-  recoveryDirectory?: string;
+  sourceModifiedAtMs?: number;
+  sourceChangedAtMs?: number;
+  expectedBytes?: bigint;
   onTemporaryPath?: (temporaryPath: string) => void | Promise<void>;
   onBackupPath?: (backupPath: string) => void | Promise<void>;
+  onCheckpoint?: (copy: CopyCheckpoint) => Promise<void>;
   beforeCommit?: () => void | Promise<void>;
+  beforeFallback?: () => Promise<void>;
   assertCurrentDevice?: () => Promise<void>;
 }
 
@@ -27,73 +29,74 @@ export interface CopyResult {
   backupPath?: string;
 }
 
-function checkCancelled(signal?: AbortSignal): void {
+function checkCancelled(signal?: AbortSignal) {
   if (signal?.aborted) throw new Error("Sync cancelled.");
 }
 
-async function hashFileHandle(
-  file: fs.FileHandle,
-  expectedBytes: bigint,
-  signal?: AbortSignal,
-  progress?: (bytes: bigint) => void,
-): Promise<string> {
-  const result = await streamFile(file, undefined, signal, progress);
-  if (result.bytes !== expectedBytes)
-    throw new Error("Destination size changed during verification.");
-  return result.sha256;
+export function fileIdentity(stat: Stats) {
+  return stat.ino && stat.birthtimeMs > 0
+    ? [stat.dev, stat.ino, stat.birthtimeMs].join("/")
+    : undefined;
 }
 
-async function copyToExclusiveDestination(
-  tempPath: string,
-  destinationPath: string,
-  expectedBytes: bigint,
-  expectedSha256: string,
-  options: CopyOptions,
-): Promise<void> {
-  const { signal } = options;
-  const source = await openRegularFile(tempPath);
-  let destination: fs.FileHandle | undefined;
-  let created: import("node:fs").Stats | undefined;
+function checkVersion(expected: Stats, actual: Stats) {
+  if (
+    !actual.isFile() ||
+    actual.isSymbolicLink() ||
+    actual.dev !== expected.dev ||
+    actual.ino !== expected.ino ||
+    actual.size !== expected.size ||
+    actual.mtimeMs !== expected.mtimeMs ||
+    actual.ctimeMs !== expected.ctimeMs
+  )
+    throw new Error("The file changed during transfer.");
+}
+
+async function syncDirectory(directory: string) {
+  if (process.platform === "win32") return;
+  const handle = await fs.open(directory, "r");
   try {
-    destination = await fs.open(destinationPath, "wx+");
-    created = await destination.stat();
-    const copied = await hashAndCopy(source, destination, signal, (bytes) =>
-      options.onActivity?.("writing", bytes),
-    );
-    await destination.sync();
-    if (
-      copied.bytes !== expectedBytes ||
-      copied.sha256 !== expectedSha256 ||
-      (await hashFileHandle(destination, expectedBytes, signal, (bytes) =>
-        options.onActivity?.("checking-file", bytes),
-      )) !== expectedSha256
-    )
-      throw new Error("Final destination verification failed.");
-    await options.assertCurrentDevice?.();
+    await handle.sync();
   } catch (error) {
-    await destination?.close().catch(() => undefined);
-    if (created) await removeOwnFile(destinationPath, created, options).catch(() => undefined);
-    throw error;
+    if (!["ENOTSUP", "EINVAL", "EBADF"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      throw error;
   } finally {
-    await source.close();
-    await destination?.close().catch(() => undefined);
+    await handle.close();
   }
 }
 
-async function removeOwnFile(
-  filePath: string,
-  created: import("node:fs").Stats,
+async function ensureDirectory(root: string, directory: string) {
+  await assertNoLinkComponents(root, root, false);
+  await assertNoLinkComponents(root, directory, true);
+  await fs.mkdir(directory, { recursive: true });
+  await assertNoLinkComponents(root, directory, false);
+}
+
+export async function assertVacant(target: string) {
+  try {
+    await fs.lstat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error("Destination exists. No-clobber add refused.");
+}
+
+async function verifiedHandle(
+  file: fs.FileHandle,
+  bytes: bigint,
+  sha256: string,
   options: CopyOptions,
+  phase: CopyPhase,
 ) {
-  await options.assertCurrentDevice?.();
-  const current = await fs.lstat(filePath);
-  if (
-    current.isFile() &&
-    current.dev === created.dev &&
-    current.ino === created.ino &&
-    current.birthtimeMs === created.birthtimeMs
-  )
-    await fs.unlink(filePath);
+  const before = await file.stat();
+  const actual = await streamFile(file, undefined, options.signal, (n) =>
+    options.onActivity?.(phase, n),
+  );
+  if (actual.bytes !== bytes || actual.sha256 !== sha256)
+    throw new Error("Destination verification failed.");
+  checkVersion(before, await file.stat());
+  return before;
 }
 
 async function copyVerifiedFileInternal(
@@ -103,110 +106,190 @@ async function copyVerifiedFileInternal(
   destinationRelativePath: string,
   options: CopyOptions = {},
 ): Promise<CopyResult> {
+  let method = options.method ?? "staged";
+  const direct = method === "direct";
+  if (direct && !options.onCheckpoint)
+    throw new Error("Direct creation requires a durable journal.");
   const sourcePath = resolveAuthorisedPath(sourceRoot, sourceRelativePath);
-  const destinationPath = resolveAuthorisedPath(destinationRoot, destinationRelativePath);
+  const destination = resolveAuthorisedPath(destinationRoot, destinationRelativePath);
+  const directory = path.dirname(destination);
+  checkCancelled(options.signal);
   await assertNoLinkComponents(sourceRoot, sourcePath, false);
-  await assertNoLinkComponents(destinationRoot, destinationPath, true);
-  const sourceStatBefore = await fs.lstat(sourcePath);
-  if (!sourceStatBefore.isFile() || sourceStatBefore.isSymbolicLink())
-    throw new Error("The source is not a regular file.");
-  const destinationStat = await fs.lstat(destinationPath).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  });
-  if (destinationStat) {
-    if (!options.expectedDestinationSha256)
-      throw new Error("Destination exists; no-clobber add refused.");
-    if (!destinationStat.isFile() || destinationStat.isSymbolicLink())
-      throw new Error("Existing destination is not a regular file.");
-    const existing = await openRegularFile(destinationPath);
-    try {
-      const existingHash = await hashFileHandle(
-        existing,
-        BigInt(destinationStat.size),
-        options.signal,
-      );
-      if (existingHash !== options.expectedDestinationSha256)
-        throw new Error("Destination precondition changed.");
-    } finally {
-      await existing.close();
-    }
-  }
-  const directory = path.dirname(destinationPath);
-  await assertNoLinkComponents(destinationRoot, directory, true);
-  await fs.mkdir(directory, { recursive: true });
-  await assertNoLinkComponents(destinationRoot, directory, false);
-  const tempPath = path.join(directory, `.rocksync-tmp-${randomUUID()}`);
+  await assertNoLinkComponents(destinationRoot, destination, true);
+  await assertVacant(destination);
   const source = await openRegularFile(sourcePath);
-  let temp: fs.FileHandle | undefined;
-  let tempIdentity: import("node:fs").Stats | undefined;
+  const stage = direct ? destination : path.join(directory, ".rocksync-tmp-" + randomUUID());
+  let created: Stats | undefined;
+  let output: fs.FileHandle | undefined;
+  let moved = false;
+  const checkpoint = async (step: CopyCheckpoint["step"], sha256?: string) => {
+    await options.onCheckpoint?.({
+      method,
+      step,
+      sha256,
+      identity: created && fileIdentity(created),
+      destination: destinationRelativePath,
+    });
+  };
   try {
-    temp = await fs.open(tempPath, "wx");
-    tempIdentity = await temp.stat();
-    await options.onTemporaryPath?.(tempPath);
-    const copied = await hashAndCopy(source, temp, options.signal, (bytes) =>
-      options.onActivity?.("staging", bytes),
-    );
-    await temp.sync();
-    const sourceStatAfter = await fs.lstat(sourcePath);
+    const initial = await source.stat();
     if (
-      sourceStatBefore.size !== sourceStatAfter.size ||
-      sourceStatBefore.mtimeMs !== sourceStatAfter.mtimeMs
+      (options.sourceModifiedAtMs !== undefined &&
+        options.sourceModifiedAtMs !== initial.mtimeMs) ||
+      (options.sourceChangedAtMs !== undefined && options.sourceChangedAtMs !== initial.ctimeMs) ||
+      (options.expectedBytes !== undefined && options.expectedBytes !== BigInt(initial.size))
     )
-      throw new Error("The source changed during transfer.");
-    await temp.close();
-    temp = undefined;
-    const verifiedTemp = await openRegularFile(tempPath);
-    try {
-      const verifiedHash = await hashFileHandle(
-        verifiedTemp,
-        copied.bytes,
-        options.signal,
-        (bytes) => options.onActivity?.("checking-stage", bytes),
-      );
-      if (verifiedHash !== copied.sha256) throw new Error("Temporary file verification failed.");
-    } finally {
-      await verifiedTemp.close();
-    }
-    if (options.expectedSourceSha256 && copied.sha256 !== options.expectedSourceSha256)
-      throw new Error("Source hash does not match the reviewed plan.");
-    await options.beforeCommit?.();
-    checkCancelled(options.signal);
+      throw new Error("The source changed after review.");
+    const checkSource = async () => {
+      checkVersion(initial, await source.stat());
+      await assertNoLinkComponents(sourceRoot, sourcePath, false);
+      checkVersion(initial, await fs.lstat(sourcePath));
+    };
+    await ensureDirectory(destinationRoot, directory);
+    if (!direct) await options.onTemporaryPath?.(stage);
+    await checkpoint("intent");
+    await options.assertCurrentDevice?.();
     await assertNoLinkComponents(destinationRoot, directory, false);
-    await copyToExclusiveDestination(
-      tempPath,
-      destinationPath,
+    checkCancelled(options.signal);
+    output = await fs.open(stage, "wx+");
+    created = await output.stat();
+    await checkpoint("created");
+    const copied = await streamFile(source, output, options.signal, (n) =>
+      options.onActivity?.(direct ? "writing" : "staging", n),
+    );
+    if (
+      copied.bytes !== BigInt(initial.size) ||
+      (options.expectedSourceSha256 && options.expectedSourceSha256 !== copied.sha256)
+    )
+      throw new Error("Source hash or size does not match the reviewed plan.");
+    await output.utimes(initial.atime, initial.mtime).catch(() => undefined);
+    await output.sync();
+    await checkSource();
+    await checkpoint("flushed", copied.sha256);
+    if (!direct) {
+      await output.close();
+      output = await openRegularFile(stage);
+      const reopened = await output.stat();
+      if (created.ino !== reopened.ino || created.dev !== reopened.dev)
+        throw new Error("Temporary file changed.");
+    }
+    const verified = await verifiedHandle(
+      output,
       copied.bytes,
       copied.sha256,
       options,
+      direct ? "checking-file" : "checking-stage",
     );
-    await fs
-      .utimes(destinationPath, sourceStatBefore.atime, sourceStatBefore.mtime)
-      .catch(() => undefined);
-    return { relativePath: destinationRelativePath, bytes: copied.bytes, sha256: copied.sha256 };
+    await options.beforeCommit?.();
+    await checkSource();
+    await checkpoint("publishing", copied.sha256);
+    await options.assertCurrentDevice?.();
+    await assertNoLinkComponents(destinationRoot, directory, false);
+    checkVersion(verified, await fs.lstat(stage));
+    checkCancelled(options.signal);
+    if (method === "rename") {
+      const status = await moveExclusive(stage, destination);
+      if (status === "ok") {
+        moved = true;
+        const final = await fs.lstat(destination);
+        if (!final.isFile() || final.size !== verified.size || final.dev !== verified.dev)
+          throw new Error("Unable to confirm publication.");
+        if (
+          !fileIdentity(verified) ||
+          fileIdentity(final) !== fileIdentity(verified) ||
+          final.mtimeMs !== verified.mtimeMs
+        ) {
+          const published = await openRegularFile(destination);
+          try {
+            const stat = await verifiedHandle(
+              published,
+              copied.bytes,
+              copied.sha256,
+              { ...options, signal: undefined },
+              "checking-file",
+            );
+            checkVersion(stat, await fs.lstat(destination));
+          } finally {
+            await published.close();
+          }
+        }
+      } else {
+        if (!options.beforeFallback)
+          throw new Error("Exclusive moves unavailable. Review capacity again.");
+        await options.beforeFallback();
+        method = "staged";
+        await checkpoint("publishing", copied.sha256);
+      }
+    }
+    if (method === "staged") {
+      // Only a definitive unsupported result may fall back to another write.
+      await options.assertCurrentDevice?.();
+      await assertNoLinkComponents(destinationRoot, directory, false);
+      checkVersion(verified, await fs.lstat(stage));
+      checkCancelled(options.signal);
+      const final = await fs.open(destination, "wx+");
+      try {
+        const second = await streamFile(output, final, options.signal, (n) =>
+          options.onActivity?.("writing", n),
+        );
+        if (second.sha256 !== copied.sha256 || second.bytes !== copied.bytes)
+          throw new Error("Staged file changed.");
+        await final.utimes(initial.atime, initial.mtime).catch(() => undefined);
+        await final.sync();
+        const stat = await verifiedHandle(
+          final,
+          copied.bytes,
+          copied.sha256,
+          options,
+          "checking-file",
+        );
+        checkVersion(stat, await fs.lstat(destination));
+      } finally {
+        await final.close();
+      }
+    }
+    await syncDirectory(directory);
+    await options.assertCurrentDevice?.();
+    await assertNoLinkComponents(destinationRoot, destination, false);
+    if (direct) checkVersion(verified, await fs.lstat(destination));
+    await checkpoint("verified", copied.sha256);
+    return { relativePath: destinationRelativePath, ...copied };
   } finally {
     await source.close();
-    await temp?.close().catch(() => undefined);
-    if (tempIdentity) await removeOwnFile(tempPath, tempIdentity, options).catch(() => undefined);
+    await output?.close().catch(() => undefined);
+    // Never delete a visible song on an uncertain failure. Recovery offers to
+    // keep it unmanaged. Only our own private stage is eligible for disposal.
+    if (!direct && !moved && created && fileIdentity(created)) {
+      try {
+        await options.assertCurrentDevice?.();
+        await assertNoLinkComponents(destinationRoot, stage, false);
+        const current = await fs.lstat(stage);
+        if (current.isFile() && fileIdentity(created) === fileIdentity(current))
+          await fs.unlink(stage);
+      } catch {
+        /* retain the journalled path if the device disappears */
+      }
+    }
   }
 }
 
-export async function copyVerifiedFile(
+export function copyVerifiedFile(
   sourceRoot: string,
   destinationRoot: string,
   relativePath: string,
   options: CopyOptions = {},
-): Promise<CopyResult> {
+) {
   return copyVerifiedFileInternal(sourceRoot, relativePath, destinationRoot, relativePath, options);
 }
-
-export async function copyVerifiedFileBetween(
+export function copyVerifiedFileBetween(
   sourceRoot: string,
   sourceRelativePath: string,
   destinationRoot: string,
   destinationRelativePath: string,
   options: CopyOptions = {},
-): Promise<CopyResult> {
+) {
+  if (options.method === "direct")
+    throw new Error("Direct creation is limited to outbound additions.");
   return copyVerifiedFileInternal(
     sourceRoot,
     sourceRelativePath,
@@ -216,74 +299,96 @@ export async function copyVerifiedFileBetween(
   );
 }
 
+// Move the original itself into rollback storage. Never unlink the public
+// path after a separate hash check, even when the user approved a removal.
+export async function parkManaged(
+  root: string,
+  relativePath: string,
+  expected: string,
+  recoveryRoot: string,
+  options: CopyOptions,
+) {
+  const file = resolveAuthorisedPath(root, relativePath);
+  const backup = resolveAuthorisedPath(recoveryRoot, relativePath);
+  await assertNoLinkComponents(root, file, false);
+  const original = await openRegularFile(file);
+  let initial: Stats;
+  try {
+    initial = await original.stat();
+    await verifiedHandle(original, BigInt(initial.size), expected, options, "backup");
+  } finally {
+    await original.close();
+  }
+  await ensureDirectory(root, path.dirname(backup));
+  await assertVacant(backup);
+  await options.onBackupPath?.(backup);
+  await options.assertCurrentDevice?.();
+  await assertNoLinkComponents(root, file, false);
+  await assertNoLinkComponents(root, path.dirname(backup), false);
+  checkVersion(initial, await fs.lstat(file));
+  checkCancelled(options.signal);
+  if ((await moveExclusive(file, backup)) !== "ok")
+    throw new Error("This filesystem cannot safely move the original into recovery.");
+  try {
+    await syncDirectory(path.dirname(backup));
+    await syncDirectory(path.dirname(file));
+    await options.assertCurrentDevice?.();
+    const parked = await openRegularFile(backup);
+    try {
+      const stat = await verifiedHandle(
+        parked,
+        BigInt(initial.size),
+        expected,
+        { ...options, signal: undefined },
+        "backup",
+      );
+      checkVersion(stat, await fs.lstat(backup));
+    } finally {
+      await parked.close();
+    }
+    return backup;
+  } catch (error) {
+    try {
+      await options.assertCurrentDevice?.();
+      await assertNoLinkComponents(root, backup, false);
+      await assertNoLinkComponents(root, path.dirname(file), false);
+      await moveExclusive(backup, file);
+    } catch {
+      /* preserve both versions on a collision */
+    }
+    throw error;
+  }
+}
+
 export async function updateVerifiedFile(
   sourceRoot: string,
   destinationRoot: string,
   relativePath: string,
   expectedDestinationSha256: string,
   recoveryDirectory: string,
-  options: Omit<CopyOptions, "expectedDestinationSha256"> = {},
+  options: CopyOptions = {},
 ): Promise<CopyResult> {
-  const destinationPath = resolveAuthorisedPath(destinationRoot, relativePath);
-  await assertNoLinkComponents(destinationRoot, destinationPath, false);
-  const destinationStat = await fs.lstat(destinationPath);
-  if (!destinationStat.isFile() || destinationStat.isSymbolicLink())
-    throw new Error("The managed destination is not a regular file.");
-  const destinationHandle = await openRegularFile(destinationPath);
-  try {
-    const actual = await hashFileHandle(
-      destinationHandle,
-      BigInt(destinationStat.size),
-      options.signal,
-    );
-    if (actual !== expectedDestinationSha256)
-      throw new Error("Managed destination changed outside RockSync.");
-  } finally {
-    await destinationHandle.close();
-  }
-  const recoveryRoot = path.resolve(recoveryDirectory);
-  await assertNoLinkComponents(destinationRoot, recoveryRoot, true);
-  await fs.mkdir(recoveryRoot, { recursive: true });
-  await assertNoLinkComponents(destinationRoot, recoveryRoot, false);
-  const backupPath = path.join(recoveryRoot, ...relativePath.split("/"));
-  await copyVerifiedFile(destinationRoot, recoveryRoot, relativePath, {
-    signal: options.signal,
-    expectedSourceSha256: expectedDestinationSha256,
-    onTemporaryPath: options.onTemporaryPath,
-    onActivity: () => options.onActivity?.("backup", 0n),
-    beforeCommit: options.assertCurrentDevice,
-    assertCurrentDevice: options.assertCurrentDevice,
-  });
-  await options.onBackupPath?.(backupPath);
-  await assertNoLinkComponents(destinationRoot, destinationPath, false);
-  const existing = await openRegularFile(destinationPath);
-  try {
-    if (
-      (await hashFileHandle(existing, BigInt(destinationStat.size), options.signal)) !==
-      expectedDestinationSha256
-    )
-      throw new Error("The replacement target changed while it was being backed up.");
-  } finally {
-    await existing.close();
-  }
-  checkCancelled(options.signal);
-  await options.assertCurrentDevice?.();
-  await fs.unlink(destinationPath);
+  if (options.method === "direct") throw new Error("Direct creation cannot replace a file.");
+  const backupPath = await parkManaged(
+    destinationRoot,
+    relativePath,
+    expectedDestinationSha256,
+    recoveryDirectory,
+    options,
+  );
   try {
     const result = await copyVerifiedFile(sourceRoot, destinationRoot, relativePath, options);
     return { ...result, backupPath };
   } catch (error) {
-    // A different file may now occupy the original path. Roll back only into
-    // a vacant destination on the same device. Keep the backup on any failure.
     try {
       await options.assertCurrentDevice?.();
-      await copyVerifiedFile(recoveryRoot, destinationRoot, relativePath, {
+      await copyVerifiedFile(recoveryDirectory, destinationRoot, relativePath, {
+        method: "rename",
         expectedSourceSha256: expectedDestinationSha256,
-        beforeCommit: options.assertCurrentDevice,
         assertCurrentDevice: options.assertCurrentDevice,
       });
     } catch {
-      // Recovery will offer the journalled backup.
+      /* never overwrite a late arrival */
     }
     throw error;
   }

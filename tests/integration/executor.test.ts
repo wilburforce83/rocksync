@@ -478,3 +478,111 @@ describe("verified sync executor on synthetic roots", () => {
     expect((await first).state).toBe("completed");
   });
 });
+it.each(["direct", "rename"] as const)(
+  "writes once and reads back once on the %s path",
+  async (method) => {
+    const { libraryRoot, deviceMusicRoot } = await fixture();
+    const name = "Artist/Album/Disc 1/Ábç.mp3";
+    const bytes = Buffer.alloc(8 * 1024 * 1024 + 71, 32);
+    const source = path.join(libraryRoot, name);
+    await fs.mkdir(path.dirname(source));
+    await fs.writeFile(source, bytes);
+    const activities = new Map<string, bigint>();
+    const states: string[] = [];
+    const result = await copyVerifiedFile(libraryRoot, deviceMusicRoot, name, {
+      method,
+      onActivity: (phase, count) => activities.set(phase, count),
+      onCheckpoint: async (copy) => {
+        states.push(copy.step);
+      },
+    });
+    expect(states).toEqual(["intent", "created", "flushed", "publishing", "verified"]);
+    expect([...activities.keys()]).toEqual(
+      method === "direct" ? ["writing", "checking-file"] : ["staging", "checking-stage"],
+    );
+    expect([...activities.values()]).toEqual([BigInt(bytes.length), BigInt(bytes.length)]);
+    expect(result.sha256).toBe(createHash("sha256").update(bytes).digest("hex"));
+    expect((await fs.readFile(path.join(deviceMusicRoot, name))).equals(bytes)).toBe(true);
+    expect((await fs.readFile(source)).equals(bytes)).toBe(true);
+  },
+);
+it.each(["direct", "rename"] as const)(
+  "does not overwrite a late arrival with %s",
+  async (method) => {
+    const { libraryRoot, deviceMusicRoot } = await fixture();
+    const name = "late.mp3";
+    const file = path.join(deviceMusicRoot, name);
+    await fs.writeFile(path.join(libraryRoot, name), "fixture");
+    await expect(
+      copyVerifiedFile(libraryRoot, deviceMusicRoot, name, {
+        method,
+        onCheckpoint: async (copy) => {
+          if (copy.step === (method === "direct" ? "intent" : "publishing"))
+            await fs.writeFile(file, "keep");
+        },
+      }),
+    ).rejects.toThrow();
+    expect(await fs.readFile(file, "utf8")).toBe("keep");
+  },
+);
+it.each(["direct", "rename"] as const)(
+  "refuses a source changed before %s publication",
+  async (method) => {
+    const { libraryRoot, deviceMusicRoot } = await fixture();
+    const name = "changed.mp3",
+      source = path.join(libraryRoot, name);
+    await fs.writeFile(source, "fixture");
+    await expect(
+      copyVerifiedFile(libraryRoot, deviceMusicRoot, name, {
+        method,
+        onCheckpoint: async () => {},
+        beforeCommit: () => fs.writeFile(source, "independent change"),
+      }),
+    ).rejects.toThrow(/changed/);
+    expect(await fs.readFile(source, "utf8")).toBe("independent change");
+  },
+);
+it("atomically rolls back the journal when saving ownership fails", async () => {
+  const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+  const { AppDatabase } = await import("../../src/db/database");
+  const { SqliteJournal } = await import("../../src/sync/journal");
+  const db = new AppDatabase(":memory:");
+  try {
+    const relativePath = "item.flac";
+    await fs.writeFile(path.join(libraryRoot, relativePath), "fixture");
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: "add:item",
+        action: "add",
+        direction: "outbound",
+        method: "direct",
+        relativePath,
+        bytes: 7n,
+        requiresApproval: true,
+        approved: true,
+        reason: "new",
+      },
+    ]);
+    db.startSyncJob(plan);
+    const save = db.upsertManagedEntry.bind(db);
+    db.upsertManagedEntry = (row) => {
+      save(row);
+      throw new Error("Simulated transaction failure.");
+    };
+    const result = await executePlan({
+      profile,
+      plan,
+      journal: new SqliteJournal(db),
+      reserveBytes: 0n,
+    });
+    expect(result).toMatchObject({ state: "failed", completedOperations: 0, verifiedBytes: 0n });
+    expect(db.getManagedEntries(profile.id)).toHaveLength(0);
+    expect(db.listJournal(plan.id)[0]).toMatchObject({
+      state: "failed",
+      copy: { method: "direct", step: "verified" },
+    });
+    expect(await fs.readFile(path.join(deviceMusicRoot, relativePath), "utf8")).toBe("fixture");
+  } finally {
+    db.close();
+  }
+});

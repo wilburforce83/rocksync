@@ -1,4 +1,4 @@
-import type { PlanOperation } from "../shared/types";
+import type { CopyCheckpoint, PlanOperation } from "../shared/types";
 import type { AppDatabase } from "../db/database";
 
 export type JournalState =
@@ -13,6 +13,7 @@ export type JournalState =
   | "cleaned";
 
 export interface JournalEntry {
+  copy?: CopyCheckpoint;
   jobId: string;
   operationId: string;
   relativePath: string;
@@ -26,6 +27,12 @@ export interface JournalEntry {
 }
 
 export interface JournalStore {
+  commit?(
+    jobId: string,
+    profileId: string,
+    operation: PlanOperation,
+    result: { bytes: bigint; sha256?: string },
+  ): Promise<void>;
   append(entry: JournalEntry): Promise<void>;
   update(jobId: string, operationId: string, update: Partial<JournalEntry>): Promise<void>;
   list(jobId: string): Promise<JournalEntry[]>;
@@ -58,6 +65,15 @@ export class MemoryJournal implements JournalStore {
 export class SqliteJournal implements JournalStore {
   public constructor(private readonly database: AppDatabase) {}
 
+  public async commit(
+    jobId: string,
+    profileId: string,
+    operation: PlanOperation,
+    result: { bytes: bigint; sha256?: string },
+  ) {
+    this.database.commitOperation(jobId, profileId, operation, result);
+  }
+
   public async append(entry: JournalEntry): Promise<void> {
     this.database.appendJournal(entry);
   }
@@ -85,6 +101,7 @@ export function pendingJournalEntry(jobId: string, operation: PlanOperation): Jo
     operationId: operation.id,
     relativePath: operation.relativePath,
     state: "pending",
+    copy: operation.method ? { method: operation.method, step: "intent" } : undefined,
     expectedSha256: operation.expectedDestinationSha256 ?? operation.sourceSha256,
     expectedBytes: operation.bytes,
     updatedAtMs: Date.now(),

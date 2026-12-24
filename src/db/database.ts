@@ -4,6 +4,8 @@ import type {
   DeviceProfile,
   LibraryRecord,
   ManagedEntry,
+  PlanOperation,
+  TransferMethod,
   SelectionRule,
   SyncJobState,
   SyncPlan,
@@ -98,16 +100,16 @@ export class AppDatabase {
         AND EXISTS (SELECT 1 FROM app_setting WHERE key='automatic_sync_paused' AND value='1');
       DELETE FROM app_setting WHERE key='automatic_sync_paused';
     `);
-    for (const statement of [
-      "ALTER TABLE sync_job_operation ADD COLUMN expected_sha256 TEXT",
-      "ALTER TABLE sync_job_operation ADD COLUMN expected_bytes TEXT",
-    ]) {
-      try {
-        this.db.exec(statement);
-      } catch {
-        // Existing databases already have the migration column.
-      }
-    }
+    const columns = new Set(
+      this.db
+        .prepare("PRAGMA table_info(sync_job_operation)")
+        .all()
+        .map((row) => row.name),
+    );
+    for (const name of ["expected_sha256", "expected_bytes", "copy_info"])
+      if (!columns.has(name))
+        this.db.exec("ALTER TABLE sync_job_operation ADD COLUMN " + name + " TEXT");
+    this.db.exec("UPDATE schema_version SET version=2 WHERE version < 2");
   }
 
   public getLibrary(): LibraryRecord | undefined {
@@ -319,11 +321,12 @@ export class AppDatabase {
   public appendJournal(entry: JournalEntry): void {
     this.db
       .prepare(`
-      INSERT INTO sync_job_operation (job_id, operation_id, relative_path, state, temp_path, backup_path, expected_sha256, expected_bytes, message, updated_at_ms)
-      VALUES (@jobId, @operationId, @relativePath, @state, @tempPath, @backupPath, @expectedSha256, @expectedBytes, @message, @updatedAtMs)
+      INSERT INTO sync_job_operation (job_id, operation_id, relative_path, state, temp_path, backup_path, expected_sha256, expected_bytes, copy_info, message, updated_at_ms)
+      VALUES (@jobId, @operationId, @relativePath, @state, @tempPath, @backupPath, @expectedSha256, @expectedBytes, @copyInfo, @message, @updatedAtMs)
     `)
       .run({
         jobId: entry.jobId,
+        copyInfo: entry.copy ? JSON.stringify(entry.copy) : null,
         operationId: entry.operationId,
         relativePath: entry.relativePath,
         state: entry.state,
@@ -347,6 +350,7 @@ export class AppDatabase {
           backup_path?: string;
           expected_sha256?: string;
           expected_bytes?: string;
+          copy_info?: string;
           message?: string;
         }
       | undefined;
@@ -355,7 +359,7 @@ export class AppDatabase {
       Object.prototype.hasOwnProperty.call(update, key);
     this.db
       .prepare(`
-      UPDATE sync_job_operation SET state = ?, temp_path = ?, backup_path = ?, expected_sha256 = ?, expected_bytes = ?, message = ?, updated_at_ms = ?
+      UPDATE sync_job_operation SET state = ?, temp_path = ?, backup_path = ?, expected_sha256 = ?, expected_bytes = ?, copy_info = ?, message = ?, updated_at_ms = ?
       WHERE job_id = ? AND operation_id = ?
     `)
       .run(
@@ -366,11 +370,40 @@ export class AppDatabase {
         has("expectedBytes")
           ? (update.expectedBytes?.toString() ?? null)
           : (current.expected_bytes ?? null),
+        update.copy ? JSON.stringify(update.copy) : (current.copy_info ?? null),
         has("message") ? (update.message ?? null) : (current.message ?? null),
         Date.now(),
         jobId,
         operationId,
       );
+  }
+
+  public commitOperation(
+    jobId: string,
+    profileId: string,
+    operation: PlanOperation,
+    result: { bytes: bigint; sha256?: string },
+  ) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.updateJournal(jobId, operation.id, { state: "committed", tempPath: undefined });
+      if (operation.direction === "outbound" || operation.action === "adopt") {
+        if (!result.sha256) throw new Error("Missing verified content hash.");
+        this.upsertManagedEntry({
+          profileId,
+          relativePath: operation.relativePath,
+          bytes: result.bytes,
+          sourceSha256: result.sha256,
+          deviceSha256: result.sha256,
+          verifiedAtMs: Date.now(),
+        });
+      } else if (operation.action === "remove")
+        this.deleteManagedEntry(profileId, operation.relativePath);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   public listJournal(jobId: string): JournalEntry[] {
@@ -387,6 +420,7 @@ export class AppDatabase {
       backup_path?: string;
       expected_sha256?: string;
       expected_bytes?: string;
+      copy_info?: string;
       message?: string;
       updated_at_ms: number;
     }>;
@@ -398,6 +432,7 @@ export class AppDatabase {
       tempPath: row.temp_path ?? undefined,
       backupPath: row.backup_path ?? undefined,
       expectedSha256: row.expected_sha256 ?? undefined,
+      copy: row.copy_info ? JSON.parse(row.copy_info) : undefined,
       expectedBytes: row.expected_bytes ? BigInt(row.expected_bytes) : undefined,
       message: row.message ?? undefined,
       updatedAtMs: row.updated_at_ms,
@@ -405,7 +440,11 @@ export class AppDatabase {
   }
 
   /** Use only comparable, completed transfers. Job time includes verification and flushes. */
-  public transferHistory(profileId: string): TransferInfo {
+  public transferHistory(
+    profileId: string,
+    outbound: TransferMethod = "staged",
+    inbound: TransferMethod = "staged",
+  ): TransferInfo {
     const jobs = this.db
       .prepare(`
       WITH recent AS (
@@ -414,7 +453,8 @@ export class AppDatabase {
         ORDER BY created_at_ms DESC LIMIT 8
       ), copies AS (
         SELECT j.job_id, j.elapsed, CAST(o.expected_bytes AS REAL) AS bytes,
-          CASE WHEN o.state <> 'committed' OR o.expected_bytes IS NULL THEN 'other'
+          CASE WHEN COALESCE(json_extract(o.copy_info,'$.method'),'staged') <> (CASE WHEN o.operation_id GLOB 'import:*' THEN ? ELSE ? END) THEN 'other'
+            WHEN o.state <> 'committed' OR o.expected_bytes IS NULL THEN 'other'
             WHEN o.operation_id GLOB 'add:*' OR o.operation_id GLOB 'restore:*'
               OR o.operation_id GLOB 'update:*' THEN 'outbound'
             WHEN o.operation_id GLOB 'import:*' THEN 'inbound' ELSE 'other' END AS direction
@@ -425,7 +465,11 @@ export class AppDatabase {
       FROM copies GROUP BY job_id, elapsed
       HAVING MIN(direction) = MAX(direction) AND MIN(direction) <> 'other' AND elapsed >= 1000
     `)
-      .all(profileId) as Array<{ direction: string; bytes: number; elapsed: number }>;
+      .all(profileId, inbound, outbound) as Array<{
+      direction: string;
+      bytes: number;
+      elapsed: number;
+    }>;
     const rate = (direction: string) => {
       const samples = jobs.filter((job) => job.direction === direction && job.bytes > 0);
       const duration = samples.reduce((sum, job) => sum + job.elapsed, 0);

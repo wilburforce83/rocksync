@@ -6,6 +6,7 @@ export function isSafeAutomaticAddPlan(plan: SyncPlan): boolean {
     plan.operations.length > 0 &&
     plan.operations.every(
       (operation) =>
+        !operation.unavailable &&
         operation.direction === "outbound" &&
         operation.action === "add" &&
         operation.requiresApproval,

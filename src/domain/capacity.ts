@@ -36,25 +36,36 @@ export function calculateCapacity(
       (operation) =>
         operation.direction === "device" &&
         operation.action === "remove" &&
+        operation.method === undefined &&
         operation.approved === true,
     )
     .reduce((total, operation) => total + allocate(operation.bytes), 0n);
-  const incomingBytes = operations
-    .filter((operation) => operation.direction === "inbound")
-    .reduce((total, operation) => total + allocate(operation.bytes), 0n);
+  // A moved original remains allocated in recovery. Do not count its
+  // space as released. Only a legacy two-write copy needs a second file.
+  const masterUnit = snapshot.masterAllocationUnitBytes || allocationUnit;
+  let incomingBytes = 0n;
+  let masterPeak = 0n;
+  let deviceBytes = 0n;
+  let devicePeak = 0n;
+  for (const op of operations) {
+    const staged = !op.method || op.method === "staged";
+    if (op.direction === "outbound") {
+      const bytes = allocate(op.bytes);
+      deviceBytes += bytes;
+      const peak = deviceBytes + (staged ? bytes : 0n);
+      if (peak > devicePeak) devicePeak = peak;
+    } else if (op.direction === "inbound") {
+      const bytes = ((op.bytes + masterUnit - 1n) / masterUnit) * masterUnit;
+      incomingBytes += bytes;
+      const peak = incomingBytes + (staged ? bytes : 0n);
+      if (peak > masterPeak) masterPeak = peak;
+    }
+  }
   const projectedFreeBytes = snapshot.freeBytes - additionsBytes + releasesBytes;
-  // Exclusive creation needs space for the staged and final file at once.
-  // Copies are serial, so only one extra staging file is live.
-  const largestTransfer = (direction: PlanOperation["direction"]) =>
-    operations.reduce(
-      (largest, operation) =>
-        operation.direction === direction && operation.bytes > largest ? operation.bytes : largest,
-      0n,
-    );
-  const staged = largestTransfer("outbound");
-  const temporaryBytes = allocate(
-    staged > snapshot.temporaryPeakBytes ? staged : snapshot.temporaryPeakBytes,
-  );
+  const temporaryBytes =
+    devicePeak - deviceBytes > snapshot.temporaryPeakBytes
+      ? devicePeak - deviceBytes
+      : allocate(snapshot.temporaryPeakBytes);
   const peakFreeBytes = snapshot.freeBytes - additionsBytes - temporaryBytes;
   const deviceFits =
     projectedFreeBytes >= snapshot.reserveBytes && peakFreeBytes >= snapshot.reserveBytes;
@@ -66,7 +77,7 @@ export function calculateCapacity(
       : snapshot.masterMeasured === true &&
         masterProjectedFreeBytes !== undefined &&
         masterProjectedFreeBytes >=
-          (snapshot.masterReserveBytes ?? 0n) + allocate(largestTransfer("inbound"));
+          (snapshot.masterReserveBytes ?? 0n) + masterPeak - incomingBytes;
   const fits = deviceFits && masterFits;
   const reasons: string[] = [];
   if (!deviceFits)

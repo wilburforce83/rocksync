@@ -53,6 +53,7 @@ it("finishes one song, closes the job without recovery, then continues after reo
       relativePath,
       direction: "outbound" as const,
       action: "add" as const,
+      method: "direct" as const,
       bytes: 4n,
       requiresApproval: true,
       approved: true,
@@ -92,6 +93,12 @@ it("finishes one song, closes the job without recovery, then continues after reo
     db.markInterruptedJobs();
     expect(db.getDeviceProfiles()[0]).toMatchObject({ autoSyncEnabled: true, syncPaused: true });
     expect(db.hasRecoveryJobs(profile.id)).toBe(false);
+    expect(db.getManagedEntries(profile.id).map((row) => row.relativePath)).toEqual(["one.mp3"]);
+    expect(db.listJournal(plan.id)[0].copy).toMatchObject({
+      method: "direct",
+      step: "verified",
+      sha256: db.getManagedEntries(profile.id)[0].deviceSha256,
+    });
     expect(db.listJournal(plan.id).map((op) => op.state)).toEqual(["committed"]);
     expect(await fs.readFile(path.join(deviceMusicRoot, "one.mp3"), "utf8")).toBe("data");
     await expect(fs.stat(path.join(deviceMusicRoot, "two.mp3"))).rejects.toMatchObject({

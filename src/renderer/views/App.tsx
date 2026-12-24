@@ -211,7 +211,7 @@ export default function App() {
   async function cleanupRecovery(jobId: string, operationId: string) {
     if (
       !window.confirm(
-        "Clear this sync record and remove its temporary files and verified backup? This cannot be undone.",
+        "Clear this record and remove verified recovery data? Any unfinished song stays in place. Move it aside before retrying if necessary.",
       )
     )
       return;
@@ -610,6 +610,7 @@ export default function App() {
     setReviewedOperationIds(
       new Set(
         nextPlan.operations
+          .filter((operation) => !operation.unavailable)
           .filter(
             (operation) =>
               (operation.direction === "outbound" && operation.action === "add") ||
@@ -1351,7 +1352,7 @@ export default function App() {
                               return next;
                             })
                           }
-                          disabled={busy || plan.blocked || approved}
+                          disabled={busy || plan.blocked || approved || !!operation.unavailable}
                         />
                         <span className="operationType">
                           {
@@ -1367,7 +1368,7 @@ export default function App() {
                         </span>
                         <span className="operationPath">
                           {operation.relativePath}
-                          <small>{operation.reason}</small>
+                          <small>{operation.unavailable ?? operation.reason}</small>
                         </span>
                         <span className="operationBytes">{formatBytes(operation.bytes)}</span>
                         {approved && operation.approved && (

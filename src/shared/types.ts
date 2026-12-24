@@ -130,7 +130,20 @@ export interface ComparisonResult {
 
 export type PlanDirection = "outbound" | "inbound" | "device";
 
+export type TransferMethod = "rename" | "direct" | "staged";
+export interface CopyCheckpoint {
+  method: TransferMethod;
+  step: "intent" | "created" | "flushed" | "publishing" | "verified";
+  identity?: string;
+  sha256?: string;
+  destination?: string;
+}
+
 export interface PlanOperation {
+  method?: TransferMethod;
+  sourceModifiedAtMs?: number;
+  sourceChangedAtMs?: number;
+  unavailable?: string;
   id: string;
   relativePath: string;
   direction: PlanDirection;
@@ -236,6 +249,7 @@ export type SyncJobState =
   | "resolved";
 
 export interface RecoveryOperation {
+  copy?: CopyCheckpoint;
   jobId: string;
   operationId: string;
   relativePath: string;
@@ -259,6 +273,7 @@ export interface RecoveryJob {
 }
 
 export interface RecoveryFileStatus {
+  needsReview?: boolean;
   jobId: string;
   operationId: string;
   relativePath: string;
@@ -290,6 +305,7 @@ export interface CapacitySnapshot {
   otherBytes?: bigint;
   masterFreeBytes?: bigint;
   masterReserveBytes?: bigint;
+  masterAllocationUnitBytes?: bigint;
   masterMeasured?: boolean;
 }
 

@@ -1,3 +1,4 @@
+import { assignMethods } from "../../src/sync/methods";
 import { describe, expect, it } from "vitest";
 import { calculateCapacity, defaultReserveBytes, GIB, MIB } from "../../src/domain/capacity";
 import type { CapacitySnapshot, PlanOperation } from "../../src/shared/types";
@@ -113,4 +114,48 @@ describe("capacity model", () => {
     expect(result.masterFits).toBe(false);
     expect(result.fits).toBe(false);
   });
+});
+it("budgets one allocation on qualified paths, without credit for a retained backup", () => {
+  const master = { exclusive: true, fat: false, exfat: false };
+  const fat = { exclusive: false, fat: true, exfat: false };
+  const copies = [
+    operation(513n),
+    { ...operation(300n), direction: "inbound" as const, action: "import" as const },
+  ];
+  assignMethods(copies, fat, master, false);
+  expect(copies.map((op) => op.method)).toEqual(["direct", "rename"]);
+  const capacity = {
+    capacityBytes: 10000n,
+    measured: true,
+    freeBytes: 1600n,
+    reserveBytes: 500n,
+    temporaryPeakBytes: 0n,
+    allocationUnitBytes: 512n,
+    masterAllocationUnitBytes: 4096n,
+    masterFreeBytes: 4600n,
+    masterMeasured: true,
+    masterReserveBytes: 500n,
+  };
+  expect(calculateCapacity(capacity, copies)).toMatchObject({
+    fits: true,
+    peakFreeBytes: 576n,
+    masterProjectedFreeBytes: 504n,
+  });
+  assignMethods(copies, fat, master, true);
+  expect(copies[0].method).toBe("staged");
+  expect(calculateCapacity(capacity, copies).fits).toBe(false);
+  const restricted = [operation(4n * GIB), operation(512n, "update"), operation(512n, "remove")];
+  assignMethods(restricted, fat, master, false);
+  expect(restricted.every((op) => op.unavailable)).toBe(true);
+  assignMethods(
+    restricted.map((op) => ({ ...op, unavailable: undefined })),
+    master,
+    master,
+    false,
+  );
+  expect(
+    calculateCapacity(capacity, [
+      { ...operation(512n, "remove"), approved: true, method: "rename" },
+    ]).releasesBytes,
+  ).toBe(0n);
 });

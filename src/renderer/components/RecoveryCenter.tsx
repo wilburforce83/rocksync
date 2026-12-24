@@ -127,7 +127,7 @@ export default function RecoveryCenter({
                           onClick={() => onCleanup(job.jobId, file.operationId)}
                           disabled={busy || job.deviceAvailable === false}
                         >
-                          Clean up
+                          {file.needsReview ? "Keep file and clear" : "Clean up"}
                         </button>
                       </div>
                     </div>

@@ -6,6 +6,7 @@ import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/pat
 import { assertContained } from "../filesystem/path-guard";
 import type {
   CopyPhase,
+  CopyCheckpoint,
   DeviceProfile,
   PlanOperation,
   SyncPlan,
@@ -15,7 +16,13 @@ import { TransferMeter } from "./transfer-meter";
 import { verifyPlanHash } from "../domain/plan";
 import type { JournalStore } from "./journal";
 import { pendingJournalEntry } from "./journal";
-import { copyVerifiedFile, copyVerifiedFileBetween, updateVerifiedFile } from "./copy";
+import {
+  copyVerifiedFile,
+  copyVerifiedFileBetween,
+  updateVerifiedFile,
+  parkManaged,
+  assertVacant,
+} from "./copy";
 
 const activeProfiles = new Set<string>();
 
@@ -65,6 +72,7 @@ async function assertCapacity(
   destinationRoot: string,
   requiredBytes: bigint,
   reserveBytes: bigint,
+  copies = 2n,
 ): Promise<void> {
   const capacity = await readCapacity(destinationRoot);
   const allocationUnit =
@@ -75,7 +83,7 @@ async function assertCapacity(
     requiredBytes === 0n
       ? 0n
       : ((requiredBytes + allocationUnit - 1n) / allocationUnit) * allocationUnit;
-  if (!capacity.measured || capacity.freeBytes < 2n * allocated + reserveBytes)
+  if (!capacity.measured || capacity.freeBytes < copies * allocated + reserveBytes)
     throw new Error("Current device free space is below the required transfer and safety reserve.");
 }
 
@@ -94,16 +102,32 @@ async function executeOperation(
   };
   if (!operation.approved && operation.requiresApproval)
     throw new Error(`Operation ${operation.relativePath} has not been approved.`);
+  if (operation.unavailable) throw new Error(operation.unavailable);
+  if (
+    operation.method === "direct" &&
+    (operation.action !== "add" || operation.direction !== "outbound")
+  )
+    throw new Error("Direct creation is only available for new outbound files.");
+  const copies = operation.method && operation.method !== "staged" ? 1n : 2n;
+  const checkpoints = {
+    method: operation.method,
+    sourceModifiedAtMs: operation.sourceModifiedAtMs,
+    sourceChangedAtMs: operation.sourceChangedAtMs,
+    expectedBytes: operation.method ? operation.bytes : undefined,
+    onCheckpoint: (copy: CopyCheckpoint) =>
+      context.journal.update(context.plan.id, operation.id, { copy }),
+  };
   if (operation.direction === "outbound") {
     const sourceRoot = context.plan.libraryRoot;
     const destinationRoot = context.plan.deviceMusicRoot;
-    const destinationPath = resolveAuthorisedPath(destinationRoot, operation.relativePath);
     const sourcePath = resolveAuthorisedPath(sourceRoot, operation.relativePath);
     const sourceStat = await fs.lstat(sourcePath);
     if (!sourceStat.isFile() || sourceStat.isSymbolicLink())
       throw new Error("Outbound source is not a regular file.");
-    let required = BigInt(sourceStat.size);
+    const required = BigInt(sourceStat.size);
     const copyOptions = {
+      ...checkpoints,
+      beforeFallback: () => assertCapacity(destinationRoot, required, context.reserveBytes, 1n),
       onActivity,
       signal: context.signal,
       expectedSourceSha256: operation.sourceSha256,
@@ -114,11 +138,7 @@ async function executeOperation(
       beforeCommit,
       assertCurrentDevice,
     };
-    if (operation.action === "update") {
-      const existingStat = await fs.lstat(destinationPath);
-      if (BigInt(existingStat.size) > required) required = BigInt(existingStat.size);
-    }
-    await assertCapacity(destinationRoot, required, context.reserveBytes);
+    await assertCapacity(destinationRoot, required, context.reserveBytes, copies);
     if (operation.action === "update") {
       if (!operation.expectedDestinationSha256)
         throw new Error("Update is missing its managed destination precondition.");
@@ -153,6 +173,7 @@ async function executeOperation(
       context.incomingDirectory,
       BigInt(sourceStat.size),
       masterCapacity.reserveBytes,
+      copies,
     );
     const result = await copyVerifiedFileBetween(
       context.plan.deviceMusicRoot,
@@ -160,6 +181,14 @@ async function executeOperation(
       context.incomingDirectory,
       incomingRelative,
       {
+        ...checkpoints,
+        beforeFallback: () =>
+          assertCapacity(
+            context.incomingDirectory!,
+            BigInt(sourceStat.size),
+            masterCapacity.reserveBytes,
+            1n,
+          ),
         onActivity,
         signal: context.signal,
         expectedSourceSha256: operation.sourceSha256,
@@ -179,48 +208,42 @@ async function executeOperation(
       throw new Error("Managed removal target is not a regular file.");
     if (!operation.expectedDestinationSha256)
       throw new Error("Removal is missing its managed content precondition.");
-    const { sha256File } = await import("../filesystem/scan");
-    const actual = await sha256File(devicePath, context.signal);
-    if (actual !== operation.expectedDestinationSha256)
-      throw new Error("Managed removal target changed outside RockSync.");
-    await assertCapacity(context.plan.deviceMusicRoot, BigInt(stat.size), context.reserveBytes);
     const recoveryDirectory = path.join(
       context.plan.deviceMusicRoot,
       ".rocksync-recovery",
       context.plan.id,
       "removed",
     );
-    await assertNoLinkComponents(context.plan.deviceMusicRoot, recoveryDirectory, true);
-    await fs.mkdir(recoveryDirectory, { recursive: true });
-    await assertNoLinkComponents(context.plan.deviceMusicRoot, recoveryDirectory, false);
-    await copyVerifiedFile(
+    await parkManaged(
       context.plan.deviceMusicRoot,
-      recoveryDirectory,
       operation.relativePath,
+      operation.expectedDestinationSha256,
+      recoveryDirectory,
       {
-        onActivity: () => onActivity("backup", 0n),
         signal: context.signal,
-        expectedSourceSha256: operation.expectedDestinationSha256,
-        onTemporaryPath: (temporaryPath: string) =>
-          context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
-        beforeCommit,
+        onActivity,
         assertCurrentDevice,
+        onBackupPath: (backupPath) =>
+          context.journal.update(context.plan.id, operation.id, { backupPath }),
       },
     );
-    await context.journal.update(context.plan.id, operation.id, {
-      backupPath: path.join(recoveryDirectory, ...operation.relativePath.split("/")),
-    });
-    await assertNoLinkComponents(context.plan.deviceMusicRoot, devicePath, false);
-    if ((await sha256File(devicePath, context.signal)) !== operation.expectedDestinationSha256)
-      throw new Error(
-        "The removal target changed while it was being backed up. Both files have been kept.",
-      );
-    checkCancelled(context.signal);
-    await assertCurrentDevice();
-    await fs.unlink(devicePath);
+    await beforeCommit();
+    await assertVacant(devicePath);
     return { bytes: BigInt(stat.size) };
   }
-  if (operation.action === "adopt") return { bytes: 0n };
+  if (operation.action === "adopt") {
+    if (!operation.sourceSha256 || operation.sourceSha256 !== operation.expectedDestinationSha256)
+      throw new Error("Adoption needs matching reviewed hashes.");
+    const { sha256File } = await import("../filesystem/scan");
+    for (const root of [context.plan.libraryRoot, context.plan.deviceMusicRoot]) {
+      const file = resolveAuthorisedPath(root, operation.relativePath);
+      await assertNoLinkComponents(root, file, false);
+      if ((await sha256File(file, context.signal)) !== operation.sourceSha256)
+        throw new Error("Adoption contents changed.");
+    }
+    await assertCurrentDevice();
+    return { bytes: operation.bytes, sha256: operation.sourceSha256 };
+  }
   throw new Error(`Unsupported sync operation: ${operation.action}`);
 }
 
@@ -258,7 +281,13 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
           meter?.report(operation, phase, bytes),
         );
         await context.faultInjector?.afterFilesystemCommitBeforeJournal?.(operation);
-        await context.journal.update(plan.id, operation.id, { state: "committed" });
+        if (context.journal.commit)
+          await context.journal.commit(plan.id, plan.profileId, operation, result);
+        else
+          await context.journal.update(plan.id, operation.id, {
+            state: "committed",
+            tempPath: undefined,
+          });
         context.onProgress?.({
           completed: completedOperations + 1,
           total,

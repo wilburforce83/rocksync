@@ -1,3 +1,4 @@
+import { fileIdentity } from "../../src/sync/copy";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -295,6 +296,12 @@ describe("explicit recovery management", () => {
       relativePath: "Artist/first.mp3",
       state: "failed",
       tempPath: firstTemp,
+      copy: {
+        method: "rename",
+        step: "flushed",
+        identity: fileIdentity(await fs.lstat(firstTemp)),
+        sha256: createHash("sha256").update("temporary").digest("hex"),
+      },
       updatedAtMs: Date.now(),
     });
     await journal.append({
@@ -337,4 +344,55 @@ describe("explicit recovery management", () => {
       (await journal.list("job-5")).find((entry) => entry.operationId === "op-5a")?.state,
     ).toBe("cleaned");
   });
+});
+it.each(["intent", "created", "flushed", "publishing", "verified"] as const)(
+  "preserves an unrelated same-size song after a direct %s interruption",
+  async (step) => {
+    const { deviceRoot, profile } = await fixture();
+    const current = job("direct", profile.id, "add:one", "song.mp3");
+    const file = path.join(deviceRoot, "song.mp3");
+    await fs.writeFile(file, "test");
+    const journal = new MemoryJournal();
+    await journal.append({
+      ...current.operations[0],
+      state: "copying",
+      copy: {
+        method: "direct",
+        step,
+        identity: fileIdentity(await fs.lstat(file)),
+        sha256: createHash("sha256").update("test").digest("hex"),
+      },
+    });
+    await fs.unlink(file);
+    await fs.writeFile(file, "keep");
+    const context = {
+      job: current,
+      deviceRoot,
+      recoveryRoot: path.join(deviceRoot, ".rocksync-recovery", "direct"),
+      reserveBytes: 1n,
+      journal,
+    };
+    expect((await cleanupRecoveryOperations(context, ["add:one"])).cleaned).toBe(0);
+    await cleanupRecoveryOperation(context, "add:one");
+    expect(await fs.readFile(file, "utf8")).toBe("keep");
+    expect((await journal.list("direct"))[0].state).toBe("cleaned");
+  },
+);
+it("never bulk deletes a legacy temporary file based on its name alone", async () => {
+  const { deviceRoot, profile } = await fixture();
+  const current = job("old", profile.id, "add:one", "song.mp3");
+  const tempPath = path.join(deviceRoot, ".rocksync-tmp-old");
+  await fs.writeFile(tempPath, "keep");
+  const journal = new MemoryJournal();
+  await journal.append({ ...current.operations[0], state: "copying", tempPath });
+  const context = {
+    job: current,
+    deviceRoot,
+    recoveryRoot: path.join(deviceRoot, ".rocksync-recovery", "old"),
+    reserveBytes: 1n,
+    journal,
+  };
+  expect((await cleanupRecoveryOperations(context, ["add:one"])).cleaned).toBe(0);
+  await cleanupRecoveryOperation(context, "add:one");
+  expect(await fs.readFile(tempPath, "utf8")).toBe("keep");
 });

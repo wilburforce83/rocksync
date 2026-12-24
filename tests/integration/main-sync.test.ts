@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { fileIdentity } from "../../src/sync/copy";
 import { AppDatabase } from "../../src/db/database";
 import { registerDevice, DEVICE_MARKER_NAME } from "../../src/devices/registration";
 import { createImmutablePlan } from "../../src/domain/plan";
@@ -125,8 +126,17 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
       updatedAtMs: i,
     });
   }
+  const temp = path.join(device, ".rocksync-tmp-87");
+  await fs.writeFile(temp, "unfinished");
+  db.updateJournal(old.id, "add:87.flac", {
+    copy: {
+      method: "rename",
+      step: "flushed",
+      identity: fileIdentity(await fs.lstat(temp)),
+      sha256: await sha256File(temp),
+    },
+  });
   db.close();
-  await fs.writeFile(path.join(device, ".rocksync-tmp-87"), "unfinished");
   await import("../../src/main/main");
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
   const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
@@ -148,6 +158,7 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await expect(cancelled).rejects.toThrow(/cancelled/i);
   expect(await inspect()).toEqual([]);
   const plan = await build();
+  expect(plan.operations[0].method).toBe("rename");
   expect(plan.operations.map((op) => op.relativePath)).toEqual(["87.flac"]);
   await invoke("plan:review", plan.id, [plan.operations[0].id]);
   expect(await invoke("plan:execute", plan.id)).toMatchObject({

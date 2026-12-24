@@ -23,6 +23,8 @@ import { normaliseRelativePath } from "../domain/selection";
 import { buildPlan as buildDomainPlan } from "../domain/planner";
 import { isSafeAutomaticAddPlan } from "../domain/autosync";
 import { createImmutablePlan, hashEvidence } from "../domain/plan";
+import { describeVolume } from "../sync/io";
+import { assignMethods } from "../sync/methods";
 import { calculateCapacity } from "../domain/capacity";
 import { executePlan as executeSyncPlan } from "../sync/executor";
 import {
@@ -287,6 +289,7 @@ async function createRecoveryContext(jobId: string) {
   const context = {
     job,
     deviceRoot: musicRoot,
+    libraryRoot: database.getLibrary()?.rootPath,
     recoveryRoot: path.join(musicRoot, ".rocksync-recovery", jobId),
     reserveBytes: (await readCapacity(musicRoot)).reserveBytes,
     journal: new SqliteJournal(database),
@@ -637,6 +640,14 @@ async function buildPlanForDevice(
       });
     }
   }
+  const deviceCaps = await describeVolume(musicRoot);
+  const libraryCaps = await describeVolume(library.rootPath);
+  assignMethods(operations, deviceCaps, libraryCaps, autoSyncRunning);
+  for (const op of operations) {
+    const source = (op.direction === "inbound" ? deviceFiles : libraryFiles).get(op.relativePath);
+    op.sourceModifiedAtMs = source?.modifiedAtMs;
+    op.sourceChangedAtMs = source?.changedAtMs;
+  }
   const capacity = await readCapacity(musicRoot);
   const existingManagedBytes = managedEntries.reduce(
     (total, entry) => total + (deviceFiles.get(entry.relativePath)?.bytes ?? 0n),
@@ -649,20 +660,15 @@ async function buildPlanForDevice(
   capacity.existingManagedBytes = existingManagedBytes;
   capacity.unmanagedMusicBytes = unmanagedMusicBytes > 0n ? unmanagedMusicBytes : 0n;
   capacity.otherBytes = otherBytes;
-  // The original remains until the staged and final backup are verified.
-  const unit = capacity.allocationUnitBytes || 1n;
-  capacity.temporaryPeakBytes = operations
-    .filter((operation) => operation.action === "update" || operation.action === "remove")
-    .reduce((peak, operation) => {
-      const bytes = deviceFiles.get(operation.relativePath)?.bytes ?? 0n;
-      const pair = 2n * ((bytes + unit - 1n) / unit) * unit;
-      return pair > peak ? pair : peak;
-    }, 0n);
   const masterCapacity = await readCapacity(library.rootPath);
+  capacity.masterAllocationUnitBytes = masterCapacity.allocationUnitBytes;
   capacity.masterFreeBytes = masterCapacity.freeBytes;
   capacity.masterReserveBytes = masterCapacity.reserveBytes;
   capacity.masterMeasured = masterCapacity.measured;
-  const capacityResult = calculateCapacity(capacity, operations);
+  const capacityResult = calculateCapacity(
+    capacity,
+    operations.filter((op) => !op.unavailable && op.direction === "outbound"),
+  );
   signal.throwIfAborted();
   const plan = createImmutablePlan({
     id: newId(),
@@ -708,7 +714,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   if (!profile.volumeId) throw new Error("Missing registered volume identity.");
   const session = sessions.begin(plan.id, profile.id, profile.volumeId);
   let startedJob = false;
-  const byPath = new Map(plan.operations.map((op) => [op.relativePath, op]));
+
   try {
     const matchingVolumes = currentVolumes.filter(
       (item) =>
@@ -767,26 +773,6 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
           await assertNoLinkComponents(currentMatches[0].mountPath, musicRoot, false);
         },
         onTransfer: (progress) => sendToWindow("sync:progress", progress),
-        onProgress: ({ relativePath, bytes, sha256 }) => {
-          const operation = byPath.get(relativePath);
-          if (!operation) return;
-          const verifiedSourceSha256 = operation.sourceSha256 ?? sha256;
-          if (
-            (operation.direction === "outbound" || operation.action === "adopt") &&
-            verifiedSourceSha256
-          ) {
-            database.upsertManagedEntry({
-              profileId: plan.profileId,
-              relativePath,
-              sourceSha256: verifiedSourceSha256,
-              deviceSha256: verifiedSourceSha256,
-              bytes: bytes || operation.bytes,
-              verifiedAtMs: Date.now(),
-            });
-          } else if (operation.action === "remove") {
-            database.deleteManagedEntry(plan.profileId, relativePath);
-          }
-        },
       });
       database.finishSyncJob(plan.id, result.state);
       return result;
@@ -1230,7 +1216,17 @@ handle("plan:build", (event, profileId: unknown, volumeId: unknown) => {
       const usbMbps = await speed;
       signal.throwIfAborted();
       // Display only. Estimates never enter the stored plan or its approval hash.
-      return { ...plan, transferInfo: { usbMbps, ...database.transferHistory(profileId) } };
+      return {
+        ...plan,
+        transferInfo: {
+          usbMbps,
+          ...database.transferHistory(
+            profileId,
+            plan.operations.find((op) => op.direction === "outbound")?.method,
+            plan.operations.find((op) => op.direction === "inbound")?.method,
+          ),
+        },
+      };
     })
     .finally(() => {
       manualPlanning = undefined;
@@ -1240,7 +1236,7 @@ handle("plan:cancel-build", (event) => {
   assertTrustedSender(event);
   manualPlanning?.abort(new Error("Review cancelled. No files were changed."));
 });
-handle("plan:review", (event, planId: unknown, operationIds: unknown) => {
+handle("plan:review", async (event, planId: unknown, operationIds: unknown) => {
   assertTrustedSender(event);
   if (
     typeof planId !== "string" ||
@@ -1254,6 +1250,23 @@ handle("plan:review", (event, planId: unknown, operationIds: unknown) => {
   const knownIds = new Set(plan.operations.map((op) => op.id));
   if ([...approved].some((id) => !knownIds.has(id)))
     throw new Error("The review contains an operation that is not in the plan.");
+  const selected = plan.operations.filter((op) => approved.has(op.id));
+  if (selected.some((op) => op.unavailable))
+    throw new Error("A selected file cannot be transferred safely.");
+  const capacity = await readCapacity(plan.deviceMusicRoot);
+  const master = await readCapacity(plan.libraryRoot);
+  const budget = calculateCapacity(
+    {
+      ...capacity,
+      masterFreeBytes: master.freeBytes,
+      masterReserveBytes: master.reserveBytes,
+      masterMeasured: master.measured,
+      masterAllocationUnitBytes: master.allocationUnitBytes,
+    },
+    selected,
+  );
+  if (!budget.fits) throw new Error(budget.reason);
+  if (plans.get(planId) !== plan) throw new Error("The plan changed. Review changes again.");
   const reviewed = createImmutablePlan({
     id: plan.id,
     profileId: plan.profileId,
@@ -1267,7 +1280,7 @@ handle("plan:review", (event, planId: unknown, operationIds: unknown) => {
     })),
     blocked: plan.blocked,
     blockReasons: plan.blockReasons,
-    capacity: plan.capacity,
+    capacity: budget,
     libraryEvidenceHash: plan.libraryEvidenceHash,
     deviceEvidenceHash: plan.deviceEvidenceHash,
   });
