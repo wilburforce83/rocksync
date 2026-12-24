@@ -27,7 +27,7 @@ jobs:
       - run: npm test
       - name: Run Electron GUI smoke suite
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm run test:e2e:gui
+        run: xvfb-run --auto-servernum env ELECTRON_DISABLE_SANDBOX=1 npm run test:e2e:gui
       - name: Run Electron GUI smoke suite
         if: runner.os != 'Linux'
         run: npm run test:e2e:gui
