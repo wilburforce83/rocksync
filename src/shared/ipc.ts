@@ -9,6 +9,7 @@ import type {
   SelectionRule,
   SyncProgress,
   PlanProgress,
+  PlanPreview,
   SyncPlan,
   RecoveryDetail,
   RecoveryCleanupSummary,
@@ -33,7 +34,7 @@ export interface RockSyncApi {
   setAutomaticSyncPaused(paused: boolean): Promise<boolean>;
   setSelectionRules(rules: SelectionRule[], profileId?: string): Promise<SelectionRule[]>;
   getSelectionRules(profileId: string): Promise<SelectionRule[]>;
-  buildPlan(profileId: string, volumeId: string): Promise<SyncPlan | undefined>;
+  buildPlan(profileId: string, volumeId: string): Promise<PlanPreview | undefined>;
   reviewPlan(planId: string, operationIds: string[]): Promise<SyncPlan>;
   executePlan(planId: string): Promise<ExecutionReport>;
   cancelPlan(planId: string): Promise<void>;

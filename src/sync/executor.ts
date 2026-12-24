@@ -4,7 +4,14 @@ import { readDeviceMarker } from "../devices/registration";
 import { readCapacity } from "../filesystem/space";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { assertContained } from "../filesystem/path-guard";
-import type { DeviceProfile, PlanOperation, SyncPlan } from "../shared/types";
+import type {
+  CopyPhase,
+  DeviceProfile,
+  PlanOperation,
+  SyncPlan,
+  SyncProgress,
+} from "../shared/types";
+import { TransferMeter } from "./transfer-meter";
 import { verifyPlanHash } from "../domain/plan";
 import type { JournalStore } from "./journal";
 import { pendingJournalEntry } from "./journal";
@@ -20,6 +27,7 @@ export interface ExecutePlanContext {
   journal: JournalStore;
   signal?: AbortSignal;
   assertCurrentDevice?: () => Promise<void>;
+  onTransfer?: (progress: SyncProgress) => void;
   faultInjector?: {
     beforeCommit?: (operation: PlanOperation) => void | Promise<void>;
     afterFilesystemCommitBeforeJournal?: (operation: PlanOperation) => void | Promise<void>;
@@ -73,6 +81,7 @@ async function assertCapacity(
 async function executeOperation(
   context: ExecutePlanContext,
   operation: PlanOperation,
+  onActivity: (phase: CopyPhase, bytes: bigint) => void,
 ): Promise<{ bytes: bigint; sha256?: string }> {
   checkCancelled(context.signal);
   await assertDeviceIdentity(context);
@@ -94,6 +103,7 @@ async function executeOperation(
       throw new Error("Outbound source is not a regular file.");
     let required = BigInt(sourceStat.size);
     const copyOptions = {
+      onActivity,
       signal: context.signal,
       expectedSourceSha256: operation.sourceSha256,
       onTemporaryPath: (temporaryPath: string) =>
@@ -149,6 +159,7 @@ async function executeOperation(
       context.incomingDirectory,
       incomingRelative,
       {
+        onActivity,
         signal: context.signal,
         expectedSourceSha256: operation.sourceSha256,
         onTemporaryPath: (temporaryPath: string) =>
@@ -186,6 +197,7 @@ async function executeOperation(
       recoveryDirectory,
       operation.relativePath,
       {
+        onActivity: () => onActivity("backup", 0n),
         signal: context.signal,
         expectedSourceSha256: operation.expectedDestinationSha256,
         onTemporaryPath: (temporaryPath: string) =>
@@ -223,6 +235,8 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
   let completedOperations = 0;
   let verifiedBytes = 0n;
   try {
+    const meter = context.onTransfer && new TransferMeter(plan, context.onTransfer);
+    const total = plan.operations.filter((op) => !op.requiresApproval || op.approved).length;
     for (const operation of plan.operations) {
       if (context.signal?.aborted)
         return { state: "cancelled", completedOperations, verifiedBytes };
@@ -236,18 +250,22 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
       }
       await context.journal.update(plan.id, operation.id, { state: "copying" });
       try {
-        const result = await executeOperation(context, operation);
+        meter?.report(operation, "preparing");
+        const result = await executeOperation(context, operation, (phase, bytes) =>
+          meter?.report(operation, phase, bytes),
+        );
         await context.faultInjector?.afterFilesystemCommitBeforeJournal?.(operation);
-        verifiedBytes += result.bytes;
-        completedOperations += 1;
         await context.journal.update(plan.id, operation.id, { state: "committed" });
         context.onProgress?.({
-          completed: completedOperations,
-          total: plan.operations.length,
+          completed: completedOperations + 1,
+          total,
           relativePath: operation.relativePath,
           bytes: result.bytes,
           sha256: result.sha256,
         });
+        if (operation.direction !== "device") verifiedBytes += result.bytes;
+        completedOperations += 1;
+        meter?.report(operation, "committed", result.bytes);
       } catch (error) {
         const cancelled = error instanceof Error && error.message === "Sync cancelled.";
         await context.journal.update(plan.id, operation.id, {

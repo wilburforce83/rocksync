@@ -71,6 +71,7 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
       } catch {
         capacity = undefined;
       }
+      const isUSB = drive.isUSB === true || drive.busType?.toUpperCase() === "USB";
       volumes.push({
         id: `${identity.value ?? "unidentified"}:${mountPath}`,
         volumeIdentity: identity.value,
@@ -81,6 +82,8 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
         isRemovable: drive.isRemovable,
         isSystem: drive.isSystem,
         isReadOnly: drive.isReadOnly,
+        isUSB,
+        usbDiskName: isUSB ? path.basename(drive.device) : undefined,
         totalBytes: capacity?.capacityBytes,
         freeBytes: capacity?.freeBytes,
         allocationUnitBytes: capacity?.allocationUnitBytes,

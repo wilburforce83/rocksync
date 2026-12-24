@@ -9,7 +9,7 @@ import { createImmutablePlan } from "../../src/domain/plan";
 import { executePlan } from "../../src/sync/executor";
 import { MemoryJournal } from "../../src/sync/journal";
 import { copyVerifiedFile } from "../../src/sync/copy";
-import type { DeviceProfile, PlanOperation } from "../../src/shared/types";
+import type { DeviceProfile, PlanOperation, SyncProgress } from "../../src/shared/types";
 
 const roots: string[] = [];
 
@@ -59,6 +59,22 @@ function makePlan(
 }
 
 describe("verified sync executor on synthetic roots", () => {
+  it("reports per-pass work separately from committed progress", async () => {
+    const { libraryRoot, deviceMusicRoot } = await fixture();
+    const length = 1024 * 1024 + 15;
+    await fs.writeFile(path.join(libraryRoot, "large.mp3"), Buffer.alloc(length, 29));
+    const activities: Array<[string, bigint]> = [];
+    await copyVerifiedFile(libraryRoot, deviceMusicRoot, "large.mp3", {
+      onActivity: (phase, bytes) => activities.push([phase, bytes]),
+    });
+    for (const phase of ["staging", "checking-stage", "writing", "checking-file"]) {
+      expect(activities.filter(([name]) => name === phase)).toEqual([
+        [phase, 1048576n],
+        [phase, BigInt(length)],
+      ]);
+    }
+  });
+
   it.each(["update", "remove"] as const)(
     "preserves an unexpected file appearing during %s",
     async (action) => {
@@ -142,23 +158,38 @@ describe("verified sync executor on synthetic roots", () => {
       sourceSha256: hash,
     };
     const journal = new MemoryJournal();
-    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [operation]);
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      { ...operation, id: "add:unselected", relativePath: "unselected.mp3", approved: false },
+      operation,
+    ]);
     let progressSha256: string | undefined;
+    const events: SyncProgress[] = [];
     const result = await executePlan({
       plan,
       profile,
       reserveBytes: 1n,
       journal,
+      onTransfer: (event) => events.push(event),
       onProgress: (progress) => {
         progressSha256 = progress.sha256;
       },
     });
     expect(result.state).toBe("completed");
     expect(progressSha256).toBe(hash);
+    expect(events[0]).toMatchObject({ completed: 0, total: 1, verifiedBytes: 0n, totalBytes: 18n });
+    expect(events.at(-1)).toMatchObject({
+      completed: 1,
+      total: 1,
+      phase: "committed",
+      verifiedBytes: 18n,
+    });
     expect(await fs.readFile(path.join(deviceMusicRoot, operation.relativePath), "utf8")).toBe(
       "synthetic-track-v1",
     );
-    expect((await journal.list(plan.id))[0].state).toBe("committed");
+    expect((await journal.list(plan.id)).map((entry) => entry.state)).toEqual([
+      "skipped",
+      "committed",
+    ]);
   });
 
   it("updates only an unchanged managed target and leaves a verified rollback copy", async () => {

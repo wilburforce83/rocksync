@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppDatabase } from "../../src/db/database";
 import { SqliteJournal, pendingJournalEntry } from "../../src/sync/journal";
 import { createImmutablePlan } from "../../src/domain/plan";
@@ -15,6 +15,61 @@ afterEach(async () => {
 });
 
 describe("local SQLite records", () => {
+  it("estimates speed per profile from completed, comparable copies only", async () => {
+    const database = new AppDatabase(":memory:");
+    const journal = new SqliteJournal(database);
+    let now = 100000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      for (const [profileId, state, seconds, actions] of [
+        ["player", "completed", 10, ["add", "restore"]],
+        ["player", "completed", 5, ["update"]],
+        ["other", "completed", 30, ["add"]],
+        ["player", "failed", 100, ["add"]],
+        ["player", "completed", 100, ["add", "remove"]],
+        ["player", "completed", 100, ["adopt"]],
+        ["player", "completed", 20, ["import"]],
+        ["player", "completed", 0, ["add"]],
+      ] as const) {
+        const id = String(now++);
+        database.startSyncJob(
+          createImmutablePlan({
+            id,
+            profileId,
+            libraryRoot: "/library",
+            deviceMusicRoot: "/device",
+            libraryScanGeneration: "library",
+            deviceScanGeneration: "device",
+            blocked: false,
+            blockReasons: [],
+            operations: [],
+          }),
+        );
+        for (const action of actions) {
+          await journal.append({
+            jobId: id,
+            operationId: action + ":track.mp3",
+            relativePath: "track.mp3",
+            state: "committed",
+            expectedBytes: 10000000n,
+            updatedAtMs: now,
+          });
+        }
+        now += seconds * 1000;
+        database.finishSyncJob(id, state);
+      }
+      expect(database.transferHistory("player")).toEqual({
+        outboundBps: 2000000,
+        inboundBps: 500000,
+      });
+      expect(database.transferHistory("other").outboundBps).toBeCloseTo(10000000 / 30);
+      expect(database.transferHistory("unseen").outboundBps).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+      database.close();
+    }
+  });
+
   it("persists independent selection, profile, managed and journal records", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-db-"));
     roots.push(root);

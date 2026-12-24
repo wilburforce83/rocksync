@@ -7,6 +7,7 @@ import type {
   SelectionRule,
   SyncJobState,
   SyncPlan,
+  TransferInfo,
   ScanResult,
   SerializedScanResult,
 } from "../shared/types";
@@ -393,6 +394,38 @@ export class AppDatabase {
       message: row.message ?? undefined,
       updatedAtMs: row.updated_at_ms,
     }));
+  }
+
+  /** Use only comparable, completed transfers. Job time includes verification and flushes. */
+  public transferHistory(profileId: string): TransferInfo {
+    const jobs = this.db
+      .prepare(`
+      WITH recent AS (
+        SELECT job_id, updated_at_ms - created_at_ms AS elapsed
+        FROM sync_job WHERE profile_id = ? AND state = 'completed'
+        ORDER BY created_at_ms DESC LIMIT 8
+      ), copies AS (
+        SELECT j.job_id, j.elapsed, CAST(o.expected_bytes AS REAL) AS bytes,
+          CASE WHEN o.state <> 'committed' OR o.expected_bytes IS NULL THEN 'other'
+            WHEN o.operation_id GLOB 'add:*' OR o.operation_id GLOB 'restore:*'
+              OR o.operation_id GLOB 'update:*' THEN 'outbound'
+            WHEN o.operation_id GLOB 'import:*' THEN 'inbound' ELSE 'other' END AS direction
+        FROM recent j JOIN sync_job_operation o ON o.job_id = j.job_id
+        WHERE o.state <> 'skipped'
+      )
+      SELECT MIN(direction) AS direction, SUM(bytes) AS bytes, elapsed
+      FROM copies GROUP BY job_id, elapsed
+      HAVING MIN(direction) = MAX(direction) AND MIN(direction) <> 'other' AND elapsed >= 1000
+    `)
+      .all(profileId) as Array<{ direction: string; bytes: number; elapsed: number }>;
+    const rate = (direction: string) => {
+      const samples = jobs.filter((job) => job.direction === direction && job.bytes > 0);
+      const duration = samples.reduce((sum, job) => sum + job.elapsed, 0);
+      if (!duration) return undefined;
+      const bps = (samples.reduce((sum, job) => sum + job.bytes, 0) * 1000) / duration;
+      return Number.isFinite(bps) && bps > 0 ? bps : undefined;
+    };
+    return { outboundBps: rate("outbound"), inboundBps: rate("inbound") };
   }
 
   public startSyncJob(plan: SyncPlan): void {

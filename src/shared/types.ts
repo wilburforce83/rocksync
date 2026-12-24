@@ -86,6 +86,8 @@ export interface MountedVolume {
   isRemovable: boolean;
   isSystem: boolean;
   isReadOnly: boolean;
+  isUSB?: boolean;
+  usbDiskName?: string;
   filesystem?: string;
   allocationUnitBytes?: bigint;
   totalBytes?: bigint;
@@ -157,6 +159,14 @@ export interface SyncPlan {
   immutableHash: string;
 }
 
+export interface TransferInfo {
+  usbMbps?: number;
+  outboundBps?: number;
+  inboundBps?: number;
+}
+
+export type PlanPreview = SyncPlan & { transferInfo?: TransferInfo };
+
 export interface ExecutionReport {
   state: "completed" | "cancelled" | "failed";
   completedOperations: number;
@@ -164,13 +174,21 @@ export interface ExecutionReport {
   error?: string;
 }
 
+export type CopyPhase = "staging" | "checking-stage" | "writing" | "checking-file" | "backup";
+
 export interface SyncProgress {
   planId: string;
   completed: number;
   total: number;
   relativePath: string;
-  bytes: bigint;
-  sha256?: string;
+  phase: CopyPhase | "preparing" | "committed";
+  phaseBytes: bigint;
+  fileBytes: bigint;
+  verifiedBytes: bigint;
+  totalBytes: bigint;
+  elapsedMs: number;
+  recentBps?: number;
+  averageBps?: number;
 }
 
 export type PlanProgressPhase = "scanning-device" | "hashing-device" | "hashing-library";

@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import started from "electron-squirrel-startup";
 import { AppDatabase } from "../db/database";
+import { readUsbMbps } from "../devices/link-speed";
 import { listMountedVolumes, preserveConfidentVolumeIdentities } from "../devices/volumes";
 import { readDeviceMarker, registerDevice } from "../devices/registration";
 import { scanDirectory, sha256File } from "../filesystem/scan";
@@ -44,7 +45,6 @@ import {
   type PlanOperation,
   type ScanResult,
   type SelectionRule,
-  type SyncProgress,
   type SyncPlan,
   type RecoveryDetail,
   type RecoveryCleanupSummary,
@@ -764,16 +764,8 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
             throw new Error("The registered device was disconnected or remounted; sync stopped.");
           await assertNoLinkComponents(currentMatches[0].mountPath, musicRoot, false);
         },
-        onProgress: ({ completed, total, relativePath, bytes, sha256 }) => {
-          const progress: SyncProgress = {
-            planId: plan.id,
-            completed,
-            total,
-            relativePath,
-            bytes,
-            sha256,
-          };
-          sendToWindow("sync:progress", progress);
+        onTransfer: (progress) => sendToWindow("sync:progress", progress),
+        onProgress: ({ relativePath, bytes, sha256 }) => {
           const operation = byPath.get(relativePath);
           if (!operation) return;
           const verifiedSourceSha256 = operation.sourceSha256 ?? sha256;
@@ -1215,9 +1207,19 @@ handle("plan:build", (event, profileId: unknown, volumeId: unknown) => {
   if (manualPlanning || autoSyncRunning || activeSyncProfiles.size)
     throw new Error("Wait for the current sync check to finish.");
   manualPlanning = new AbortController();
-  return buildPlanForDevice(profileId, volumeId, manualPlanning.signal).finally(() => {
-    manualPlanning = undefined;
-  });
+  const signal = manualPlanning.signal;
+  const speed = readUsbMbps(currentVolumes.find((volume) => volume.id === volumeId));
+  return buildPlanForDevice(profileId, volumeId, signal)
+    .then(async (plan) => {
+      if (!plan || plan.blocked || !plan.operations.length) return plan;
+      const usbMbps = await speed;
+      signal.throwIfAborted();
+      // Display only. Estimates never enter the stored plan or its approval hash.
+      return { ...plan, transferInfo: { usbMbps, ...database.transferHistory(profileId) } };
+    })
+    .finally(() => {
+      manualPlanning = undefined;
+    });
 });
 handle("plan:cancel-build", (event) => {
   assertTrustedSender(event);

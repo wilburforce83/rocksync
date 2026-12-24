@@ -1,4 +1,4 @@
-const { contextBridge } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 
 const scan = {
   generationId: "e2e-library-scan",
@@ -132,7 +132,16 @@ const plan = {
   blockReasons: [],
   capacity,
   immutableHash: "e2e-plan-hash",
+  transferInfo: { usbMbps: 480, outboundBps: 2000000 },
 };
+plan.operations[0].bytes = 20000000n;
+plan.operations.push({
+  ...plan.operations[0],
+  id: "add:Artist/Album/second.mp3",
+  relativePath: "Artist/Album/second.mp3",
+  bytes: 120000000n,
+});
+let reportProgress;
 
 const files = Array.from({ length: 88 }, (_, index) => ({
   jobId: "interrupted",
@@ -211,9 +220,32 @@ contextBridge.exposeInMainWorld("rocksync", {
       approved: operationIds.includes(operation.id),
     })),
   }),
-  executePlan: async () => ({ state: "completed", completedOperations: 1, verifiedBytes: 4096n }),
+  executePlan: async () => {
+    const finished = new Promise((resolve) => ipcRenderer.once("fixture:finish", () => resolve()));
+    reportProgress({
+      planId: plan.id,
+      completed: 1,
+      total: 2,
+      relativePath: "Album/".repeat(90) + "second.mp3",
+      phase: "checking-stage",
+      phaseBytes: 30000000n,
+      fileBytes: 120000000n,
+      verifiedBytes: 20000000n,
+      totalBytes: 140000000n,
+      elapsedMs: 10000,
+      recentBps: 1000000,
+      averageBps: 2000000,
+    });
+    await finished;
+    return { state: "completed", completedOperations: 2, verifiedBytes: 140000000n };
+  },
   cancelPlan: async () => undefined,
-  onSyncProgress: () => () => undefined,
+  onSyncProgress: (callback) => {
+    reportProgress = callback;
+    return () => {
+      reportProgress = undefined;
+    };
+  },
   onPlanProgress: () => () => undefined,
   onAutomaticSyncStatus: () => () => undefined,
   setTheme: async () => undefined,

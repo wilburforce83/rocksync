@@ -3,10 +3,12 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { openRegularFile } from "../filesystem/open";
+import type { CopyPhase } from "../shared/types";
 
 const CHUNK_SIZE = 1024 * 1024;
 
 export interface CopyOptions {
+  onActivity?: (phase: CopyPhase, bytes: bigint) => void;
   signal?: AbortSignal;
   expectedDestinationSha256?: string;
   expectedSourceSha256?: string;
@@ -32,6 +34,7 @@ async function hashAndCopy(
   source: fs.FileHandle,
   destination: fs.FileHandle,
   signal?: AbortSignal,
+  progress?: (bytes: bigint) => void,
 ): Promise<{ bytes: bigint; sha256: string }> {
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
@@ -51,6 +54,7 @@ async function hashAndCopy(
     }
     position += bytesRead;
     total += BigInt(bytesRead);
+    progress?.(total);
   }
   return { bytes: total, sha256: hash.digest("hex") };
 }
@@ -59,6 +63,7 @@ async function hashFileHandle(
   file: fs.FileHandle,
   expectedBytes: bigint,
   signal?: AbortSignal,
+  progress?: (bytes: bigint) => void,
 ): Promise<string> {
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
@@ -71,6 +76,7 @@ async function hashFileHandle(
     hash.update(buffer.subarray(0, bytesRead));
     position += bytesRead;
     total += BigInt(bytesRead);
+    progress?.(total);
   }
   if (total !== expectedBytes) throw new Error("Destination size changed during verification.");
   return hash.digest("hex");
@@ -90,12 +96,16 @@ async function copyToExclusiveDestination(
   try {
     destination = await fs.open(destinationPath, "wx+");
     created = await destination.stat();
-    const copied = await hashAndCopy(source, destination, signal);
+    const copied = await hashAndCopy(source, destination, signal, (bytes) =>
+      options.onActivity?.("writing", bytes),
+    );
     await destination.sync();
     if (
       copied.bytes !== expectedBytes ||
       copied.sha256 !== expectedSha256 ||
-      (await hashFileHandle(destination, expectedBytes, signal)) !== expectedSha256
+      (await hashFileHandle(destination, expectedBytes, signal, (bytes) =>
+        options.onActivity?.("checking-file", bytes),
+      )) !== expectedSha256
     )
       throw new Error("Final destination verification failed.");
     await options.assertCurrentDevice?.();
@@ -173,7 +183,9 @@ async function copyVerifiedFileInternal(
     temp = await fs.open(tempPath, "wx");
     tempIdentity = await temp.stat();
     await options.onTemporaryPath?.(tempPath);
-    const copied = await hashAndCopy(source, temp, options.signal);
+    const copied = await hashAndCopy(source, temp, options.signal, (bytes) =>
+      options.onActivity?.("staging", bytes),
+    );
     await temp.sync();
     const sourceStatAfter = await fs.lstat(sourcePath);
     if (
@@ -185,7 +197,12 @@ async function copyVerifiedFileInternal(
     temp = undefined;
     const verifiedTemp = await openRegularFile(tempPath);
     try {
-      const verifiedHash = await hashFileHandle(verifiedTemp, copied.bytes, options.signal);
+      const verifiedHash = await hashFileHandle(
+        verifiedTemp,
+        copied.bytes,
+        options.signal,
+        (bytes) => options.onActivity?.("checking-stage", bytes),
+      );
       if (verifiedHash !== copied.sha256) throw new Error("Temporary file verification failed.");
     } finally {
       await verifiedTemp.close();
@@ -272,6 +289,7 @@ export async function updateVerifiedFile(
     signal: options.signal,
     expectedSourceSha256: expectedDestinationSha256,
     onTemporaryPath: options.onTemporaryPath,
+    onActivity: () => options.onActivity?.("backup", 0n),
     beforeCommit: options.assertCurrentDevice,
     assertCurrentDevice: options.assertCurrentDevice,
   });

@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import FolderTree from "../components/FolderTree";
 import DevicePane from "../components/DevicePane";
 import CapacityStrip from "../components/CapacityStrip";
+import TransferProgress, {
+  createProgressStore,
+  formatTransferSize,
+  TransferEstimate,
+} from "../components/TransferProgress";
 import Modal from "../components/Modal";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
@@ -15,7 +20,7 @@ import type {
   PlanProgress,
   SelectionRule,
   SyncPlan,
-  SyncProgress,
+  PlanPreview,
 } from "../../shared/types";
 import brandIconUrl from "../../../assets/branding/app-icon.png";
 import brandWordmarkUrl from "../../../assets/branding/wordmark.svg";
@@ -70,11 +75,14 @@ export default function App() {
   const [automaticSyncing, setAutomaticSyncing] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planProgress, setPlanProgress] = useState<PlanProgress>();
-  const [plan, setPlan] = useState<SyncPlan>();
+  const [plan, setPlan] = useState<PlanPreview>();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [syncSummaryOpen, setSyncSummaryOpen] = useState(false);
   const [reviewedOperationIds, setReviewedOperationIds] = useState<Set<string>>(new Set());
-  const [progress, setProgress] = useState<SyncProgress>();
+  const [transfer] = useState(createProgressStore);
+  const [manualPlanId, setManualPlanId] = useState<string>();
+  const transferringId = useSyncExternalStore(transfer.subscribe, () => transfer.read()?.planId);
+  const activePlanId = transferringId ?? manualPlanId;
   const [recoveryDetails, setRecoveryDetails] = useState<
     import("../../shared/types").RecoveryDetail[]
   >([]);
@@ -258,7 +266,14 @@ export default function App() {
     }
   }
 
-  useEffect(() => window.rocksync.onSyncProgress(setProgress), []);
+  useEffect(
+    () =>
+      window.rocksync.onSyncProgress((progress) => {
+        if (transfer.read()?.planId !== progress.planId) setMessage("Synchronising…");
+        transfer.update(progress);
+      }),
+    [transfer],
+  );
 
   useEffect(
     () =>
@@ -281,10 +296,10 @@ export default function App() {
           status.state === "waiting" ||
           status.state === "blocked"
         ) {
-          setProgress(undefined);
+          transfer.update();
         }
       }),
-    [refreshRecovery],
+    [refreshRecovery, transfer],
   );
 
   useEffect(() => {
@@ -557,7 +572,7 @@ export default function App() {
     }
   }
 
-  function preparePlan(nextPlan: SyncPlan) {
+  function preparePlan(nextPlan: PlanPreview) {
     setPlan(nextPlan);
     setReviewedOperationIds(
       new Set(
@@ -609,7 +624,7 @@ export default function App() {
     setBusy(true);
     try {
       const approved = await window.rocksync.reviewPlan(plan.id, [...reviewedOperationIds]);
-      setPlan(approved);
+      setPlan({ ...approved, transferInfo: plan.transferInfo });
       setMessage("Selection approved. You can synchronise whenever you are ready.");
     } catch (error: unknown) {
       setReviewOpen(false);
@@ -629,19 +644,15 @@ export default function App() {
       return;
     setBusy(true);
     setReviewOpen(false);
-    setProgress({
-      planId: executablePlan.id,
-      completed: 0,
-      total: executablePlan.operations.length,
-      relativePath: "",
-      bytes: 0n,
-    });
+    setManualPlanId(executablePlan.id);
     setMessage("Verifying the library and device before copying…");
     try {
       const result = await window.rocksync.executePlan(executablePlan.id);
+      transfer.update();
+      setManualPlanId(undefined);
       setMessage(
         result.state === "completed"
-          ? `Synchronised ${result.completedOperations} item${result.completedOperations === 1 ? "" : "s"}; ${formatBytes(result.verifiedBytes)} copied.`
+          ? `Synchronised ${countLabel(result.completedOperations, "item")} · ${formatTransferSize(result.verifiedBytes)} copied.`
           : (result.error ?? "Synchronisation stopped safely."),
       );
       if (result.state === "completed") {
@@ -661,12 +672,13 @@ export default function App() {
         await refreshRecovery();
       }
     } catch (error: unknown) {
+      transfer.update();
+      setManualPlanId(undefined);
       setMessage(displayError(error, "Synchronisation could not start."));
       await refreshRecovery();
     } finally {
       setPlan(undefined);
       setBusy(false);
-      setProgress(undefined);
     }
   }
 
@@ -734,9 +746,9 @@ export default function App() {
   }
 
   async function cancelSync() {
-    if (!progress) return;
+    if (!activePlanId) return;
     try {
-      await window.rocksync.cancelPlan(progress.planId);
+      await window.rocksync.cancelPlan(activePlanId);
       setMessage("Cancellation requested; the current file will stop at the next safe boundary.");
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to cancel synchronisation.");
@@ -786,7 +798,7 @@ export default function App() {
       (plan?.operations ?? []).filter((operation) => isAudioPath(operation.relativePath)).length,
     [plan],
   );
-  const transferBusy = busy || Boolean(progress) || automaticSyncing;
+  const transferBusy = busy || Boolean(activePlanId) || automaticSyncing;
 
   return (
     <main className="appShell">
@@ -991,24 +1003,23 @@ export default function App() {
         </section>
       </section>
 
-      <CapacityStrip selectedBytes={selected} volume={selectedVolume} capacity={plan?.capacity} />
+      {transferringId ? (
+        <TransferProgress store={transfer} />
+      ) : (
+        <CapacityStrip selectedBytes={selected} volume={selectedVolume} capacity={plan?.capacity} />
+      )}
       <footer className="statusBar" aria-live="polite">
         <span className={`statusDot ${transferBusy ? "statusDot--busy" : ""}`} aria-hidden="true" />{" "}
         <span className="statusMessage" title={message}>
           {message}
         </span>
-        {progress && (
-          <span className="statusProgress">
-            {progress.completed}/{progress.total} · {progress.relativePath || "preparing"}
-          </span>
-        )}
         <span className="statusPolicy">Library changes always ask first</span>
         {snapshot.recoveryJobs.length > 0 && (
           <button type="button" onClick={() => void openRecovery()} disabled={busy}>
             Resolve sync issue ({snapshot.recoveryJobs.length})
           </button>
         )}
-        {progress && (
+        {activePlanId && (
           <button type="button" onClick={() => void cancelSync()}>
             Cancel
           </button>
@@ -1137,7 +1148,7 @@ export default function App() {
               <div className="syncSummaryStats">
                 <div>
                   <span>Transfer</span>
-                  <strong>{formatBytes(syncTransferBytes)}</strong>
+                  <strong>{formatTransferSize(syncTransferBytes)}</strong>
                 </div>
                 <div>
                   <span>Free afterwards</span>
@@ -1155,6 +1166,7 @@ export default function App() {
                   </strong>
                 </div>
               </div>
+              <TransferEstimate plan={plan} selected={reviewedOperationIds} />
               <p>
                 RockSync only copies files that are missing or have different contents. Your library
                 will not be changed.
@@ -1261,9 +1273,13 @@ export default function App() {
             </div>
             <footer className="reviewFooter">
               <span>
-                {plan.blocked
-                  ? "Resolve the issue above before synchronising."
-                  : "Choose the items you want RockSync to apply."}
+                {plan.blocked ? (
+                  "Resolve the issue above before synchronising."
+                ) : reviewedOperationIds.size ? (
+                  <TransferEstimate plan={plan} selected={reviewedOperationIds} />
+                ) : (
+                  "Choose the items you want RockSync to apply."
+                )}
               </span>
               <button
                 type="button"
