@@ -33,33 +33,10 @@
   text-align: center;
   color: var(--muted);
 }
-.deviceNotice {
-  display: flex;
-  gap: 9px;
-  padding: 10px 12px;
-  background: color-mix(in srgb, var(--surface-selected) 38%, var(--surface));
-  border-bottom: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 11px;
-}
-.deviceNotice p {
-  margin: 0;
-}
 .librarySelectionButton {
   min-width: 68px;
   padding-inline: 7px;
   font-size: 11px;
-}
-.noticeMark {
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--cool);
-  color: var(--cool);
-  border-radius: 50%;
-  font-weight: 700;
-  flex: 0 0 auto;
 }
 .readOnlyToggle {
   display: flex;
@@ -133,9 +110,6 @@
   padding: 14px 12px;
   color: var(--muted);
   font-size: 12px;
-}
-.deviceTreeMark {
-  color: var(--cool);
 }
 .deviceEmptyDetail button {
   margin-left: auto;
@@ -541,10 +515,16 @@
 }
 .deviceProfileSettings {
   border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding-right: 12px;
+}
+.deviceProfileSettings .autoSyncSetting {
+  flex: 1;
+  border: 0;
+  background: transparent;
 }
 .profileRenameButton {
-  width: calc(100% - 24px);
-  margin: 0 12px 10px;
   text-align: left;
   font-size: 11px;
 }

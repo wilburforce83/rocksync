@@ -26,6 +26,7 @@ export interface ExecutePlanContext {
   reserveBytes: bigint;
   journal: JournalStore;
   signal?: AbortSignal;
+  stopRequested?: () => boolean;
   assertCurrentDevice?: () => Promise<void>;
   onTransfer?: (progress: SyncProgress) => void;
   faultInjector?: {
@@ -42,7 +43,7 @@ export interface ExecutePlanContext {
 }
 
 export interface ExecutePlanResult {
-  state: "completed" | "cancelled" | "failed";
+  state: "completed" | "paused" | "cancelled" | "failed";
   completedOperations: number;
   verifiedBytes: bigint;
   error?: string;
@@ -240,6 +241,8 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
     for (const operation of plan.operations) {
       if (context.signal?.aborted)
         return { state: "cancelled", completedOperations, verifiedBytes };
+      if (completedOperations < total && context.stopRequested?.())
+        return { state: "paused", completedOperations, verifiedBytes };
       await context.journal.append(pendingJournalEntry(plan.id, operation));
       if (operation.requiresApproval && operation.approved !== true) {
         await context.journal.update(plan.id, operation.id, {

@@ -36,7 +36,7 @@ export default function RecoveryCenter({
       <section className="recoveryPanel">
         <header className="reviewHeader">
           <div>
-            <h2 id="recovery-title">Sync paused</h2>
+            <h2 id="recovery-title">Interrupted sync</h2>
             <span>Check the interrupted sync before starting another transfer.</span>
           </div>
           <button type="button" onClick={onClose} disabled={busy}>

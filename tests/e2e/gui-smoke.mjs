@@ -83,6 +83,8 @@ async function run() {
   await evaluate("window.confirm = () => true; true");
   const body = () => evaluate("document.body.textContent");
   assert.match(await body(), /Master library/);
+  assert.doesNotMatch(await body(), /auto-adds/i);
+  assert.equal(await evaluate("document.documentElement.dataset.theme"), "dark");
   assert.doesNotMatch(await body(), /Read-only image/);
   await click("button.volumeRow", "Synthetic Clip Zip");
   await click(".statusBar button", "Resolve sync issue");
@@ -127,6 +129,14 @@ async function run() {
   await waitFor("innerWidth<=900");
   await visible(".transferEta");
   await visible(".statusBar button:not([disabled])");
+  await click(".statusBar .syncButton", "Stop after this file");
+  await waitFor("document.body.textContent.includes('Stopping…')");
+  await visible(".statusBar .syncButton");
+  window.webContents.send("fixture:finish");
+  await waitFor("document.body.textContent.includes('Sync stopped after 1 item')");
+  await click(".statusBar .syncButton", "Resume sync");
+  await click(".syncSummaryPanel .syncButton");
+  await visible(".transferStrip progress");
   window.webContents.send("fixture:finish");
   await waitFor("document.body.textContent.includes('Synchronised 2 items')");
   assert.ok(await evaluate("!document.querySelector('.transferStrip')"));

@@ -142,6 +142,7 @@ plan.operations.push({
   bytes: 120000000n,
 });
 let reportProgress;
+let stopping = false;
 
 const files = Array.from({ length: 88 }, (_, index) => ({
   jobId: "interrupted",
@@ -183,7 +184,6 @@ contextBridge.exposeInMainWorld("rocksync", {
     activeProfileId: profile.id,
     writePolicy: "review-required",
     recoveryJobs: pending ? [job] : [],
-    automaticSyncPaused: false,
     cachedDeviceScans: { [profile.id]: deviceScan },
   }),
   chooseLibrary: async () => ({
@@ -198,7 +198,6 @@ contextBridge.exposeInMainWorld("rocksync", {
   registerDevice: async () => setupProfile,
   setAutoSync: async (_id, enabled) => ({ ...profile, autoSyncEnabled: enabled }),
   renameDeviceProfile: async (_id, label) => ({ ...profile, label }),
-  setAutomaticSyncPaused: async (paused) => paused,
   setSelectionRules: async (rules) => rules,
   getSelectionRules: async () => [],
   buildPlan: async (profileId) => {
@@ -237,7 +236,14 @@ contextBridge.exposeInMainWorld("rocksync", {
       averageBps: 2000000,
     });
     await finished;
+    if (stopping) {
+      stopping = false;
+      return { state: "paused", completedOperations: 1, verifiedBytes: 20000000n };
+    }
     return { state: "completed", completedOperations: 2, verifiedBytes: 140000000n };
+  },
+  stopPlan: async () => {
+    stopping = true;
   },
   cancelPlan: async () => undefined,
   onSyncProgress: (callback) => {
@@ -248,7 +254,6 @@ contextBridge.exposeInMainWorld("rocksync", {
   },
   onPlanProgress: () => () => undefined,
   onAutomaticSyncStatus: () => () => undefined,
-  setTheme: async () => undefined,
   getRecoveryDetails: async () => {
     attempts++;
     if (attempts === 3) throw new Error("Test journal unavailable");

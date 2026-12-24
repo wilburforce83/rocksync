@@ -32,7 +32,6 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   activeProfileId: "development-device",
   writePolicy: "review-required",
   recoveryJobs: [],
-  automaticSyncPaused: false,
   cachedDeviceScans: {},
 };
 
@@ -70,7 +69,9 @@ export default function App() {
   );
   const paneResizeCleanup = useRef<(() => void) | undefined>(undefined);
   const [message, setMessage] = useState("Ready. No library has been selected.");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">(() =>
+    localStorage.getItem("rocksync.theme") === "light" ? "light" : "dark",
+  );
   const [busy, setBusy] = useState(false);
   const [automaticSyncing, setAutomaticSyncing] = useState(false);
   const [planning, setPlanning] = useState(false);
@@ -83,6 +84,16 @@ export default function App() {
   const [manualPlanId, setManualPlanId] = useState<string>();
   const transferringId = useSyncExternalStore(transfer.subscribe, () => transfer.read()?.planId);
   const activePlanId = transferringId ?? manualPlanId;
+  const [stoppingId, setStoppingId] = useState<string>();
+  const stopping = Boolean(activePlanId && stoppingId === activePlanId);
+  const setPaused = useCallback((id: string, paused: boolean) => {
+    setSnapshot((current) => ({
+      ...current,
+      deviceProfiles: current.deviceProfiles.map((profile) =>
+        profile.id === id ? { ...profile, syncPaused: paused } : profile,
+      ),
+    }));
+  }, []);
   const [recoveryDetails, setRecoveryDetails] = useState<
     import("../../shared/types").RecoveryDetail[]
   >([]);
@@ -112,13 +123,8 @@ export default function App() {
       .catch((error: unknown) =>
         setMessage(error instanceof Error ? error.message : "Unable to load local state."),
       );
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => setTheme(media.matches ? "dark" : "light");
-    apply();
-    media.addEventListener("change", apply);
     const volumeTimer = window.setInterval(() => void refreshVolumes(false), 5000);
     return () => {
-      media.removeEventListener("change", apply);
       window.clearInterval(volumeTimer);
     };
   }, []);
@@ -291,19 +297,23 @@ export default function App() {
         setAutomaticSyncing(status.state === "checking" || status.state === "syncing");
         if (status.state === "failed") void refreshRecovery();
         if (
+          status.state === "paused" ||
           status.state === "completed" ||
           status.state === "failed" ||
           status.state === "waiting" ||
           status.state === "blocked"
         ) {
+          if (status.profileId && (status.state === "paused" || status.state === "completed"))
+            setPaused(status.profileId, status.state === "paused");
           transfer.update();
         }
       }),
-    [refreshRecovery, transfer],
+    [refreshRecovery, transfer, setPaused],
   );
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    localStorage.setItem("rocksync.theme", theme);
   }, [theme]);
 
   const selected = useMemo(
@@ -325,7 +335,7 @@ export default function App() {
     if (selectedVolume && !visibleVolumes.some((volume) => volume.id === selectedVolume.id)) {
       setSelectedVolume(undefined);
       setDeviceScan(undefined);
-      setMessage("The selected volume is no longer visible under the current device filters.");
+      setMessage("Device disconnected or hidden.");
     }
   }, [selectedVolume, visibleVolumes]);
 
@@ -390,8 +400,8 @@ export default function App() {
         snapshot.deviceProfiles.some(
           (profile) => profile.id === snapshot.activeProfileId && profile.autoSyncEnabled,
         )
-          ? "Selection saved; checking for safe automatic additions."
-          : "Selection saved. Click Review changes to build an approval plan.",
+          ? "Selection saved."
+          : "Selection saved. Choose Synchronise when ready.",
       );
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to save selection.");
@@ -530,9 +540,7 @@ export default function App() {
         ),
       }));
       setMessage(
-        enabled
-          ? "Safe automatic additions enabled for this device."
-          : "Automatic additions paused for this device.",
+        enabled ? "New selections will copy automatically." : "Automatic copying switched off.",
       );
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to change automatic sync.");
@@ -555,20 +563,6 @@ export default function App() {
       setMessage(`Renamed device profile to ${updated.label}.`);
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to rename the device profile.");
-    }
-  }
-
-  async function toggleGlobalAutoSyncPause() {
-    try {
-      const paused = await window.rocksync.setAutomaticSyncPaused(!snapshot.automaticSyncPaused);
-      setSnapshot((current) => ({ ...current, automaticSyncPaused: paused }));
-      setMessage(
-        paused ? "Automatic additions paused globally." : "Automatic additions resumed globally.",
-      );
-    } catch (error: unknown) {
-      setMessage(
-        error instanceof Error ? error.message : "Unable to change the global auto-sync setting.",
-      );
     }
   }
 
@@ -644,12 +638,21 @@ export default function App() {
       return;
     setBusy(true);
     setReviewOpen(false);
+    setStoppingId(undefined);
     setManualPlanId(executablePlan.id);
     setMessage("Verifying the library and device before copying…");
     try {
       const result = await window.rocksync.executePlan(executablePlan.id);
       transfer.update();
       setManualPlanId(undefined);
+      if (result.state === "paused") {
+        setPaused(executablePlan.profileId, true);
+        setMessage(
+          `Sync stopped after ${countLabel(result.completedOperations, "item")}. Eject using your computer, then choose Resume sync next time.`,
+        );
+        return;
+      }
+      if (result.state === "completed") setPaused(executablePlan.profileId, false);
       setMessage(
         result.state === "completed"
           ? `Synchronised ${countLabel(result.completedOperations, "item")} · ${formatTransferSize(result.verifiedBytes)} copied.`
@@ -705,6 +708,10 @@ export default function App() {
       }
       preparePlan(nextPlan);
       if (!nextPlan.blocked && nextPlan.operations.length === 0) {
+        if (profile.syncPaused) {
+          await window.rocksync.finishEmptyPlan(nextPlan.id);
+          setPaused(profile.id, false);
+        }
         setMessage("Already up to date. Nothing needs to be copied.");
         return;
       }
@@ -742,6 +749,22 @@ export default function App() {
     } catch (error: unknown) {
       setMessage(displayError(error, "Synchronisation could not start."));
       setBusy(false);
+    }
+  }
+
+  async function stopSync() {
+    if (!activePlanId || stopping) return;
+    setStoppingId(activePlanId);
+    setMessage(
+      transferringId
+        ? "Finishing the current file. Keep the device connected…"
+        : "Stopping before copying…",
+    );
+    try {
+      await window.rocksync.stopPlan(activePlanId);
+    } catch (error) {
+      setStoppingId(undefined);
+      setMessage(displayError(error, "Could not stop sync."));
     }
   }
 
@@ -815,13 +838,13 @@ export default function App() {
           <span className="toolbarValue">{snapshot.library?.rootPath ?? "not selected"}</span>
         </div>
         <div className="toolbarActions">
-          <button type="button" onClick={() => void chooseLibrary()} disabled={busy}>
+          <button type="button" onClick={() => void chooseLibrary()} disabled={transferBusy}>
             {snapshot.library ? "Change library" : "Choose music library"}
           </button>
           <button
             type="button"
             onClick={() => void scanLibrary()}
-            disabled={busy || !snapshot.library}
+            disabled={transferBusy || !snapshot.library}
             title={!snapshot.library ? "Choose a library first" : "Scan the library read-only"}
           >
             Scan
@@ -837,9 +860,6 @@ export default function App() {
           </button>
           <button type="button" onClick={() => setAboutOpen(true)}>
             About
-          </button>
-          <button type="button" onClick={() => void toggleGlobalAutoSyncPause()}>
-            {snapshot.automaticSyncPaused ? "Resume auto-adds" : "Pause auto-adds"}
           </button>
         </div>
       </header>
@@ -896,7 +916,7 @@ export default function App() {
               type="button"
               className="librarySelectionButton"
               onClick={selectEntireLibrary}
-              disabled={busy || !snapshot.scan}
+              disabled={transferBusy || !snapshot.scan}
               title="Select every supported file in the scanned library"
             >
               Select all
@@ -905,7 +925,7 @@ export default function App() {
               type="button"
               className="librarySelectionButton"
               onClick={clearLibrarySelection}
-              disabled={busy || !snapshot.scan}
+              disabled={transferBusy || !snapshot.scan}
               title="Clear the library selection"
             >
               Clear
@@ -916,7 +936,7 @@ export default function App() {
               entries={snapshot.scan.entries}
               rules={snapshot.rules}
               search={search}
-              onToggle={handleToggle}
+              onToggle={transferBusy ? () => {} : handleToggle}
               sort={librarySort}
               statusFilter={libraryFilter}
             />
@@ -984,6 +1004,7 @@ export default function App() {
             </button>
           </div>
           <DevicePane
+            busy={transferBusy}
             volumes={visibleVolumes}
             selectedId={selectedVolume?.id}
             profiles={snapshot.deviceProfiles}
@@ -1013,39 +1034,67 @@ export default function App() {
         <span className="statusMessage" title={message}>
           {message}
         </span>
-        <span className="statusPolicy">Library changes always ask first</span>
-        {snapshot.recoveryJobs.length > 0 && (
+        {!activePlanId && <span className="statusPolicy">Library changes always ask first</span>}
+        {!activePlanId && snapshot.recoveryJobs.length > 0 && (
           <button type="button" onClick={() => void openRecovery()} disabled={busy}>
             Resolve sync issue ({snapshot.recoveryJobs.length})
           </button>
         )}
-        {activePlanId && (
-          <button type="button" onClick={() => void cancelSync()}>
-            Cancel
-          </button>
+        {activePlanId ? (
+          <>
+            <button
+              type="button"
+              title="Stop the current copy immediately"
+              onClick={() => void cancelSync()}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="syncButton"
+              disabled={stopping}
+              onClick={() => void stopSync()}
+              title="Finish this file and save your place. You can eject the device after sync stops."
+            >
+              {stopping
+                ? "Stopping…"
+                : transferringId
+                  ? "Stop after this file"
+                  : "Stop and resume later"}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="reviewButton"
+              disabled={transferBusy}
+              onClick={() => void openReview()}
+              title="See exactly what will happen before synchronising"
+            >
+              Review details
+            </button>
+            <button
+              type="button"
+              className="syncButton"
+              disabled={transferBusy}
+              onClick={() => void beginSynchronise()}
+              title={
+                transferBusy
+                  ? "A synchronisation is already in progress"
+                  : "Show a short transfer summary and synchronise"
+              }
+            >
+              {busy
+                ? "Working…"
+                : automaticSyncing
+                  ? "Syncing…"
+                  : profileForSelectedVolume()?.syncPaused
+                    ? "Resume sync"
+                    : "Synchronise"}
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          className="reviewButton"
-          disabled={transferBusy}
-          onClick={() => void openReview()}
-          title="See exactly what will happen before synchronising"
-        >
-          Review details
-        </button>
-        <button
-          type="button"
-          className="syncButton"
-          disabled={transferBusy}
-          onClick={() => void beginSynchronise()}
-          title={
-            transferBusy
-              ? "A synchronisation is already in progress"
-              : "Show a short transfer summary and synchronise"
-          }
-        >
-          {busy ? "Working…" : automaticSyncing ? "Syncing…" : "Synchronise"}
-        </button>
       </footer>
       {planning && (
         <Modal titleId="planning-title" onDismiss={() => void cancelPlanning()}>

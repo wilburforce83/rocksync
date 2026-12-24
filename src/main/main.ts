@@ -31,6 +31,7 @@ import {
   describeRecoveryJob,
   restoreRecoveryOperation,
 } from "../sync/recovery";
+import { SyncSessions } from "../sync/sessions";
 import { SqliteJournal } from "../sync/journal";
 import { newId } from "../shared/ids";
 import {
@@ -57,8 +58,7 @@ let database: AppDatabase;
 let currentScan: ScanResult | undefined;
 let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
-const activeControllers = new Map<string, AbortController>();
-const activeSyncProfiles = new Set<string>();
+const sessions = new SyncSessions();
 const planLibraryHashPaths = new Map<string, Set<string>>();
 const fileHashCache = new Map<
   string,
@@ -220,7 +220,6 @@ function getSnapshot(): AppSnapshot {
     deviceProfiles,
     activeProfileId,
     writePolicy: "review-required",
-    automaticSyncPaused: database.getBooleanSetting("automatic_sync_paused"),
     cachedDeviceScans: Object.fromEntries(
       deviceProfiles
         .map((profile) => [profile.id, database.getScanCache(`device:${profile.id}`)] as const)
@@ -256,7 +255,7 @@ function getRecoveryDetails(): RecoveryDetail[] {
 let recovering = false;
 
 async function runRecovery<T>(work: () => Promise<T>): Promise<T> {
-  if (recovering || activeSyncProfiles.size > 0)
+  if (recovering || sessions.busy)
     throw new Error("Wait for the current transfer or cleanup to finish.");
   recovering = true;
   try {
@@ -683,7 +682,7 @@ async function buildPlanForDevice(
     deviceEvidenceHash: hashEvidence(deviceFiles),
   });
   for (const stored of plans.values()) {
-    if (stored.profileId === profileId && !activeControllers.has(stored.id)) {
+    if (stored.profileId === profileId && !sessions.has(stored.id)) {
       plans.delete(stored.id);
       planLibraryHashPaths.delete(stored.id);
     }
@@ -700,15 +699,15 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   if (!profile) throw new Error("The device profile is no longer registered.");
   if (recovering || database.hasRecoveryJobs(profile.id))
     throw new Error("Resolve the interrupted sync before starting another transfer.");
-  if (activeSyncProfiles.has(profile.id))
+  if (sessions.busy)
     throw new Error(
       "This device is already synchronising. RockSync will continue the current transfer; try again when it finishes.",
     );
   if (isShuttingDown || plan.blocked || !plan.operations.some((op) => op.approved))
     throw new Error("A valid plan with approved changes is required.");
-  activeSyncProfiles.add(profile.id);
-  const controller = new AbortController();
-  activeControllers.set(plan.id, controller);
+  if (!profile.volumeId) throw new Error("Missing registered volume identity.");
+  const session = sessions.begin(plan.id, profile.id, profile.volumeId);
+  let startedJob = false;
   const byPath = new Map(plan.operations.map((op) => [op.relativePath, op]));
   try {
     const matchingVolumes = currentVolumes.filter(
@@ -737,11 +736,13 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       currentScan.generationId !== plan.libraryScanGeneration
     )
       throw new Error("The library scan is stale; scan again and review a fresh plan.");
-    await assertFreshPlanEvidence(plan, controller.signal);
+    await assertFreshPlanEvidence(plan, session.signal);
     const capacity = await readCapacity(musicRoot);
     const journal = new SqliteJournal(database);
-    controller.signal.throwIfAborted();
+    session.signal.throwIfAborted();
+    session.startCopy();
     database.startSyncJob(plan);
+    startedJob = true;
     try {
       const result = await executeSyncPlan({
         plan,
@@ -749,7 +750,8 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
         incomingDirectory: library.rootPath,
         reserveBytes: capacity.reserveBytes,
         journal,
-        signal: controller.signal,
+        signal: session.signal,
+        stopRequested: session.stopRequested,
         assertCurrentDevice: async () => {
           const currentMatches = currentVolumes.filter(
             (item) =>
@@ -792,9 +794,14 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       database.finishSyncJob(plan.id, "failed");
       throw error;
     }
+  } catch (error) {
+    if (!startedJob && session.stopRequested() && session.signal.aborted) {
+      database.setBooleanSetting("paused:" + profile.id, true);
+      return { state: "paused", completedOperations: 0, verifiedBytes: 0n };
+    }
+    throw error;
   } finally {
-    activeControllers.delete(plan.id);
-    activeSyncProfiles.delete(profile.id);
+    session.finish();
     plans.delete(plan.id);
     planLibraryHashPaths.delete(plan.id);
   }
@@ -808,14 +815,14 @@ async function runAutoSync(): Promise<void> {
     recovering ||
     !database ||
     databaseClosed ||
-    database.getBooleanSetting("automatic_sync_paused")
+    sessions.busy
   )
     return;
   autoSyncRunning = true;
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
       if (isShuttingDown) return;
-      if (activeSyncProfiles.has(profile.id)) continue;
+      if (profile.syncPaused || sessions.busy) continue;
       if (recovering || database.hasRecoveryJobs(profile.id)) {
         reportAutomaticSync(
           "waiting",
@@ -865,10 +872,10 @@ async function runAutoSync(): Promise<void> {
         }
         if (isShuttingDown) return;
         if (
-          database.getBooleanSetting("automatic_sync_paused") ||
+          sessions.busy ||
           !database
             .getDeviceProfiles()
-            .some((item) => item.id === profile.id && item.autoSyncEnabled)
+            .some((item) => item.id === profile.id && item.autoSyncEnabled && !item.syncPaused)
         ) {
           reportAutomaticSync("waiting", "Automatic sync is paused.", profile.id);
           continue;
@@ -906,6 +913,14 @@ async function runAutoSync(): Promise<void> {
         });
         plans.set(approved.id, approved);
         const result = await executeStoredPlan(approved.id);
+        if (result.state === "paused") {
+          reportAutomaticSync(
+            "paused",
+            "Sync stopped. Eject the device using your computer. Choose Resume sync when ready.",
+            profile.id,
+          );
+          return;
+        }
         reportAutomaticSync(
           result.state === "completed" ? "completed" : "failed",
           result.state === "completed"
@@ -957,7 +972,7 @@ function createWindow(): BrowserWindow {
     minHeight: 600,
     title: "RockSync",
     icon: appIcon,
-    backgroundColor: "#E9E9E3",
+    backgroundColor: "#1c1e21",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -1024,7 +1039,7 @@ app.on("before-quit", (event) => {
   if (volumePollTimer) clearInterval(volumePollTimer);
   shutdown.abort();
   manualPlanning?.abort();
-  for (const controller of activeControllers.values()) controller.abort();
+  sessions.cancelAll();
   // Keep Node and SQLite alive until the native drive worker has returned and
   // cancelled transfers have recorded their final journal state.
   if (pending.size) {
@@ -1140,6 +1155,7 @@ handle("device:set-auto-sync", (event, profileId: unknown, enabled: unknown) => 
   )
     throw new Error("Automatic sync is disabled for fixed volumes; use explicit review instead.");
   database.upsertDeviceProfile({ ...profile, autoSyncEnabled: enabled });
+  if (enabled) database.setBooleanSetting("paused:" + profile.id, false);
   if (enabled) requestAutoSync();
   return database.getDeviceProfiles().find((item) => item.id === profileId);
 });
@@ -1153,13 +1169,6 @@ handle("device:rename-profile", (event, profileId: unknown, label: unknown) => {
   const profile = database.renameDeviceProfile(profileId, cleanLabel);
   if (!profile) throw new Error("The device profile is not registered.");
   return profile;
-});
-handle("settings:set-auto-sync-paused", (event, paused: unknown) => {
-  assertTrustedSender(event);
-  if (typeof paused !== "boolean") throw new Error("Invalid automatic sync pause setting.");
-  database.setBooleanSetting("automatic_sync_paused", paused);
-  if (!paused) requestAutoSync();
-  return paused;
 });
 handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
   assertTrustedSender(event);
@@ -1189,7 +1198,13 @@ handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
       if (!validation.ok) throw new Error(validation.reason);
     }
   });
+  if (sessions.busy || manualPlanning) throw new Error("Wait for the current sync to finish.");
   database.replaceSelectionRules(safeRules, safeProfileId);
+  for (const [id, plan] of plans)
+    if (plan.profileId === safeProfileId) {
+      plans.delete(id);
+      planLibraryHashPaths.delete(id);
+    }
   requestAutoSync();
   return database.getSelectionRules(safeProfileId);
 });
@@ -1204,7 +1219,7 @@ handle("plan:build", (event, profileId: unknown, volumeId: unknown) => {
   if (typeof profileId !== "string" || typeof volumeId !== "string")
     throw new Error("Invalid plan scope.");
   assertKnownProfile(profileId);
-  if (manualPlanning || autoSyncRunning || activeSyncProfiles.size)
+  if (manualPlanning || autoSyncRunning || sessions.busy)
     throw new Error("Wait for the current sync check to finish.");
   manualPlanning = new AbortController();
   const signal = manualPlanning.signal;
@@ -1262,16 +1277,28 @@ handle("plan:review", (event, planId: unknown, operationIds: unknown) => {
 handle("plan:execute", (event, planId: unknown) => {
   assertTrustedSender(event);
   if (typeof planId !== "string") throw new Error("Invalid plan.");
+  if (autoSyncRunning || manualPlanning)
+    throw new Error("Please wait for the current check to finish.");
   return executeStoredPlan(planId);
 });
 handle("plan:cancel", (event, planId: unknown) => {
   assertTrustedSender(event);
   if (typeof planId !== "string") throw new Error("Invalid plan.");
-  activeControllers.get(planId)?.abort();
+  sessions.cancel(planId);
 });
-handle("settings:set-theme", (event, theme: unknown) => {
+handle("plan:finish-empty", (event, id: unknown) => {
   assertTrustedSender(event);
-  if (!["light", "dark", "system"].includes(String(theme))) throw new Error("Invalid theme.");
+  const plan = typeof id === "string" ? plans.get(id) : undefined;
+  if (!plan || plan.operations.length || plan.blocked || sessions.busy)
+    throw new Error("Review the current selection again.");
+  database.setBooleanSetting("paused:" + plan.profileId, false);
+  plans.delete(plan.id);
+  planLibraryHashPaths.delete(plan.id);
+});
+handle("plan:stop", (event, planId: unknown) => {
+  assertTrustedSender(event);
+  if (typeof planId !== "string") throw new Error("Invalid plan.");
+  sessions.stop(planId);
 });
 handle("recovery:list", async (event) => {
   assertTrustedSender(event);

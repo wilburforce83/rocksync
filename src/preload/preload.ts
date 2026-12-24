@@ -16,8 +16,6 @@ const api: RockSyncApi = {
     ipcRenderer.invoke("device:set-auto-sync", profileId, enabled),
   renameDeviceProfile: (profileId: string, label: string) =>
     ipcRenderer.invoke("device:rename-profile", profileId, label),
-  setAutomaticSyncPaused: (paused: boolean) =>
-    ipcRenderer.invoke("settings:set-auto-sync-paused", paused),
   setSelectionRules: (rules: SelectionRule[], profileId?: string) =>
     ipcRenderer.invoke("selection:set-rules", rules, profileId),
   getSelectionRules: (profileId: string) => ipcRenderer.invoke("selection:get-rules", profileId),
@@ -26,6 +24,8 @@ const api: RockSyncApi = {
   reviewPlan: (planId: string, operationIds: string[]) =>
     ipcRenderer.invoke("plan:review", planId, operationIds),
   executePlan: (planId: string) => ipcRenderer.invoke("plan:execute", planId),
+  finishEmptyPlan: (id) => ipcRenderer.invoke("plan:finish-empty", id),
+  stopPlan: (planId) => ipcRenderer.invoke("plan:stop", planId),
   cancelPlan: (planId: string) => ipcRenderer.invoke("plan:cancel", planId),
   cancelPlanning: () => ipcRenderer.invoke("plan:cancel-build"),
   onSyncProgress: (callback) => {
@@ -51,7 +51,6 @@ const api: RockSyncApi = {
     ipcRenderer.on("sync:auto-status", listener);
     return () => ipcRenderer.removeListener("sync:auto-status", listener);
   },
-  setTheme: (theme) => ipcRenderer.invoke("settings:set-theme", theme),
   getRecoveryDetails: () => ipcRenderer.invoke("recovery:list"),
   restoreRecovery: (jobId: string, operationId: string) =>
     ipcRenderer.invoke("recovery:restore", jobId, operationId),

@@ -60,6 +60,7 @@ export interface DeviceProfile {
   volumeId?: string;
   authorisedMusicPath: string;
   autoSyncEnabled: boolean;
+  syncPaused?: boolean;
 }
 
 export interface ManagedEntry {
@@ -168,7 +169,7 @@ export interface TransferInfo {
 export type PlanPreview = SyncPlan & { transferInfo?: TransferInfo };
 
 export interface ExecutionReport {
-  state: "completed" | "cancelled" | "failed";
+  state: "completed" | "paused" | "cancelled" | "failed";
   completedOperations: number;
   verifiedBytes: bigint;
   error?: string;
@@ -203,6 +204,7 @@ export interface PlanProgress {
 export type AutomaticSyncState =
   | "checking"
   | "waiting"
+  | "paused"
   | "syncing"
   | "completed"
   | "blocked"
@@ -217,6 +219,7 @@ export interface AutomaticSyncStatus {
 
 export type SyncJobState =
   | "running"
+  | "paused"
   | "completed"
   | "failed"
   | "cancelled"
@@ -313,7 +316,6 @@ export interface AppSnapshot {
   activeProfileId: string;
   writePolicy: "review-required";
   recoveryJobs: RecoveryJob[];
-  automaticSyncPaused: boolean;
   cachedDeviceScans: Record<string, ScanResult>;
 }
 

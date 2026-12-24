@@ -9,6 +9,7 @@ import { formatBytes } from "../../domain/capacity";
 import DeviceTree from "./DeviceTree";
 
 interface DevicePaneProps {
+  busy: boolean;
   volumes: MountedVolume[];
   selectedId?: string;
   profiles: DeviceProfile[];
@@ -27,6 +28,7 @@ interface DevicePaneProps {
 }
 
 export default function DevicePane({
+  busy,
   volumes,
   selectedId,
   profiles,
@@ -46,18 +48,10 @@ export default function DevicePane({
   const selectedVolume = volumes.find((volume) => volume.id === selectedId);
   return (
     <div className="devicePane">
-      <div className="deviceNotice">
-        <span className="noticeMark" aria-hidden="true">
-          i
-        </span>
-        <p>
-          Mounted volumes are discovered without writes. Only a uniquely identified writable volume
-          can be set up for reviewed synchronisation.
-        </p>
-      </div>
       <label className="readOnlyToggle">
         <input
           type="checkbox"
+          disabled={busy}
           checked={showReadOnly}
           onChange={(event) => onShowReadOnlyChange(event.target.checked)}
         />
@@ -73,6 +67,7 @@ export default function DevicePane({
           {volumes.map((volume) => (
             <button
               key={volume.id}
+              disabled={busy}
               type="button"
               className={`volumeRow ${volume.id === selectedId ? "volumeRow--selected" : ""}`}
               onClick={() => onSelect(volume)}
@@ -104,48 +99,52 @@ export default function DevicePane({
           ))}
         </div>
       )}
-      <div className="deviceEmptyDetail">
-        <span className="deviceTreeMark" aria-hidden="true">
-          ▸
-        </span>
-        <span>
-          {selectedVolume
-            ? selectedProfile
-              ? `${selectedVolume.label} is registered; its actual contents appear below.`
-              : selectedVolume.isReadOnly
-                ? `${selectedVolume.label} is read-only. Enable writes or choose a writable volume to set it up.`
-                : `${selectedVolume.label} selected. Choose its authorised music folder to continue.`
-            : "Select a volume to inspect its read-only summary."}
-        </span>
-        {selectedVolume && !selectedProfile && (
-          <button
-            type="button"
-            onClick={onRegister}
-            disabled={selectedVolume.isReadOnly}
-            title={selectedVolume.isReadOnly ? "Read-only volumes cannot be set up" : undefined}
-          >
-            {selectedVolume.isReadOnly ? "Read-only volume" : "Set up selected device…"}
-          </button>
-        )}
-      </div>
+      {!selectedProfile && (
+        <div className="deviceEmptyDetail">
+          <span>
+            {selectedVolume
+              ? selectedVolume.isReadOnly
+                ? "This volume is read-only."
+                : "Choose the music folder for this device."
+              : "Select a device to view its music."}
+          </span>
+          {selectedVolume && !selectedVolume.isReadOnly && (
+            <button
+              type="button"
+              onClick={onRegister}
+              disabled={selectedVolume.isReadOnly}
+              title={selectedVolume.isReadOnly ? "Read-only volumes cannot be set up" : undefined}
+            >
+              {selectedVolume.isReadOnly ? "Read-only volume" : "Set up selected device…"}
+            </button>
+          )}
+        </div>
+      )}
       {selectedProfile && (
         <div className="deviceProfileSettings">
           <label className="autoSyncSetting">
             <input
               type="checkbox"
+              disabled={busy}
               checked={selectedProfile.autoSyncEnabled}
               onChange={(event) => onSetAutoSync(event.target.checked)}
             />
             <span>
-              <strong>Keep this device up to date automatically</strong>
+              <strong>Copy new selections automatically</strong>
               <small>
-                New selected songs are copied when the device is connected. Existing files are
-                hash-checked, and changes or removals are left for you to confirm.
+                {selectedProfile.syncPaused
+                  ? "Paused until you choose Resume sync."
+                  : "Only new files. Changes and removals always ask first."}
               </small>
             </span>
           </label>
-          <button type="button" className="profileRenameButton" onClick={onRenameProfile}>
-            Rename “{selectedProfile.label}”…
+          <button
+            type="button"
+            disabled={busy}
+            className="profileRenameButton"
+            onClick={onRenameProfile}
+          >
+            Rename…
           </button>
         </div>
       )}

@@ -91,6 +91,13 @@ export class AppDatabase {
         updated_at_ms INTEGER NOT NULL
       );
     `);
+    // Convert a legacy global pause without silently enabling any player.
+    this.db.exec(`
+      INSERT OR IGNORE INTO app_setting(key, value)
+        SELECT 'paused:' || id, '1' FROM device_profile WHERE auto_sync_enabled = 1
+        AND EXISTS (SELECT 1 FROM app_setting WHERE key='automatic_sync_paused' AND value='1');
+      DELETE FROM app_setting WHERE key='automatic_sync_paused';
+    `);
     for (const statement of [
       "ALTER TABLE sync_job_operation ADD COLUMN expected_sha256 TEXT",
       "ALTER TABLE sync_job_operation ADD COLUMN expected_bytes TEXT",
@@ -215,6 +222,7 @@ export class AppDatabase {
       volumeId: row.volume_id ?? undefined,
       authorisedMusicPath: row.authorised_music_path,
       autoSyncEnabled: row.auto_sync_enabled === 1,
+      ...(this.getBooleanSetting("paused:" + row.id) ? { syncPaused: true } : {}),
     }));
   }
 
@@ -402,7 +410,7 @@ export class AppDatabase {
       .prepare(`
       WITH recent AS (
         SELECT job_id, updated_at_ms - created_at_ms AS elapsed
-        FROM sync_job WHERE profile_id = ? AND state = 'completed'
+        FROM sync_job WHERE profile_id = ? AND state IN ('completed','paused')
         ORDER BY created_at_ms DESC LIMIT 8
       ), copies AS (
         SELECT j.job_id, j.elapsed, CAST(o.expected_bytes AS REAL) AS bytes,
@@ -443,9 +451,22 @@ export class AppDatabase {
     jobId: string,
     state: Exclude<SyncJobState, "running" | "interrupted">,
   ): void {
-    this.db
-      .prepare("UPDATE sync_job SET state = ?, updated_at_ms = ? WHERE job_id = ?")
-      .run(state, Date.now(), jobId);
+    this.db.exec("BEGIN");
+    try {
+      if (state === "completed" || state === "paused") {
+        this.db
+          .prepare(`INSERT OR REPLACE INTO app_setting(key,value)
+          SELECT 'paused:' || profile_id, ? FROM sync_job WHERE job_id=?`)
+          .run(state === "paused" ? "1" : "0", jobId);
+      }
+      this.db
+        .prepare("UPDATE sync_job SET state = ?, updated_at_ms = ? WHERE job_id = ?")
+        .run(state, Date.now(), jobId);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   public markInterruptedJobs(): void {
