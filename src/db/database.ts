@@ -440,6 +440,16 @@ export class AppDatabase {
     }
   }
 
+  public hasRecoveryJobs(profileId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM sync_job WHERE profile_id = ? AND state IN ('interrupted','failed','cancelled') LIMIT 1",
+        )
+        .get(profileId),
+    );
+  }
+
   public getRecoveryJobs(): Array<{
     jobId: string;
     profileId: string;
@@ -475,7 +485,11 @@ export class AppDatabase {
         operations: JournalEntry[];
       }
     | undefined {
-    const row = this.db.prepare("SELECT * FROM sync_job WHERE job_id = ?").get(jobId) as
+    const row = this.db
+      .prepare(
+        "SELECT * FROM sync_job WHERE job_id = ? AND state IN ('interrupted','failed','cancelled')",
+      )
+      .get(jobId) as
       | { job_id: string; profile_id: string; state: SyncJobState; created_at_ms: number }
       | undefined;
     if (!row) return undefined;

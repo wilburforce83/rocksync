@@ -26,10 +26,31 @@ export interface RecoveryInspectionOptions {
   verifyContent?: boolean;
 }
 
+// Opening recovery must work even when the volume has stopped responding.
+// The journal is a record of past work, never evidence of current file contents.
+export function describeRecoveryJob(job: RecoveryJob): RecoveryDetail {
+  return {
+    job,
+    files: job.operations.map((operation) => ({
+      jobId: job.jobId,
+      operationId: operation.operationId,
+      relativePath: operation.relativePath,
+      state: operation.state,
+      backupPath: operation.backupPath,
+      temporaryPath: operation.tempPath,
+      backupBytes: 0n,
+      backupVerified: false,
+      destinationState: "unavailable",
+      message: operation.message,
+    })),
+  };
+}
+
 async function statRegular(filePath: string): Promise<import("node:fs").Stats | undefined> {
   try {
     const stat = await fs.lstat(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink()) return undefined;
+    if (!stat.isFile() || stat.isSymbolicLink())
+      throw new Error("Recovery expected a regular file. Nothing was removed.");
     return stat;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -63,8 +84,8 @@ async function destinationState(
   deviceRoot: string,
   verifyContent = true,
 ): Promise<RecoveryFileStatus["destinationState"]> {
-  if (entry.state === "committed" && !entry.backupPath) return "matches-backup";
   const destinationPath = resolveAuthorisedPath(deviceRoot, entry.relativePath);
+  await assertNoLinkComponents(deviceRoot, destinationPath);
   const stat = await statRegular(destinationPath);
   if (!stat) return "missing";
   if (!entry.expectedSha256) return "unavailable";
@@ -186,7 +207,10 @@ export async function restoreRecoveryOperation(
       backupRelative,
       context.deviceRoot,
       entry.relativePath,
-      { expectedSourceSha256: entry.expectedSha256 },
+      {
+        expectedSourceSha256: entry.expectedSha256,
+        beforeCommit: () => assertRecoveryDevice(context),
+      },
     );
   } else if (state !== "matches-backup") {
     throw new Error("The current destination cannot be safely compared with the recovery backup.");
@@ -206,21 +230,46 @@ export async function cleanupRecoveryOperation(
   if (result.errors.length > 0) throw new Error(result.errors[0].message);
 }
 
-async function cleanupRecoveryEntry(context: RecoveryContext, operationId: string): Promise<void> {
-  const entry = await getEntry(context, operationId);
+async function cleanupRecoveryEntry(context: RecoveryContext, entry: JournalEntry): Promise<void> {
   const backup = await backupInfo(entry, context.recoveryRoot);
   if (entry.backupPath && !backup.verified)
     throw new Error("The recovery backup is ambiguous or unverifiable; it was not deleted.");
-  if (backup.path) await fs.rm(backup.path, { force: false });
+  if (
+    backup.path &&
+    entry.state !== "committed" &&
+    (await destinationState(entry, context.deviceRoot)) !== "matches-backup"
+  ) {
+    throw new Error(
+      "The original file is missing or changed. Keep the backup and verify the file before cleanup.",
+    );
+  }
   if (entry.tempPath) {
     const temporaryPath = path.resolve(entry.tempPath);
     assertContained(context.deviceRoot, temporaryPath);
-    if (!path.basename(temporaryPath).startsWith(".rocksync-tmp-"))
+    const allowedParents = [
+      context.deviceRoot,
+      context.recoveryRoot,
+      path.join(context.recoveryRoot, "removed"),
+    ].map((root) => path.dirname(resolveAuthorisedPath(root, entry.relativePath)));
+    if (
+      !allowedParents.includes(path.dirname(temporaryPath)) ||
+      !path.basename(temporaryPath).startsWith(".rocksync-tmp-")
+    )
       throw new Error("The temporary path is not a RockSync-owned file.");
+    await assertNoLinkComponents(context.deviceRoot, temporaryPath);
     const stat = await statRegular(temporaryPath);
-    if (stat) await fs.rm(temporaryPath, { force: false });
+    if (stat) {
+      await assertRecoveryDevice(context);
+      await assertNoLinkComponents(context.deviceRoot, temporaryPath, false);
+      await fs.unlink(temporaryPath);
+    }
   }
-  await context.journal.update(context.job.jobId, operationId, {
+  if (backup.path) {
+    await assertRecoveryDevice(context);
+    await assertNoLinkComponents(context.recoveryRoot, backup.path, false);
+    await fs.unlink(backup.path);
+  }
+  await context.journal.update(context.job.jobId, entry.operationId, {
     state: "cleaned",
     tempPath: undefined,
     backupPath: undefined,
@@ -234,9 +283,15 @@ export async function cleanupRecoveryOperations(
 ): Promise<CleanupRecoveryBatchResult> {
   await assertRecoveryDevice(context);
   const result: CleanupRecoveryBatchResult = { cleaned: 0, errors: [] };
-  for (const operationId of operationIds) {
+  const entries = new Map(
+    (await context.journal.list(context.job.jobId)).map((entry) => [entry.operationId, entry]),
+  );
+  for (const operationId of new Set(operationIds)) {
     try {
-      await cleanupRecoveryEntry(context, operationId);
+      const entry = entries.get(operationId);
+      if (!entry) throw new Error("The recovery operation no longer exists.");
+      if (entry.state === "cleaned") continue;
+      await cleanupRecoveryEntry(context, entry);
       result.cleaned += 1;
     } catch (error) {
       result.errors.push({

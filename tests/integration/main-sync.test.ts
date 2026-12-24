@@ -1,0 +1,156 @@
+import { EventEmitter } from "node:events";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { AppDatabase } from "../../src/db/database";
+import { registerDevice, DEVICE_MARKER_NAME } from "../../src/devices/registration";
+import { createImmutablePlan } from "../../src/domain/plan";
+import { sha256File } from "../../src/filesystem/scan";
+import type { MountedVolume, SyncPlan } from "../../src/shared/types";
+
+// Only Electron's window and the OS volume list are simulated. Exercise the actual
+// main-process handlers with SQLite, marker checks and exclusively temporary roots.
+const handlers = new Map<string, (...args: unknown[]) => unknown>();
+const app = new EventEmitter();
+const list = vi.fn<() => Promise<MountedVolume[]>>();
+const loaded = vi.fn();
+let root: string;
+
+vi.mock("electron-squirrel-startup", () => ({ default: false }));
+vi.mock("../../src/devices/volumes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/devices/volumes")>()),
+  listMountedVolumes: list,
+}));
+vi.mock("electron", () => ({
+  app: Object.assign(app, {
+    getPath: () => root,
+    whenReady: () => Promise.resolve(),
+    quit: vi.fn(() => app.emit("before-quit", { preventDefault: vi.fn() })),
+  }),
+  ipcMain: {
+    handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+  },
+  session: { defaultSession: { webRequest: { onHeadersReceived: vi.fn() } } },
+  BrowserWindow: class extends EventEmitter {
+    webContents = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      setWindowOpenHandler: vi.fn(),
+      isDestroyed: () => false,
+    });
+    loadFile = loaded;
+    isDestroyed() {
+      return false;
+    }
+  },
+}));
+
+async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+  const handler = handlers.get(channel);
+  if (!handler) throw new Error("Missing handler " + channel);
+  return (await handler({ senderFrame: { url: "file:///synthetic/index.html" } }, ...args)) as T;
+}
+
+afterEach(async () => {
+  app.emit("before-quit", { preventDefault: vi.fn() });
+  vi.unstubAllGlobals();
+  if (root) await fs.rm(root, { recursive: true, force: true });
+});
+
+it("recovers on restart, blocks the wrong device, clears the journal, transfers and verifies a repeat sync", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-main-"));
+  const library = path.join(root, "library");
+  const device = path.join(root, "player");
+  await fs.mkdir(library);
+  await fs.mkdir(device);
+  const volume: MountedVolume = {
+    id: "test",
+    label: "Test",
+    mountPath: device,
+    volumeIdentity: "uuid:test",
+    identityConfidence: "high",
+    isRemovable: true,
+    isSystem: false,
+    isReadOnly: false,
+    rockboxIndicator: "not-found",
+  };
+  list.mockResolvedValue([volume]);
+  const profile = await registerDevice({
+    volumeRoot: device,
+    musicRelativePath: "",
+    label: "Test",
+    volumeId: volume.volumeIdentity,
+  });
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.upsertDeviceProfile(profile);
+  db.replaceSelectionRules([{ relativePath: "", scope: "folder", state: "include" }], profile.id);
+  const old = createImmutablePlan({
+    id: "interrupted",
+    profileId: profile.id,
+    libraryRoot: library,
+    deviceMusicRoot: device,
+    libraryScanGeneration: "old",
+    deviceScanGeneration: "old",
+    operations: [],
+    blocked: false,
+    blockReasons: [],
+  });
+  db.startSyncJob({ ...old, id: "empty" });
+  db.startSyncJob(old);
+  for (let i = 0; i < 88; i++) {
+    const relativePath = i + ".flac";
+    await fs.writeFile(path.join(library, relativePath), "fixture-" + i);
+    if (i < 87) {
+      await fs.copyFile(path.join(library, relativePath), path.join(device, relativePath));
+      const hash = await sha256File(path.join(library, relativePath));
+      db.upsertManagedEntry({
+        profileId: profile.id,
+        relativePath,
+        sourceSha256: hash,
+        deviceSha256: hash,
+        bytes: BigInt(("fixture-" + i).length),
+        verifiedAtMs: 1,
+      });
+    }
+    db.appendJournal({
+      jobId: old.id,
+      operationId: "add:" + relativePath,
+      relativePath,
+      tempPath: path.join(device, ".rocksync-tmp-" + i),
+      state: i < 87 ? "committed" : "copying",
+      updatedAtMs: i,
+    });
+  }
+  db.close();
+  await fs.writeFile(path.join(device, ".rocksync-tmp-87"), "unfinished");
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
+  const inspect = () => invoke<Array<{ files: unknown[] }>>("recovery:list");
+  const cleanup = () =>
+    invoke<{ remainingJobs: number; cleanedOperations: number }>("recovery:cleanup-all");
+  const markerPath = path.join(device, DEVICE_MARKER_NAME);
+  const marker = await fs.readFile(markerPath);
+  await fs.writeFile(markerPath, "{}");
+  expect((await inspect()).map((job) => job.files.length)).toContain(88);
+  await expect(build()).rejects.toThrow(/interrupted/);
+  expect(await cleanup()).toMatchObject({ remainingJobs: 1, cleanedOperations: 0 });
+  expect(await fs.readFile(path.join(device, ".rocksync-tmp-87"), "utf8")).toBe("unfinished");
+  await fs.writeFile(markerPath, marker);
+  expect(await cleanup()).toMatchObject({ remainingJobs: 0, cleanedOperations: 88 });
+  expect(await inspect()).toEqual([]);
+  const plan = await build();
+  expect(plan.operations.map((op) => op.relativePath)).toEqual(["87.flac"]);
+  await invoke("plan:review", plan.id, [plan.operations[0].id]);
+  expect(await invoke("plan:execute", plan.id)).toMatchObject({
+    state: "completed",
+    completedOperations: 1,
+  });
+  expect(await fs.readFile(path.join(device, "87.flac"), "utf8")).toBe("fixture-87");
+  expect(await build()).toMatchObject({ blocked: false, operations: [] });
+  expect(await fs.readdir(library)).toHaveLength(88);
+  expect(await fs.readdir(device)).toHaveLength(89);
+});

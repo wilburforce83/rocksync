@@ -27,7 +27,7 @@ import { executePlan as executeSyncPlan } from "../sync/executor";
 import {
   cleanupRecoveryOperation,
   cleanupRecoveryOperations,
-  inspectRecoveryJob,
+  describeRecoveryJob,
   restoreRecoveryOperation,
 } from "../sync/recovery";
 import { SqliteJournal } from "../sync/journal";
@@ -47,7 +47,6 @@ import {
   type SyncProgress,
   type SyncPlan,
   type RecoveryDetail,
-  type RecoveryJob,
   type RecoveryCleanupSummary,
   type PlanProgressPhase,
 } from "../shared/types";
@@ -181,73 +180,34 @@ function getSnapshot(): AppSnapshot {
   };
 }
 
-function recoveryJobFromDatabase(
-  job: ReturnType<AppDatabase["getRecoveryJobs"]>[number],
-): RecoveryJob {
-  return {
-    jobId: job.jobId,
-    profileId: job.profileId,
-    state: job.state,
-    createdAtMs: job.createdAtMs,
-    operations: job.operations.map((operation) => ({
-      jobId: operation.jobId,
-      operationId: operation.operationId,
-      relativePath: operation.relativePath,
-      state: operation.state,
-      tempPath: operation.tempPath,
-      backupPath: operation.backupPath,
-      expectedSha256: operation.expectedSha256,
-      expectedBytes: operation.expectedBytes,
-      message: operation.message,
-      updatedAtMs: operation.updatedAtMs,
-    })),
-  };
+function getRecoveryDetails(): RecoveryDetail[] {
+  const profiles = database.getDeviceProfiles();
+  return database.getRecoveryJobs().map((job) => {
+    const profile = profiles.find((item) => item.id === job.profileId);
+    const deviceAvailable = Boolean(
+      profile &&
+      currentVolumes.filter(
+        (volume) =>
+          volume.volumeIdentity === profile.volumeId &&
+          volume.identityConfidence === "high" &&
+          !volume.isReadOnly,
+      ).length === 1,
+    );
+    return describeRecoveryJob({ ...job, deviceAvailable });
+  });
 }
 
-async function getRecoveryDetails(): Promise<RecoveryDetail[]> {
-  const jobs = database.getRecoveryJobs();
-  const details: RecoveryDetail[] = [];
-  for (const storedJob of jobs) {
-    const job = recoveryJobFromDatabase(storedJob);
-    const profile = database.getDeviceProfiles().find((item) => item.id === job.profileId);
-    const volume = profile
-      ? currentVolumes.find(
-          (item) =>
-            item.volumeIdentity === profile.volumeId &&
-            item.identityConfidence === "high" &&
-            !item.isReadOnly,
-        )
-      : undefined;
-    if (!profile || !volume) {
-      details.push({
-        job,
-        files: job.operations.map((operation) => ({
-          jobId: job.jobId,
-          operationId: operation.operationId,
-          relativePath: operation.relativePath,
-          state: operation.state,
-          backupPath: operation.backupPath,
-          temporaryPath: operation.tempPath,
-          backupBytes: 0n,
-          backupSha256: undefined,
-          backupVerified: false,
-          destinationState: "unavailable" as const,
-          message: "Reconnect the uniquely identified device to inspect this operation.",
-        })),
-      });
-      continue;
-    }
-    const musicRoot = path.resolve(volume.mountPath, ...profile.authorisedMusicPath.split("/"));
-    details.push(
-      await inspectRecoveryJob(
-        job,
-        musicRoot,
-        path.join(musicRoot, ".rocksync-recovery", job.jobId),
-        { verifyContent: false },
-      ),
-    );
+let recovering = false;
+
+async function runRecovery<T>(work: () => Promise<T>): Promise<T> {
+  if (recovering || activeSyncProfiles.size > 0)
+    throw new Error("Wait for the current transfer or cleanup to finish.");
+  recovering = true;
+  try {
+    return await work();
+  } finally {
+    recovering = false;
   }
-  return details;
 }
 
 async function createRecoveryContext(jobId: string) {
@@ -265,10 +225,10 @@ async function createRecoveryContext(jobId: string) {
     throw new Error("Reconnect the uniquely identified device before recovery.");
   const volume = matching[0];
   const musicRoot = path.resolve(volume.mountPath, ...profile.authorisedMusicPath.split("/"));
-  const marker = await readDeviceMarker(musicRoot);
-  if (!marker || marker.markerId !== profile.markerId)
-    throw new Error("The recovery device marker does not match the registered profile.");
-  const job = recoveryJobFromDatabase(stored);
+  await assertNoLinkComponents(volume.mountPath, musicRoot, false);
+  if ((await countMatchingMarkers(profile)) !== 1)
+    throw new Error("Reconnect the device with its original, unique RockSync marker.");
+  const job = stored;
   const context = {
     job,
     deviceRoot: musicRoot,
@@ -287,6 +247,9 @@ async function createRecoveryContext(jobId: string) {
         path.resolve(current[0].mountPath) !== path.resolve(volume.mountPath)
       )
         throw new Error("The registered device was disconnected or remounted; recovery stopped.");
+      await assertNoLinkComponents(volume.mountPath, musicRoot, false);
+      if ((await readDeviceMarker(musicRoot))?.markerId !== profile.markerId)
+        throw new Error("The recovery device marker does not match the registered profile.");
     },
   };
   return { job, context };
@@ -300,10 +263,10 @@ async function withRecoveryContext(
   const { context } = await createRecoveryContext(jobId);
   if (action === "restore") await restoreRecoveryOperation(context, operationId);
   else await cleanupRecoveryOperation(context, operationId);
-  const updated = await getRecoveryDetails();
+  const updated = getRecoveryDetails();
   const detail = updated.find((item) => item.job.jobId === jobId);
   if (!detail) throw new Error("Recovery state could not be reloaded.");
-  if (action === "cleanup" && detail.files.every((file) => !file.backupPath && !file.temporaryPath))
+  if (action === "cleanup" && detail.files.every((file) => file.state === "cleaned"))
     database.setRecoveryJobState(jobId, "resolved");
   return detail;
 }
@@ -315,11 +278,16 @@ async function cleanupAllRecovery(): Promise<RecoveryCleanupSummary> {
   const errors: string[] = [];
 
   for (const stored of jobs) {
+    const remaining = stored.operations.filter((entry) => entry.state !== "cleaned");
+    if (!remaining.length) {
+      database.setRecoveryJobState(stored.jobId, "resolved");
+      continue;
+    }
     try {
       const { job, context } = await createRecoveryContext(stored.jobId);
       const result = await cleanupRecoveryOperations(
         context,
-        job.operations.map((operation) => operation.operationId),
+        remaining.map((operation) => operation.operationId),
       );
       cleanedOperations += result.cleaned;
       failedOperations += result.errors.length;
@@ -328,12 +296,11 @@ async function cleanupAllRecovery(): Promise<RecoveryCleanupSummary> {
           (error) => `${job.jobId.slice(0, 8)} / ${error.operationId}: ${error.message}`,
         ),
       );
-      const detail = (await getRecoveryDetails()).find((item) => item.job.jobId === job.jobId);
-      if (detail && detail.files.every((file) => !file.backupPath && !file.temporaryPath))
+      if (!result.errors.length && result.cleaned === remaining.length)
         database.setRecoveryJobState(job.jobId, "resolved");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Recovery cleanup failed.";
-      failedOperations += stored.operations.length;
+      failedOperations += remaining.length;
       errors.push(`${stored.jobId.slice(0, 8)}: ${message}`);
     }
   }
@@ -471,6 +438,8 @@ async function buildPlanForDevice(
   profileId: string,
   volumeId: string,
 ): Promise<SyncPlan | undefined> {
+  if (recovering || database.hasRecoveryJobs(profileId))
+    throw new Error("Resolve the interrupted sync before preparing another transfer.");
   const library = database.getLibrary();
   if (!library || !currentScan) return undefined;
   const { profile, volume, musicRoot } = getMountedProfile(profileId, volumeId);
@@ -627,6 +596,8 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   if (!plan) throw new Error("The reviewed plan is no longer available; build a fresh plan.");
   const profile = database.getDeviceProfiles().find((item) => item.id === plan.profileId);
   if (!profile) throw new Error("The device profile is no longer registered.");
+  if (recovering || database.hasRecoveryJobs(profile.id))
+    throw new Error("Resolve the interrupted sync before starting another transfer.");
   if (activeSyncProfiles.has(profile.id))
     throw new Error(
       "This device is already synchronising. RockSync will continue the current transfer; try again when it finishes.",
@@ -743,7 +714,7 @@ async function runAutoSync(): Promise<void> {
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
       if (activeSyncProfiles.has(profile.id)) continue;
-      if (database.getRecoveryJobs().some((job) => job.profileId === profile.id)) {
+      if (recovering || database.hasRecoveryJobs(profile.id)) {
         reportAutomaticSync(
           "waiting",
           "Automatic sync is waiting for recovery review on this device.",
@@ -1157,22 +1128,22 @@ ipcMain.handle("recovery:restore", async (event, jobId: unknown, operationId: un
   assertTrustedSender(event);
   if (typeof jobId !== "string" || typeof operationId !== "string")
     throw new Error("Invalid recovery operation.");
-  return withRecoveryContext(jobId, operationId, "restore");
+  return runRecovery(() => withRecoveryContext(jobId, operationId, "restore"));
 });
 ipcMain.handle("recovery:cleanup", async (event, jobId: unknown, operationId: unknown) => {
   assertTrustedSender(event);
   if (typeof jobId !== "string" || typeof operationId !== "string")
     throw new Error("Invalid recovery operation.");
-  return withRecoveryContext(jobId, operationId, "cleanup");
+  return runRecovery(() => withRecoveryContext(jobId, operationId, "cleanup"));
 });
 ipcMain.handle("recovery:cleanup-all", async (event) => {
   assertTrustedSender(event);
-  return cleanupAllRecovery();
+  return runRecovery(cleanupAllRecovery);
 });
 ipcMain.handle("recovery:export-log", async (event, jobId: unknown) => {
   assertTrustedSender(event);
   if (typeof jobId !== "string") throw new Error("Invalid recovery job.");
-  const detail = (await getRecoveryDetails()).find((item) => item.job.jobId === jobId);
+  const detail = getRecoveryDetails().find((item) => item.job.jobId === jobId);
   if (!detail) throw new Error("The recovery job no longer exists.");
   const contents = `${JSON.stringify(
     {
@@ -1183,10 +1154,9 @@ ipcMain.handle("recovery:export-log", async (event, jobId: unknown) => {
       files: detail.files.map((file) => ({
         pathHash: createHash("sha256").update(file.relativePath).digest("hex").slice(0, 16),
         state: file.state,
-        backupBytes: file.backupBytes.toString(),
-        backupVerified: file.backupVerified,
-        destinationState: file.destinationState,
-        message: file.message,
+        backupRecorded: Boolean(file.backupPath),
+        temporaryFileRecorded: Boolean(file.temporaryPath),
+        hasError: Boolean(file.message),
       })),
     },
     null,

@@ -1,13 +1,14 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { registerDevice } from "../../src/devices/registration";
 import { MemoryJournal } from "../../src/sync/journal";
 import {
   cleanupRecoveryOperation,
   cleanupRecoveryOperations,
+  describeRecoveryJob,
   inspectRecoveryJob,
   restoreRecoveryOperation,
 } from "../../src/sync/recovery";
@@ -58,6 +59,89 @@ function job(
 }
 
 describe("explicit recovery management", () => {
+  it("lists and clears an 88-entry interruption with one journal read, keeping copied music", async () => {
+    const { deviceRoot, profile } = await fixture();
+    const journal = new MemoryJournal();
+    const current = job("long", profile.id, "0", "0.mp3");
+    await fs.writeFile(path.join(deviceRoot, "0.mp3"), "copied");
+    for (let i = 0; i < 88; i++) {
+      await journal.append({
+        jobId: "long",
+        operationId: String(i),
+        relativePath: i + ".mp3",
+        state: i === 87 ? "failed" : "committed",
+        tempPath: path.join(deviceRoot, ".rocksync-tmp-" + i),
+        updatedAtMs: Date.now(),
+      });
+    }
+    current.operations = await journal.list("long");
+    const list = vi.spyOn(journal, "list");
+    const detail = describeRecoveryJob(current);
+    expect(detail.files).toHaveLength(88);
+    expect(detail.files[1].destinationState).toBe("unavailable");
+    const result = await cleanupRecoveryOperations(
+      {
+        job: current,
+        journal,
+        deviceRoot,
+        recoveryRoot: path.join(deviceRoot, ".rocksync-recovery", "long"),
+        reserveBytes: 1n,
+      },
+      current.operations.map((entry) => entry.operationId),
+    );
+    expect(result).toEqual({ cleaned: 88, errors: [] });
+    expect(list).toHaveBeenCalledOnce();
+    expect(await fs.readFile(path.join(deviceRoot, "0.mp3"), "utf8")).toBe("copied");
+  });
+
+  it("preserves the only verified copy after an interrupted replacement", async () => {
+    const { deviceRoot, profile } = await fixture();
+    const journal = new MemoryJournal();
+    const current = job("lost", profile.id, "update", "track.mp3");
+    const recoveryRoot = path.join(deviceRoot, ".rocksync-recovery", "lost");
+    const backupPath = path.join(recoveryRoot, "track.mp3");
+    await fs.mkdir(recoveryRoot, { recursive: true });
+    await fs.writeFile(backupPath, "original");
+    await journal.append({
+      ...current.operations[0],
+      state: "failed",
+      backupPath,
+      expectedSha256: createHash("sha256").update("original").digest("hex"),
+    });
+    const context = { job: current, journal, deviceRoot, recoveryRoot, reserveBytes: 1n };
+    await expect(cleanupRecoveryOperation(context, "update")).rejects.toThrow(/keep the backup/i);
+    expect(await fs.readFile(backupPath, "utf8")).toBe("original");
+    await restoreRecoveryOperation(context, "update");
+    await cleanupRecoveryOperation(context, "update");
+    expect(await fs.readFile(path.join(deviceRoot, "track.mp3"), "utf8")).toBe("original");
+  });
+
+  it("does not follow a substituted temporary directory or clear its record", async () => {
+    const { volumeRoot, deviceRoot, profile } = await fixture();
+    const journal = new MemoryJournal();
+    const current = job("link", profile.id, "one", "Artist/file.mp3");
+    const other = path.join(volumeRoot, "outside");
+    await fs.mkdir(other);
+    await fs.symlink(other, path.join(deviceRoot, "Artist"), "junction");
+    const tempPath = path.join(deviceRoot, "Artist", ".rocksync-tmp-one");
+    await fs.writeFile(path.join(other, ".rocksync-tmp-one"), "unrelated");
+    await journal.append({ ...current.operations[0], state: "failed", tempPath });
+    await expect(
+      cleanupRecoveryOperation(
+        {
+          job: current,
+          journal,
+          deviceRoot,
+          recoveryRoot: path.join(deviceRoot, ".rocksync-recovery", "link"),
+          reserveBytes: 1n,
+        },
+        "one",
+      ),
+    ).rejects.toThrow(/links|reparse/);
+    expect((await journal.list("link"))[0].tempPath).toBe(tempPath);
+    expect(await fs.readFile(tempPath, "utf8")).toBe("unrelated");
+  });
+
   it("inspects and restores only a verified backup", async () => {
     const { deviceRoot, profile } = await fixture();
     const relativePath = "Artist/track.mp3";
