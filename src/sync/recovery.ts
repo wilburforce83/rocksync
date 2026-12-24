@@ -22,6 +22,10 @@ export interface CleanupRecoveryBatchResult {
   errors: Array<{ operationId: string; message: string }>;
 }
 
+export interface RecoveryInspectionOptions {
+  verifyContent?: boolean;
+}
+
 async function statRegular(filePath: string): Promise<import("node:fs").Stats | undefined> {
   try {
     const stat = await fs.lstat(filePath);
@@ -36,6 +40,7 @@ async function statRegular(filePath: string): Promise<import("node:fs").Stats | 
 async function backupInfo(
   entry: JournalEntry,
   recoveryRoot: string,
+  verifyContent = true,
 ): Promise<{ path?: string; bytes: bigint; sha256?: string; verified: boolean }> {
   if (!entry.backupPath) return { bytes: 0n, verified: false };
   const backupPath = path.resolve(entry.backupPath);
@@ -43,6 +48,7 @@ async function backupInfo(
   await assertNoLinkComponents(recoveryRoot, backupPath, false);
   const stat = await statRegular(backupPath);
   if (!stat) return { path: backupPath, bytes: 0n, verified: false };
+  if (!verifyContent) return { path: backupPath, bytes: BigInt(stat.size), verified: false };
   const sha256 = await sha256File(backupPath);
   return {
     path: backupPath,
@@ -55,12 +61,14 @@ async function backupInfo(
 async function destinationState(
   entry: JournalEntry,
   deviceRoot: string,
+  verifyContent = true,
 ): Promise<RecoveryFileStatus["destinationState"]> {
+  if (entry.state === "committed" && !entry.backupPath) return "matches-backup";
   const destinationPath = resolveAuthorisedPath(deviceRoot, entry.relativePath);
   const stat = await statRegular(destinationPath);
   if (!stat) return "missing";
   if (!entry.expectedSha256) return "unavailable";
-  if (entry.state === "committed" && !entry.backupPath && !entry.tempPath) return "matches-backup";
+  if (!verifyContent) return "unavailable";
   return (await sha256File(destinationPath)) === entry.expectedSha256
     ? "matches-backup"
     : "different";
@@ -70,10 +78,12 @@ export async function inspectRecoveryOperation(
   entry: JournalEntry,
   deviceRoot: string,
   recoveryRoot: string,
+  options: RecoveryInspectionOptions = {},
 ): Promise<RecoveryFileStatus> {
-  const backup = await backupInfo(entry, recoveryRoot);
+  const verifyContent = options.verifyContent ?? true;
+  const backup = await backupInfo(entry, recoveryRoot, verifyContent);
   let temporaryPath: string | undefined;
-  if (entry.tempPath) {
+  if (entry.tempPath && entry.state !== "committed") {
     const candidate = path.resolve(entry.tempPath);
     assertContained(deviceRoot, candidate);
     if (path.basename(candidate).startsWith(".rocksync-tmp-") && (await statRegular(candidate)))
@@ -89,7 +99,7 @@ export async function inspectRecoveryOperation(
     backupBytes: backup.bytes,
     backupSha256: backup.sha256,
     backupVerified: backup.verified,
-    destinationState: await destinationState(entry, deviceRoot),
+    destinationState: await destinationState(entry, deviceRoot, verifyContent),
     message: entry.message,
   };
 }
@@ -98,6 +108,7 @@ export async function inspectRecoveryJob(
   job: RecoveryJob,
   deviceRoot: string,
   recoveryRoot: string,
+  options: RecoveryInspectionOptions = {},
 ): Promise<RecoveryDetail> {
   const files = await Promise.all(
     job.operations.map((operation) =>
@@ -116,6 +127,7 @@ export async function inspectRecoveryJob(
         },
         deviceRoot,
         recoveryRoot,
+        options,
       ),
     ),
   );

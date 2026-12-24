@@ -243,6 +243,7 @@ async function getRecoveryDetails(): Promise<RecoveryDetail[]> {
         job,
         musicRoot,
         path.join(musicRoot, ".rocksync-recovery", job.jobId),
+        { verifyContent: false },
       ),
     );
   }
