@@ -70,7 +70,8 @@ export async function inspectRecoveryOperation(
   if (entry.tempPath) {
     const candidate = path.resolve(entry.tempPath);
     assertContained(deviceRoot, candidate);
-    if (path.basename(candidate).startsWith(".rocksync-tmp-")) temporaryPath = candidate;
+    if (path.basename(candidate).startsWith(".rocksync-tmp-") && (await statRegular(candidate)))
+      temporaryPath = candidate;
   }
   return {
     jobId: entry.jobId,
@@ -121,7 +122,7 @@ export async function inspectRecoveryJob(
 async function assertRecoveryDevice(context: RecoveryContext): Promise<void> {
   await context.assertCurrentDevice?.();
   await assertNoLinkComponents(context.deviceRoot, context.deviceRoot, false);
-  await assertNoLinkComponents(context.recoveryRoot, context.recoveryRoot, true);
+  await assertNoLinkComponents(context.deviceRoot, context.recoveryRoot, true);
 }
 
 async function getEntry(context: RecoveryContext, operationId: string): Promise<JournalEntry> {
@@ -199,6 +200,8 @@ export async function cleanupRecoveryOperation(
   }
   await context.journal.update(context.job.jobId, operationId, {
     state: "cleaned",
+    tempPath: undefined,
+    backupPath: undefined,
     message: "Verified RockSync recovery files were explicitly cleaned up.",
   });
 }

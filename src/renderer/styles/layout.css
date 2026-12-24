@@ -346,6 +346,15 @@
   background: var(--success);
   flex: 0 0 auto;
 }
+.statusDot--busy {
+  background: var(--accent);
+  animation: statusPulse 1s ease-in-out infinite;
+}
+@keyframes statusPulse {
+  50% {
+    opacity: 0.35;
+  }
+}
 .statusPolicy {
   margin-left: auto;
   color: var(--warning);

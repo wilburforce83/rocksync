@@ -58,6 +58,13 @@ describe("local SQLite records", () => {
     await journal.append(pendingJournalEntry("job-1", operation));
     await journal.update("job-1", operation.id, { state: "committed" });
     expect((await journal.list("job-1"))[0].state).toBe("committed");
+    await journal.update("job-1", operation.id, {
+      state: "cleaned",
+      tempPath: undefined,
+      backupPath: undefined,
+    });
+    expect((await journal.list("job-1"))[0].tempPath).toBeUndefined();
+    expect((await journal.list("job-1"))[0].backupPath).toBeUndefined();
     database.close();
   });
 

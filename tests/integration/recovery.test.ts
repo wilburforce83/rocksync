@@ -164,4 +164,34 @@ describe("explicit recovery management", () => {
     ).rejects.toThrow("ambiguous");
     expect(await fs.readFile(backup, "utf8")).toBe("tampered");
   });
+
+  it("cleans a missing temporary file and clears its journal path", async () => {
+    const { deviceRoot, profile } = await fixture();
+    const relativePath = "Artist/track.mp3";
+    const missingTemp = path.join(deviceRoot, "Artist", ".rocksync-tmp-missing");
+    const journal = new MemoryJournal();
+    await journal.append({
+      jobId: "job-4",
+      operationId: "op-4",
+      relativePath,
+      state: "committed",
+      tempPath: missingTemp,
+      updatedAtMs: Date.now(),
+    });
+
+    await cleanupRecoveryOperation(
+      {
+        job: job("job-4", profile.id, "op-4", relativePath),
+        deviceRoot,
+        recoveryRoot: path.join(deviceRoot, ".rocksync-recovery", "job-4"),
+        reserveBytes: 1n,
+        journal,
+      },
+      "op-4",
+    );
+
+    const [entry] = await journal.list("job-4");
+    expect(entry.state).toBe("cleaned");
+    expect(entry.tempPath).toBeUndefined();
+  });
 });

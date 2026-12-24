@@ -394,6 +394,10 @@
 .recoveryHint span {
   flex: 1;
 }
+.recoveryStatus {
+  color: var(--cool);
+  font-weight: 650;
+}
 .aboutPanel {
   width: min(520px, 100%);
   display: grid;

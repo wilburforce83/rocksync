@@ -59,6 +59,7 @@ export default function App() {
     import("../../shared/types").RecoveryDetail[]
   >([]);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [recoveryMessage, setRecoveryMessage] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupLabel, setSetupLabel] = useState("");
@@ -120,7 +121,9 @@ export default function App() {
     window.addEventListener("mouseup", up);
   }
 
-  async function refreshRecovery() {
+  async function refreshRecovery(): Promise<
+    import("../../shared/types").RecoveryDetail[] | undefined
+  > {
     try {
       const details = await window.rocksync.getRecoveryDetails();
       setRecoveryDetails(details);
@@ -128,34 +131,50 @@ export default function App() {
         ...current,
         recoveryJobs: details.map((detail) => detail.job),
       }));
+      return details;
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Unable to inspect recovery jobs.");
+      const message = error instanceof Error ? error.message : "Unable to inspect recovery jobs.";
+      setRecoveryMessage(message);
+      return undefined;
     }
   }
 
   async function restoreRecovery(jobId: string, operationId: string) {
     setBusy(true);
+    setRecoveryMessage("Restoring the verified file…");
     try {
       await window.rocksync.restoreRecovery(jobId, operationId);
-      await refreshRecovery();
-      setMessage("Verified recovery backup restored; review the retained backup before cleanup.");
+      const refreshed = await refreshRecovery();
+      if (refreshed)
+        setRecoveryMessage("File restored. Clean up the recovery data when you are ready.");
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Recovery restore was blocked.");
+      setRecoveryMessage(error instanceof Error ? error.message : "Recovery restore was blocked.");
     } finally {
       setBusy(false);
     }
   }
 
   async function cleanupRecovery(jobId: string, operationId: string) {
-    if (!window.confirm("Delete only this verified RockSync recovery file? This cannot be undone."))
+    if (
+      !window.confirm(
+        "Remove only RockSync recovery data for this file? Your music will not be deleted.",
+      )
+    )
       return;
     setBusy(true);
+    setRecoveryMessage("Cleaning up recovery data…");
     try {
       await window.rocksync.cleanupRecovery(jobId, operationId);
-      await refreshRecovery();
-      setMessage("Verified recovery file cleaned up after explicit approval.");
+      const remaining = await refreshRecovery();
+      if (remaining?.length === 0) {
+        setRecoveryOpen(false);
+        setRecoveryMessage("");
+        setMessage("Recovery complete. You can synchronise now.");
+      } else if (remaining) {
+        setRecoveryMessage("Recovery item cleaned up. Finish the remaining item to continue.");
+      }
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Recovery cleanup was blocked.");
+      setRecoveryMessage(error instanceof Error ? error.message : "Recovery cleanup was blocked.");
     } finally {
       setBusy(false);
     }
@@ -481,6 +500,7 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setMessage("Preparing review details… checking files and free space.");
     try {
       const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id);
       if (!nextPlan) {
@@ -579,6 +599,7 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setMessage("Preparing synchronisation… checking files and free space.");
     try {
       const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id);
       if (!nextPlan) {
@@ -868,8 +889,9 @@ export default function App() {
       </section>
 
       <CapacityStrip selectedBytes={selected} volume={selectedVolume} capacity={plan?.capacity} />
-      <footer className="statusBar">
-        <span className="statusDot" aria-hidden="true" /> <span>{message}</span>
+      <footer className="statusBar" aria-live="polite">
+        <span className={`statusDot ${busy ? "statusDot--busy" : ""}`} aria-hidden="true" />{" "}
+        <span>{message}</span>
         {progress && (
           <span className="statusProgress">
             {progress.completed}/{progress.total} · {progress.relativePath || "preparing"}
@@ -909,7 +931,7 @@ export default function App() {
           onClick={() => void beginSynchronise()}
           title="Show a short transfer summary and synchronise"
         >
-          Synchronise
+          {busy ? "Working…" : "Synchronise"}
         </button>
       </footer>
       {setupOpen && selectedVolume && (
@@ -1145,7 +1167,11 @@ export default function App() {
         <RecoveryCenter
           details={recoveryDetails}
           busy={busy}
-          onClose={() => setRecoveryOpen(false)}
+          statusMessage={recoveryMessage}
+          onClose={() => {
+            setRecoveryMessage("");
+            setRecoveryOpen(false);
+          }}
           onRestore={(jobId, operationId) => void restoreRecovery(jobId, operationId)}
           onCleanup={(jobId, operationId) => void cleanupRecovery(jobId, operationId)}
           onExport={(jobId) => void exportRecoveryLog(jobId)}

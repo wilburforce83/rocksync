@@ -342,6 +342,8 @@ export class AppDatabase {
         }
       | undefined;
     if (!current) throw new Error("Journal entry does not exist.");
+    const has = (key: keyof JournalEntry): boolean =>
+      Object.prototype.hasOwnProperty.call(update, key);
     this.db
       .prepare(`
       UPDATE sync_job_operation SET state = ?, temp_path = ?, backup_path = ?, expected_sha256 = ?, expected_bytes = ?, message = ?, updated_at_ms = ?
@@ -349,11 +351,13 @@ export class AppDatabase {
     `)
       .run(
         update.state ?? current.state,
-        update.tempPath ?? current.temp_path ?? null,
-        update.backupPath ?? current.backup_path ?? null,
-        update.expectedSha256 ?? current.expected_sha256 ?? null,
-        update.expectedBytes?.toString() ?? current.expected_bytes ?? null,
-        update.message ?? current.message ?? null,
+        has("tempPath") ? (update.tempPath ?? null) : (current.temp_path ?? null),
+        has("backupPath") ? (update.backupPath ?? null) : (current.backup_path ?? null),
+        has("expectedSha256") ? (update.expectedSha256 ?? null) : (current.expected_sha256 ?? null),
+        has("expectedBytes")
+          ? (update.expectedBytes?.toString() ?? null)
+          : (current.expected_bytes ?? null),
+        has("message") ? (update.message ?? null) : (current.message ?? null),
         Date.now(),
         jobId,
         operationId,
@@ -382,11 +386,11 @@ export class AppDatabase {
       operationId: row.operation_id,
       relativePath: row.relative_path,
       state: row.state,
-      tempPath: row.temp_path,
-      backupPath: row.backup_path,
-      expectedSha256: row.expected_sha256,
+      tempPath: row.temp_path ?? undefined,
+      backupPath: row.backup_path ?? undefined,
+      expectedSha256: row.expected_sha256 ?? undefined,
       expectedBytes: row.expected_bytes ? BigInt(row.expected_bytes) : undefined,
-      message: row.message,
+      message: row.message ?? undefined,
       updatedAtMs: row.updated_at_ms,
     }));
   }

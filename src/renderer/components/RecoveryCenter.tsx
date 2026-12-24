@@ -5,6 +5,7 @@ import type { RecoveryDetail } from "../../shared/types";
 interface RecoveryCenterProps {
   details: RecoveryDetail[];
   busy: boolean;
+  statusMessage?: string;
   onClose: () => void;
   onRestore: (jobId: string, operationId: string) => void;
   onCleanup: (jobId: string, operationId: string) => void;
@@ -14,6 +15,7 @@ interface RecoveryCenterProps {
 export default function RecoveryCenter({
   details,
   busy,
+  statusMessage,
   onClose,
   onRestore,
   onCleanup,
@@ -28,7 +30,7 @@ export default function RecoveryCenter({
             <h2 id="recovery-title">Sync paused</h2>
             <span>RockSync paused a previous sync. Your library was not changed.</span>
           </div>
-          <button type="button" onClick={onClose}>
+          <button type="button" onClick={onClose} disabled={busy}>
             Close
           </button>
         </header>
@@ -93,14 +95,14 @@ export default function RecoveryCenter({
                             : undefined
                         }
                       >
-                        Restore file
+                        {busy ? "Working…" : "Restore file"}
                       </button>
                       <button
                         type="button"
                         onClick={() => onCleanup(detail.job.jobId, file.operationId)}
                         disabled={busy || Boolean(file.backupPath && !file.backupVerified)}
                       >
-                        Clean up
+                        {busy ? "Working…" : "Clean up"}
                       </button>
                     </div>
                   </div>
@@ -111,6 +113,11 @@ export default function RecoveryCenter({
         </div>
         {details.length > 0 && (
           <footer className="recoveryHint">
+            {statusMessage && (
+              <span className="recoveryStatus" role="status">
+                {statusMessage}
+              </span>
+            )}
             <span>
               Clean up removes only RockSync recovery data. Restore is available only when a
               verified backup exists.
