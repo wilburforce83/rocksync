@@ -20,6 +20,8 @@ const address = server.httpServer.address();
 const port = typeof address === "object" && address ? address.port : 5173;
 console.log(`GUI e2e Vite server listening on ${port}`);
 
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch("disable-gpu");
 if (process.platform === "linux") app.commandLine.appendSwitch("no-sandbox");
 
 function withTimeout(promise, label, milliseconds = 15_000) {
