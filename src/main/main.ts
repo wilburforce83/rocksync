@@ -55,6 +55,8 @@ let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
 const activeControllers = new Map<string, AbortController>();
 let autoSyncRunning = false;
+let isShuttingDown = false;
+let databaseClosed = false;
 let volumePollTimer: NodeJS.Timeout | undefined;
 let mainWindow: BrowserWindow | undefined;
 
@@ -67,8 +69,9 @@ async function listVolumesSafely() {
 }
 
 async function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]> {
+  if (isShuttingDown) return currentVolumes;
   currentVolumes = await listVolumesSafely();
-  if (triggerAutoSync) void runAutoSync();
+  if (triggerAutoSync && !isShuttingDown) void runAutoSync();
   return currentVolumes;
 }
 
@@ -567,7 +570,14 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
 }
 
 async function runAutoSync(): Promise<void> {
-  if (autoSyncRunning || !database || database.getBooleanSetting("automatic_sync_paused")) return;
+  if (
+    isShuttingDown ||
+    autoSyncRunning ||
+    !database ||
+    databaseClosed ||
+    database.getBooleanSetting("automatic_sync_paused")
+  )
+    return;
   autoSyncRunning = true;
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
@@ -640,7 +650,7 @@ function createWindow(): BrowserWindow {
     icon: appIcon,
     backgroundColor: "#E9E9E3",
     webPreferences: {
-      preload: path.join(__dirname, "../preload/preload.cjs"),
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -687,9 +697,13 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", () => database?.close());
 app.on("before-quit", () => {
+  isShuttingDown = true;
   if (volumePollTimer) clearInterval(volumePollTimer);
+  if (!databaseClosed) {
+    databaseClosed = true;
+    database?.close();
+  }
 });
 
 ipcMain.handle("app:get-snapshot", (event) => {
