@@ -47,6 +47,7 @@ RockSync source is released under GNU GPL version 3 or later. See [LICENSE](LICE
 - [Implementation plan](docs/implementation-plan.md)
 - [Architecture](docs/architecture.md)
 - [Synchronisation contract](docs/sync-contract.md)
+- [Transfer engine audit and rewrite proposal](docs/transfer-engine-rewrite.md)
 - [Testing and supported matrix](docs/testing.md)
 - [Implementation audit](docs/implementation-audit.md)
 - [Physical-device acceptance procedure](docs/physical-device-acceptance.md)
