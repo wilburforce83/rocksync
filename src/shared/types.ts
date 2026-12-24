@@ -9,6 +9,7 @@ export interface FileEvidence {
   modifiedAtMs: number;
   /** Filesystem change time used to safely reuse an in-process content hash. */
   changedAtMs?: number;
+  version?: string;
   sha256?: string;
   status: EvidenceStatus;
 }
@@ -68,6 +69,8 @@ export interface ManagedEntry {
   relativePath: string;
   sourceSha256: string;
   deviceSha256: string;
+  sourceVersion?: string;
+  deviceVersion?: string;
   bytes: bigint;
   verifiedAtMs: number;
 }

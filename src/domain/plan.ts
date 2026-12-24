@@ -22,7 +22,7 @@ export function hashEvidence(files: ReadonlyMap<string, FileEvidence>): string {
     a < b ? -1 : a > b ? 1 : 0,
   )) {
     hash.update(
-      `${relativePath}\0${evidence.bytes.toString()}\0${evidence.modifiedAtMs}\0${evidence.status}\0${evidence.sha256 ?? ""}\n`,
+      `${relativePath}\0${evidence.bytes.toString()}\0${evidence.modifiedAtMs}\0${evidence.changedAtMs ?? ""}\0${evidence.version ?? ""}\0${evidence.status}\0${evidence.sha256 ?? ""}\n`,
     );
   }
   return hash.digest("hex");

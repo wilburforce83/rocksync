@@ -27,27 +27,34 @@ function mountKey(mountPath: string): string {
   return mountPath.replaceAll("\\", "/").replace(/\/+$/, "").toLocaleLowerCase();
 }
 
-/** Keep a previously verified identity through a transient discovery downgrade. */
-export function preserveConfidentVolumeIdentities(
+// Retry a temporarily unavailable UUID once, without inheriting write
+// authority from a previous occupant of the same mount path.
+export async function confirmVolumes(
   previous: MountedVolume[],
   discovered: MountedVolume[],
-): MountedVolume[] {
-  const previousByMount = new Map(
-    previous
-      .filter((volume) => volume.identityConfidence === "high" && volume.volumeIdentity)
-      .map((volume) => [mountKey(volume.mountPath), volume]),
+  lookup = identifyMountedVolume,
+) {
+  const strong = new Set(
+    previous.filter((v) => v.identityConfidence === "high").map((v) => mountKey(v.mountPath)),
   );
-  return discovered.map((volume) => {
-    const known = previousByMount.get(mountKey(volume.mountPath));
-    if (!known || volume.identityConfidence === "high") return volume;
-    return {
-      ...volume,
-      id: known.id,
-      volumeIdentity: known.volumeIdentity,
-      identitySource: known.identitySource,
-      identityConfidence: known.identityConfidence,
-    };
-  });
+  const result: MountedVolume[] = [];
+  for (const volume of discovered) {
+    if (volume.identityConfidence !== "high" && strong.has(mountKey(volume.mountPath))) {
+      const verified = await lookup(volume.mountPath);
+      if (verified.confidence === "high" && verified.value) {
+        result.push({
+          ...volume,
+          id: verified.value + ":" + volume.mountPath,
+          volumeIdentity: verified.value,
+          identitySource: verified.source,
+          identityConfidence: verified.confidence,
+        });
+        continue;
+      }
+    }
+    result.push(volume);
+  }
+  return result;
 }
 
 export async function listMountedVolumes(): Promise<MountedVolume[]> {

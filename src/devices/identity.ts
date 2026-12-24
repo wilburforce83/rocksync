@@ -15,8 +15,8 @@ function clean(value: string): string | undefined {
 }
 
 function parseFirstUuid(output: string): string | undefined {
-  const match = output.match(/(?:volume uuid|uuid|uniqueid)\s*[:=]\s*([^\s]+)/i);
-  return clean(match?.[1] ?? output.split(/\r?\n/).find((line) => line.trim()) ?? "");
+  const match = output.match(/^\s*volume uuid\s*:\s*([a-f0-9-]+)\s*$/im);
+  return clean(match?.[1] ?? "");
 }
 
 async function macVolumeUuid(mountPath: string): Promise<string | undefined> {

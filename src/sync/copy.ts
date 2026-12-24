@@ -1,3 +1,4 @@
+import { fileVersion } from "../filesystem/version";
 import { randomUUID } from "node:crypto";
 import { promises as fs, type Stats } from "node:fs";
 import path from "node:path";
@@ -27,6 +28,8 @@ export interface CopyResult {
   bytes: bigint;
   sha256: string;
   backupPath?: string;
+  sourceVersion?: string;
+  deviceVersion?: string;
 }
 
 function checkCancelled(signal?: AbortSignal) {
@@ -187,11 +190,13 @@ async function copyVerifiedFileInternal(
     await assertNoLinkComponents(destinationRoot, directory, false);
     checkVersion(verified, await fs.lstat(stage));
     checkCancelled(options.signal);
+    let publishedStat = verified;
     if (method === "rename") {
       const status = await moveExclusive(stage, destination);
       if (status === "ok") {
         moved = true;
         const final = await fs.lstat(destination);
+        publishedStat = final;
         if (!final.isFile() || final.size !== verified.size || final.dev !== verified.dev)
           throw new Error("Unable to confirm publication.");
         if (
@@ -244,6 +249,7 @@ async function copyVerifiedFileInternal(
           "checking-file",
         );
         checkVersion(stat, await fs.lstat(destination));
+        publishedStat = stat;
       } finally {
         await final.close();
       }
@@ -251,9 +257,15 @@ async function copyVerifiedFileInternal(
     await syncDirectory(directory);
     await options.assertCurrentDevice?.();
     await assertNoLinkComponents(destinationRoot, destination, false);
-    if (direct) checkVersion(verified, await fs.lstat(destination));
+    const committed = await fs.lstat(destination);
+    checkVersion(publishedStat, committed);
     await checkpoint("verified", copied.sha256);
-    return { relativePath: destinationRelativePath, ...copied };
+    return {
+      relativePath: destinationRelativePath,
+      ...copied,
+      sourceVersion: fileVersion(initial),
+      deviceVersion: fileVersion(committed),
+    };
   } finally {
     await source.close();
     await output?.close().catch(() => undefined);

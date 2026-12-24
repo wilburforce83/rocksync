@@ -25,6 +25,7 @@ describe("synthetic scale benchmark", () => {
             .mkdir(directory, { recursive: true })
             .then(() => fs.writeFile(path.join(directory, `Track-${index}.mp3`), content)),
         );
+        if (batch.length === 100) await Promise.all(batch.splice(0));
       }
       await Promise.all(batch);
 

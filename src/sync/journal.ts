@@ -31,7 +31,7 @@ export interface JournalStore {
     jobId: string,
     profileId: string,
     operation: PlanOperation,
-    result: { bytes: bigint; sha256?: string },
+    result: { bytes: bigint; sha256?: string; sourceVersion?: string; deviceVersion?: string },
   ): Promise<void>;
   append(entry: JournalEntry): Promise<void>;
   update(jobId: string, operationId: string, update: Partial<JournalEntry>): Promise<void>;
@@ -69,7 +69,7 @@ export class SqliteJournal implements JournalStore {
     jobId: string,
     profileId: string,
     operation: PlanOperation,
-    result: { bytes: bigint; sha256?: string },
+    result: { bytes: bigint; sha256?: string; sourceVersion?: string; deviceVersion?: string },
   ) {
     this.database.commitOperation(jobId, profileId, operation, result);
   }

@@ -147,12 +147,11 @@ it("budgets one allocation on qualified paths, without credit for a retained bac
   const restricted = [operation(4n * GIB), operation(512n, "update"), operation(512n, "remove")];
   assignMethods(restricted, fat, master, false);
   expect(restricted.every((op) => op.unavailable)).toBe(true);
-  assignMethods(
-    restricted.map((op) => ({ ...op, unavailable: undefined })),
-    master,
-    master,
-    false,
-  );
+  const exfat = { exclusive: true, fat: false, exfat: true };
+  const large = [operation(4n * GIB)];
+  assignMethods(large, exfat, master, false);
+  expect(large[0].method).toBe("rename");
+  expect(large[0].unavailable).toBeUndefined();
   expect(
     calculateCapacity(capacity, [
       { ...operation(512n, "remove"), approved: true, method: "rename" },

@@ -157,6 +157,13 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await invoke("plan:cancel-build");
   await expect(cancelled).rejects.toThrow(/cancelled/i);
   expect(await inspect()).toEqual([]);
+  const stale = await build();
+  await invoke("plan:review", stale.id, [stale.operations[0].id]);
+  list.mockResolvedValueOnce([]);
+  await invoke("device:list-volumes", true);
+  await invoke("device:list-volumes", true);
+  await expect(invoke("plan:execute", stale.id)).rejects.toThrow(/mount changed/);
+  await expect(fs.lstat(path.join(device, "87.flac"))).rejects.toMatchObject({ code: "ENOENT" });
   const plan = await build();
   expect(plan.operations[0].method).toBe("rename");
   expect(plan.operations.map((op) => op.relativePath)).toEqual(["87.flac"]);

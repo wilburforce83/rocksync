@@ -1,3 +1,4 @@
+import { fileVersion } from "./version";
 import { streamFile } from "../sync/io";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -110,6 +111,7 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
           bytes: BigInt(stat.size),
           modifiedAtMs: stat.mtimeMs,
           changedAtMs: stat.ctimeMs,
+          version: fileVersion(stat),
           status: "complete",
         };
         entries.push(file);
@@ -139,11 +141,26 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
   };
 }
 
-export async function sha256File(filePath: string, signal?: AbortSignal): Promise<string> {
+export async function sha256File(
+  filePath: string,
+  signal?: AbortSignal,
+  evidence?: FileEvidence,
+): Promise<string> {
   checkCancelled(signal);
   const handle = await openRegularFile(filePath);
   try {
-    return (await streamFile(handle, undefined, signal)).sha256;
+    const result = await streamFile(handle, undefined, signal);
+    if (evidence) {
+      const stat = await handle.stat();
+      if (
+        result.bytes !== evidence.bytes ||
+        stat.mtimeMs !== evidence.modifiedAtMs ||
+        stat.ctimeMs !== evidence.changedAtMs ||
+        fileVersion(stat) !== evidence.version
+      )
+        throw new Error("A file changed during comparison. Scan again.");
+    }
+    return result.sha256;
   } finally {
     await handle.close();
   }

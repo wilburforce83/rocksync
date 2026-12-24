@@ -13,7 +13,8 @@ import { promises as fs } from "node:fs";
 import started from "electron-squirrel-startup";
 import { AppDatabase } from "../db/database";
 import { readUsbMbps } from "../devices/link-speed";
-import { listMountedVolumes, preserveConfidentVolumeIdentities } from "../devices/volumes";
+import { Mounts } from "../devices/mounts";
+import { listMountedVolumes, confirmVolumes } from "../devices/volumes";
 import { readDeviceMarker, registerDevice } from "../devices/registration";
 import { scanDirectory, sha256File } from "../filesystem/scan";
 import { readCapacity } from "../filesystem/space";
@@ -61,11 +62,9 @@ let currentScan: ScanResult | undefined;
 let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
 const sessions = new SyncSessions();
-const planLibraryHashPaths = new Map<string, Set<string>>();
-const fileHashCache = new Map<
-  string,
-  { bytes: bigint; modifiedAtMs: number; changedAtMs?: number; sha256: string }
->();
+const mounts = new Mounts();
+const planEvidence = new Map<string, { paths: Set<string>; assertMount: () => Promise<void> }>();
+const fileHashCache = new Map<string, { version: string; sha256: string }>();
 let autoSyncRunning = false;
 let isShuttingDown = false;
 let databaseClosed = false;
@@ -145,18 +144,22 @@ function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]>
   if (isShuttingDown) return Promise.resolve(currentVolumes);
   if (discovery) return discovery;
   discovery = track(
-    listVolumesSafely().then((discovered) => {
-      if (!discovered || isShuttingDown) return currentVolumes;
-      currentVolumes = preserveConfidentVolumeIdentities(currentVolumes, discovered);
+    listVolumesSafely().then(async (discovered) => {
+      if (isShuttingDown) return currentVolumes;
+      const next = await confirmVolumes(currentVolumes, discovered ?? []);
+      if (isShuttingDown) return currentVolumes;
+      mounts.observe(next);
+      currentVolumes = next;
       // Free space changes during every copy. Only a mount/identity change should
       // start another automatic comparison. Scan and selection changes trigger their own.
-      const mounts = JSON.stringify(
+      const signature = JSON.stringify(
         currentVolumes
           .map((v) => JSON.stringify([v.id, v.identityConfidence, v.isReadOnly, v.isRemovable]))
           .sort(),
       );
-      if (triggerAutoSync && mounts !== lastMounts) {
-        lastMounts = mounts;
+      if (signature !== lastMounts) fileHashCache.clear();
+      if (triggerAutoSync && signature !== lastMounts) {
+        lastMounts = signature;
         requestAutoSync();
       }
       return currentVolumes;
@@ -285,6 +288,7 @@ async function createRecoveryContext(jobId: string) {
   await assertNoLinkComponents(volume.mountPath, musicRoot, false);
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("Reconnect the device with its original, unique RockSync marker.");
+  const assertMount = await mounts.bind(volume, [musicRoot]);
   const job = stored;
   const context = {
     job,
@@ -294,6 +298,7 @@ async function createRecoveryContext(jobId: string) {
     reserveBytes: (await readCapacity(musicRoot)).reserveBytes,
     journal: new SqliteJournal(database),
     assertCurrentDevice: async () => {
+      await assertMount();
       const current = currentVolumes.filter(
         (item) =>
           item.volumeIdentity === profile.volumeId &&
@@ -405,12 +410,20 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
 async function hashScanFiles(
   root: string,
   scan: ScanResult,
+  profileId: string,
   pathsToHash?: ReadonlySet<string>,
   onProgress?: (progress: { completed: number; total: number; relativePath: string }) => void,
   signal = shutdown.signal,
 ): Promise<Map<string, FileEvidence>> {
   if (!scan.complete) throw new Error("A complete scan is required before a plan can be built.");
   const files = new Map<string, FileEvidence>();
+  const caps = await describeVolume(root);
+  const canReuse = caps.exclusive && !caps.fat && !caps.exfat;
+  const prior = new Map(
+    canReuse
+      ? database.getManagedEntries(profileId).map((entry) => [entry.relativePath, entry])
+      : [],
+  );
   const hashableEntries = scan.entries.filter(
     (entry) => entry.kind === "file" && (!pathsToHash || pathsToHash.has(entry.relativePath)),
   );
@@ -433,25 +446,25 @@ async function hashScanFiles(
       continue;
     }
     const filePath = path.resolve(root, ...entry.relativePath.split("/"));
-    const cacheKey = `${path.resolve(root)}\0${entry.relativePath}`;
-    const cached = fileHashCache.get(cacheKey);
-    if (
-      cached &&
-      cached.bytes === entry.bytes &&
-      cached.modifiedAtMs === entry.modifiedAtMs &&
-      cached.changedAtMs === entry.changedAtMs
-    ) {
-      files.set(entry.relativePath, { ...entry, sha256: cached.sha256 });
-      report(entry.relativePath);
-      continue;
+    const key = JSON.stringify([profileId, scan.rootKind, filePath]);
+    const version = canReuse && entry.version;
+    const cached = fileHashCache.get(key);
+    const baseline = prior.get(entry.relativePath);
+    let sha256 = version && cached?.version === version ? cached.sha256 : undefined;
+    if (!sha256 && version && baseline && baseline.bytes === entry.bytes) {
+      if (scan.rootKind === "library" && baseline.sourceVersion === version)
+        sha256 = baseline.sourceSha256;
+      if (scan.rootKind === "device" && baseline.deviceVersion === version)
+        sha256 = baseline.deviceSha256;
     }
-    const sha256 = await sha256File(filePath, signal);
-    fileHashCache.set(cacheKey, {
-      bytes: entry.bytes,
-      modifiedAtMs: entry.modifiedAtMs,
-      changedAtMs: entry.changedAtMs,
-      sha256,
-    });
+    if (!sha256) {
+      await assertNoLinkComponents(root, filePath, false);
+      sha256 = await sha256File(filePath, signal, entry);
+      if (version) {
+        if (fileHashCache.size >= 50000) fileHashCache.delete(fileHashCache.keys().next().value!);
+        fileHashCache.set(key, { version, sha256 });
+      }
+    }
     files.set(entry.relativePath, { ...entry, sha256 });
     report(entry.relativePath);
   }
@@ -466,6 +479,7 @@ async function assertFreshPlanEvidence(plan: SyncPlan, signal: AbortSignal): Pro
   const deviceFiles = await hashScanFiles(
     plan.deviceMusicRoot,
     deviceScan,
+    plan.profileId,
     undefined,
     (progress) =>
       reportPlanProgress(
@@ -479,7 +493,8 @@ async function assertFreshPlanEvidence(plan: SyncPlan, signal: AbortSignal): Pro
   const libraryFiles = await hashScanFiles(
     plan.libraryRoot,
     libraryScan,
-    planLibraryHashPaths.get(plan.id),
+    plan.profileId,
+    planEvidence.get(plan.id)?.paths,
     (progress) =>
       reportPlanProgress(
         "hashing-library",
@@ -532,12 +547,15 @@ async function buildPlanForDevice(
     throw new Error("The mounted device marker is missing or does not match this profile.");
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; writes are disabled.");
+  const assertMount = await mounts.bind(volume, [musicRoot, library.rootPath]);
+  const startedScan = currentScan;
   reportPlanProgress("scanning-device", 0, 1);
   const deviceScan = await scanDirectory(musicRoot, { rootKind: "device", signal });
   reportPlanProgress("scanning-device", 1, 1);
   const deviceFiles = await hashScanFiles(
     musicRoot,
     deviceScan,
+    profileId,
     undefined,
     (progress) =>
       reportPlanProgress(
@@ -561,6 +579,7 @@ async function buildPlanForDevice(
   const libraryFiles = await hashScanFiles(
     library.rootPath,
     currentScan,
+    profileId,
     libraryHashPaths,
     (progress) =>
       reportPlanProgress(
@@ -690,11 +709,13 @@ async function buildPlanForDevice(
   for (const stored of plans.values()) {
     if (stored.profileId === profileId && !sessions.has(stored.id)) {
       plans.delete(stored.id);
-      planLibraryHashPaths.delete(stored.id);
+      planEvidence.delete(stored.id);
     }
   }
+  await assertMount();
+  if (currentScan !== startedScan) throw new Error("The library scan changed during planning.");
   plans.set(plan.id, plan);
-  planLibraryHashPaths.set(plan.id, libraryHashPaths);
+  planEvidence.set(plan.id, { paths: libraryHashPaths, assertMount });
   return plan;
 }
 
@@ -712,6 +733,8 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   if (isShuttingDown || plan.blocked || !plan.operations.some((op) => op.approved))
     throw new Error("A valid plan with approved changes is required.");
   if (!profile.volumeId) throw new Error("Missing registered volume identity.");
+  const evidence = planEvidence.get(plan.id);
+  if (!evidence) throw new Error("Review a fresh plan before copying.");
   const session = sessions.begin(plan.id, profile.id, profile.volumeId);
   let startedJob = false;
 
@@ -742,7 +765,9 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       currentScan.generationId !== plan.libraryScanGeneration
     )
       throw new Error("The library scan is stale; scan again and review a fresh plan.");
+    await evidence.assertMount();
     await assertFreshPlanEvidence(plan, session.signal);
+    await evidence.assertMount();
     const capacity = await readCapacity(musicRoot);
     const journal = new SqliteJournal(database);
     session.signal.throwIfAborted();
@@ -759,6 +784,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
         signal: session.signal,
         stopRequested: session.stopRequested,
         assertCurrentDevice: async () => {
+          await evidence.assertMount();
           const currentMatches = currentVolumes.filter(
             (item) =>
               item.volumeIdentity === profile.volumeId &&
@@ -789,7 +815,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   } finally {
     session.finish();
     plans.delete(plan.id);
-    planLibraryHashPaths.delete(plan.id);
+    planEvidence.delete(plan.id);
   }
 }
 
@@ -1184,12 +1210,13 @@ handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
       if (!validation.ok) throw new Error(validation.reason);
     }
   });
-  if (sessions.busy || manualPlanning) throw new Error("Wait for the current sync to finish.");
+  if (sessions.busy || manualPlanning || autoSyncRunning)
+    throw new Error("Wait for the current sync to finish.");
   database.replaceSelectionRules(safeRules, safeProfileId);
   for (const [id, plan] of plans)
     if (plan.profileId === safeProfileId) {
       plans.delete(id);
-      planLibraryHashPaths.delete(id);
+      planEvidence.delete(id);
     }
   requestAutoSync();
   return database.getSelectionRules(safeProfileId);
@@ -1306,7 +1333,7 @@ handle("plan:finish-empty", (event, id: unknown) => {
     throw new Error("Review the current selection again.");
   database.setBooleanSetting("paused:" + plan.profileId, false);
   plans.delete(plan.id);
-  planLibraryHashPaths.delete(plan.id);
+  planEvidence.delete(plan.id);
 });
 handle("plan:stop", (event, planId: unknown) => {
   assertTrustedSender(event);

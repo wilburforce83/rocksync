@@ -109,7 +109,16 @@ export class AppDatabase {
     for (const name of ["expected_sha256", "expected_bytes", "copy_info"])
       if (!columns.has(name))
         this.db.exec("ALTER TABLE sync_job_operation ADD COLUMN " + name + " TEXT");
-    this.db.exec("UPDATE schema_version SET version=2 WHERE version < 2");
+    const managed = new Set(
+      this.db
+        .prepare("PRAGMA table_info(managed_entry)")
+        .all()
+        .map((row) => row.name),
+    );
+    for (const column of ["source_version", "device_version"])
+      if (!managed.has(column))
+        this.db.exec("ALTER TABLE managed_entry ADD COLUMN " + column + " TEXT");
+    this.db.exec("UPDATE schema_version SET version=3 WHERE version < 3");
   }
 
   public getLibrary(): LibraryRecord | undefined {
@@ -278,6 +287,8 @@ export class AppDatabase {
       relative_path: string;
       source_sha256: string;
       device_sha256: string;
+      source_version?: string;
+      device_version?: string;
       bytes: string;
       verified_at_ms: number;
     }>;
@@ -286,6 +297,8 @@ export class AppDatabase {
       relativePath: row.relative_path,
       sourceSha256: row.source_sha256,
       deviceSha256: row.device_sha256,
+      sourceVersion: row.source_version ?? undefined,
+      deviceVersion: row.device_version ?? undefined,
       bytes: BigInt(row.bytes),
       verifiedAtMs: row.verified_at_ms,
     }));
@@ -294,11 +307,12 @@ export class AppDatabase {
   public upsertManagedEntry(entry: ManagedEntry): void {
     this.db
       .prepare(`
-      INSERT INTO managed_entry (profile_id, relative_path, source_sha256, device_sha256, bytes, verified_at_ms)
-      VALUES (@profileId, @relativePath, @sourceSha256, @deviceSha256, @bytes, @verifiedAtMs)
+      INSERT INTO managed_entry (profile_id, relative_path, source_sha256, device_sha256, bytes, verified_at_ms, source_version, device_version)
+      VALUES (@profileId, @relativePath, @sourceSha256, @deviceSha256, @bytes, @verifiedAtMs, @sourceVersion, @deviceVersion)
       ON CONFLICT(profile_id, relative_path) DO UPDATE SET
         source_sha256 = excluded.source_sha256,
         device_sha256 = excluded.device_sha256,
+        source_version=excluded.source_version,device_version=excluded.device_version,
         bytes = excluded.bytes,
         verified_at_ms = excluded.verified_at_ms
     `)
@@ -307,6 +321,8 @@ export class AppDatabase {
         relativePath: entry.relativePath,
         sourceSha256: entry.sourceSha256,
         deviceSha256: entry.deviceSha256,
+        sourceVersion: entry.sourceVersion ?? null,
+        deviceVersion: entry.deviceVersion ?? null,
         bytes: entry.bytes.toString(),
         verifiedAtMs: entry.verifiedAtMs,
       });
@@ -382,7 +398,7 @@ export class AppDatabase {
     jobId: string,
     profileId: string,
     operation: PlanOperation,
-    result: { bytes: bigint; sha256?: string },
+    result: { bytes: bigint; sha256?: string; sourceVersion?: string; deviceVersion?: string },
   ) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -395,6 +411,8 @@ export class AppDatabase {
           bytes: result.bytes,
           sourceSha256: result.sha256,
           deviceSha256: result.sha256,
+          sourceVersion: result.sourceVersion,
+          deviceVersion: result.deviceVersion,
           verifiedAtMs: Date.now(),
         });
       } else if (operation.action === "remove")
