@@ -17,6 +17,8 @@ const address = server.httpServer.address();
 const port = typeof address === "object" && address ? address.port : 5173;
 console.log(`GUI e2e Vite server listening on ${port}`);
 
+if (process.platform === "linux") app.commandLine.appendSwitch("no-sandbox");
+
 function withTimeout(promise, label, milliseconds = 15_000) {
   return Promise.race([
     promise,
@@ -40,7 +42,10 @@ try {
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload },
   });
   console.log("GUI e2e loading renderer");
-  await window.loadURL(`http://127.0.0.1:${port}/src/renderer/index.html`);
+  await withTimeout(
+    window.loadURL(`http://127.0.0.1:${port}/src/renderer/index.html`),
+    "Renderer load",
+  );
   console.log("GUI e2e renderer loaded");
   const initial = await window.webContents.executeJavaScript("document.body.innerText");
   assert.match(initial, /Master library/);
@@ -87,4 +92,5 @@ try {
   window?.destroy();
   await server.close();
   if (app.isReady()) app.quit();
+  else app.exit(1);
 }
