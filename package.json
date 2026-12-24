@@ -30,7 +30,12 @@
     "audit:runtime": "npm audit --omit=dev --audit-level=high",
     "lint": "oxlint && oxfmt --check src tests forge.config.mts vite.main.config.mts vite.preload.config.mts vite.renderer.config.mts",
     "lint:fix": "oxlint --fix && oxfmt --write src tests forge.config.mts vite.main.config.mts vite.preload.config.mts vite.renderer.config.mts",
-    "check": "npm run typecheck && npm test && npm run lint"
+    "check": "npm run typecheck && npm test && npm run lint",
+    "build:native": "node-gyp rebuild --directory native",
+    "prestart": "npm run build:native",
+    "prepackage": "npm run build:native",
+    "pretest": "npm run build:native",
+    "premake": "npm run build:native"
   },
   "dependencies": {
     "drivelist": "12.0.2",
@@ -55,6 +60,8 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "electron": "45.8.2",
+    "node-addon-api": "8.9.2",
+    "node-gyp": "12.4.0",
     "oxfmt": "0.71.0",
     "oxlint": "1.99.0",
     "typescript": "7.1.2",

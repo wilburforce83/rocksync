@@ -62,6 +62,34 @@ async function exercise(window) {
       reject(new Error("Renderer load failed " + code)),
     );
   });
+  const { Worker } = require("node:worker_threads");
+  const worker = new Worker(path.join(output, resources, "io-worker.cjs"), {
+    workerData: { binding: path.join(output, resources, "rocksync_commit.node") },
+  });
+  try {
+    async function task(params) {
+      const response = new Promise((resolve, reject) => {
+        worker.once("message", resolve);
+        worker.once("error", reject);
+      });
+      worker.postMessage({ id: 1, ...params });
+      const result = await response;
+      assert.equal(result.error, undefined);
+      return result.value;
+    }
+    const caps = await task({ kind: "describe", root: directory });
+    assert.equal(typeof caps.exclusive, "boolean");
+    const source = path.join(directory, "stage"),
+      target = path.join(directory, "target");
+    fs.writeFileSync(source, "synthetic");
+    fs.writeFileSync(target, "keep");
+    assert.equal(await task({ kind: "move", source, target }), "exists");
+    assert.equal(fs.readFileSync(target, "utf8"), "keep");
+    assert.equal(await task({ kind: "move", source, target: target + "2" }), "ok");
+    console.log("Packaged worker and exclusive move verified", caps);
+  } finally {
+    await worker.terminate();
+  }
   await waitFor("document.querySelector('.statusBar').textContent.includes('Resolve sync issue')");
   for (const button of ["Resolve sync issue", "Synchronise", "Review details"]) {
     await evaluate(

@@ -28,3 +28,5 @@ tests/fixtures/device-marker.json
 # Native build output
 release/
 artifacts/
+
+/native/build/

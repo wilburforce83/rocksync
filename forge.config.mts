@@ -23,7 +23,11 @@ const config: ForgeConfig = {
     asar: true,
     name: "RockSync",
     icon: path.join(brandingRoot, "generated", "rocksync"),
-    extraResource: path.join(brandingRoot, "generated", "rocksync-256.png"),
+    extraResource: [
+      path.join(brandingRoot, "generated", "rocksync-256.png"),
+      path.resolve("native/io-worker.cjs"),
+      path.resolve("native/build/Release/rocksync_commit.node"),
+    ],
     // The Vite plugin intentionally ignores node_modules. Keep drivelist and
     // its build and runtime dependencies because drivelist loads a platform
     // native .node binding at runtime. AutoUnpackNativesPlugin moves the .node

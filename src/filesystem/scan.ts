@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { streamFile } from "../sync/io";
+import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type {
@@ -34,6 +35,7 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink())
     throw new Error("The selected root is not a real directory.");
 
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   async function visit(absolutePath: string, relativePath: string): Promise<void> {
     checkCancelled(options.signal);
     let directoryEntries;
@@ -46,9 +48,7 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
       });
       return;
     }
-    directoryEntries.sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
-    );
+    directoryEntries.sort((a, b) => collator.compare(a.name, b.name));
     for (const entry of directoryEntries) {
       checkCancelled(options.signal);
       if (
@@ -140,19 +140,10 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
 }
 
 export async function sha256File(filePath: string, signal?: AbortSignal): Promise<string> {
-  const hash = createHash("sha256");
+  checkCancelled(signal);
   const handle = await openRegularFile(filePath);
   try {
-    const buffer = Buffer.allocUnsafe(1024 * 1024);
-    let position = 0;
-    while (true) {
-      checkCancelled(signal);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
-      if (bytesRead === 0) break;
-      hash.update(buffer.subarray(0, bytesRead));
-      position += bytesRead;
-    }
-    return hash.digest("hex");
+    return (await streamFile(handle, undefined, signal)).sha256;
   } finally {
     await handle.close();
   }

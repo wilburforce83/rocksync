@@ -1,11 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { streamFile } from "./io";
+import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { openRegularFile } from "../filesystem/open";
 import type { CopyPhase } from "../shared/types";
 
-const CHUNK_SIZE = 1024 * 1024;
+const hashAndCopy = streamFile;
 
 export interface CopyOptions {
   onActivity?: (phase: CopyPhase, bytes: bigint) => void;
@@ -30,56 +31,16 @@ function checkCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new Error("Sync cancelled.");
 }
 
-async function hashAndCopy(
-  source: fs.FileHandle,
-  destination: fs.FileHandle,
-  signal?: AbortSignal,
-  progress?: (bytes: bigint) => void,
-): Promise<{ bytes: bigint; sha256: string }> {
-  const hash = createHash("sha256");
-  const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
-  let position = 0;
-  let total = 0n;
-  while (true) {
-    checkCancelled(signal);
-    const { bytesRead } = await source.read(buffer, 0, buffer.length, position);
-    if (bytesRead === 0) break;
-    const chunk = buffer.subarray(0, bytesRead);
-    hash.update(chunk);
-    let written = 0;
-    while (written < bytesRead) {
-      const result = await destination.write(chunk, written, bytesRead - written);
-      if (!result.bytesWritten) throw new Error("Storage stopped accepting data.");
-      written += result.bytesWritten;
-    }
-    position += bytesRead;
-    total += BigInt(bytesRead);
-    progress?.(total);
-  }
-  return { bytes: total, sha256: hash.digest("hex") };
-}
-
 async function hashFileHandle(
   file: fs.FileHandle,
   expectedBytes: bigint,
   signal?: AbortSignal,
   progress?: (bytes: bigint) => void,
 ): Promise<string> {
-  const hash = createHash("sha256");
-  const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
-  let position = 0;
-  let total = 0n;
-  while (true) {
-    checkCancelled(signal);
-    const { bytesRead } = await file.read(buffer, 0, buffer.length, position);
-    if (bytesRead === 0) break;
-    hash.update(buffer.subarray(0, bytesRead));
-    position += bytesRead;
-    total += BigInt(bytesRead);
-    progress?.(total);
-  }
-  if (total !== expectedBytes) throw new Error("Destination size changed during verification.");
-  return hash.digest("hex");
+  const result = await streamFile(file, undefined, signal, progress);
+  if (result.bytes !== expectedBytes)
+    throw new Error("Destination size changed during verification.");
+  return result.sha256;
 }
 
 async function copyToExclusiveDestination(
