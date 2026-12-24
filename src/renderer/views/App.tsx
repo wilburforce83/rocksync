@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import FolderTree from "../components/FolderTree";
 import DevicePane from "../components/DevicePane";
 import CapacityStrip from "../components/CapacityStrip";
+import RecoveryCenter from "../components/RecoveryCenter";
 import { selectedBytes, toggleRule } from "../../domain/selection";
 import { formatBytes } from "../../domain/capacity";
 import type {
@@ -12,6 +13,7 @@ import type {
   SyncProgress,
 } from "../../shared/types";
 import brandIconUrl from "../../../assets/branding/icon.svg";
+import brandWordmarkUrl from "../../../assets/branding/wordmark.svg";
 
 const EMPTY_SNAPSHOT: AppSnapshot = {
   rules: [],
@@ -20,6 +22,8 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   activeProfileId: "development-device",
   writePolicy: "review-required",
   recoveryJobs: [],
+  automaticSyncPaused: false,
+  cachedDeviceScans: {},
 };
 
 export default function App() {
@@ -28,6 +32,13 @@ export default function App() {
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
   const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
   const [deviceSearch, setDeviceSearch] = useState("");
+  const [librarySort, setLibrarySort] = useState<"name" | "size">("name");
+  const [deviceSort, setDeviceSort] = useState<"name" | "size">("name");
+  const [libraryFilter, setLibraryFilter] = useState<"all" | "selected" | "unselected">("all");
+  const [paneSplit, setPaneSplit] = useState(
+    () => Number(localStorage.getItem("rocksync.paneSplit")) || 50,
+  );
+  const paneResizeCleanup = useRef<(() => void) | undefined>(undefined);
   const [message, setMessage] = useState("Ready. No library has been selected.");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [busy, setBusy] = useState(false);
@@ -35,12 +46,21 @@ export default function App() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewedOperationIds, setReviewedOperationIds] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<SyncProgress>();
+  const [recoveryDetails, setRecoveryDetails] = useState<
+    import("../../shared/types").RecoveryDetail[]
+  >([]);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   useEffect(() => {
     void window.rocksync
       .getSnapshot()
       .then((next) => {
         setSnapshot(next);
+        void window.rocksync
+          .getRecoveryDetails()
+          .then(setRecoveryDetails)
+          .catch(() => undefined);
         if (next.recoveryJobs.length > 0) {
           setMessage(
             `${next.recoveryJobs.length} previous sync job${next.recoveryJobs.length === 1 ? "" : "s"} need recovery review before another sync.`,
@@ -64,6 +84,80 @@ export default function App() {
       window.clearInterval(volumeTimer);
     };
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem("rocksync.paneSplit", String(paneSplit));
+  }, [paneSplit]);
+
+  function startPaneResize(event: import("react").MouseEvent<HTMLDivElement>) {
+    event.preventDefault();
+    paneResizeCleanup.current?.();
+    const workbench = event.currentTarget.parentElement;
+    const move = (moveEvent: MouseEvent) => {
+      const bounds = workbench?.getBoundingClientRect();
+      if (!bounds) return;
+      const next = ((moveEvent.clientX - bounds.left) / bounds.width) * 100;
+      setPaneSplit(Math.max(28, Math.min(72, next)));
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      paneResizeCleanup.current = undefined;
+    };
+    paneResizeCleanup.current = up;
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+
+  async function refreshRecovery() {
+    try {
+      const details = await window.rocksync.getRecoveryDetails();
+      setRecoveryDetails(details);
+      setSnapshot((current) => ({
+        ...current,
+        recoveryJobs: details.map((detail) => detail.job),
+      }));
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Unable to inspect recovery jobs.");
+    }
+  }
+
+  async function restoreRecovery(jobId: string, operationId: string) {
+    setBusy(true);
+    try {
+      await window.rocksync.restoreRecovery(jobId, operationId);
+      await refreshRecovery();
+      setMessage("Verified recovery backup restored; review the retained backup before cleanup.");
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Recovery restore was blocked.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cleanupRecovery(jobId: string, operationId: string) {
+    if (!window.confirm("Delete only this verified RockSync recovery file? This cannot be undone."))
+      return;
+    setBusy(true);
+    try {
+      await window.rocksync.cleanupRecovery(jobId, operationId);
+      await refreshRecovery();
+      setMessage("Verified recovery file cleaned up after explicit approval.");
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Recovery cleanup was blocked.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportRecoveryLog(jobId: string) {
+    try {
+      const result = await window.rocksync.exportRecoveryLog(jobId);
+      setMessage(`Redacted recovery log exported to ${result.path}.`);
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Recovery log export was cancelled.");
+    }
+  }
 
   useEffect(() => window.rocksync.onSyncProgress(setProgress), []);
 
@@ -144,6 +238,13 @@ export default function App() {
     try {
       const picked = await window.rocksync.chooseDeviceMusicDirectory(selectedVolume.id);
       if (picked.cancelled || !picked.relativePath) return;
+      const selectedPath = `${selectedVolume.mountPath}/${picked.relativePath}`;
+      if (
+        !window.confirm(
+          `Register “${label}” and create one RockSync marker only inside this directory?\n\n${selectedPath}`,
+        )
+      )
+        return;
       const profile = await window.rocksync.registerDevice({
         volumeId: selectedVolume.id,
         label,
@@ -189,6 +290,7 @@ export default function App() {
       setDeviceScan(undefined);
       return;
     }
+    setDeviceScan(snapshot.cachedDeviceScans[profile.id]);
     try {
       const rules = await window.rocksync.getSelectionRules(profile.id);
       setSnapshot((current) => ({ ...current, activeProfileId: profile.id, rules }));
@@ -217,6 +319,39 @@ export default function App() {
       );
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to change automatic sync.");
+    }
+  }
+
+  async function renameSelectedProfile() {
+    const profile = profileForSelectedVolume();
+    if (!profile) return;
+    const label = window.prompt("Device profile name", profile.label)?.trim();
+    if (!label || label === profile.label) return;
+    try {
+      const updated = await window.rocksync.renameDeviceProfile(profile.id, label);
+      setSnapshot((current) => ({
+        ...current,
+        deviceProfiles: current.deviceProfiles.map((item) =>
+          item.id === updated.id ? updated : item,
+        ),
+      }));
+      setMessage(`Renamed device profile to ${updated.label}.`);
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Unable to rename the device profile.");
+    }
+  }
+
+  async function toggleGlobalAutoSyncPause() {
+    try {
+      const paused = await window.rocksync.setAutomaticSyncPaused(!snapshot.automaticSyncPaused);
+      setSnapshot((current) => ({ ...current, automaticSyncPaused: paused }));
+      setMessage(
+        paused ? "Automatic additions paused globally." : "Automatic additions resumed globally.",
+      );
+    } catch (error: unknown) {
+      setMessage(
+        error instanceof Error ? error.message : "Unable to change the global auto-sync setting.",
+      );
     }
   }
 
@@ -286,7 +421,7 @@ export default function App() {
       const result = await window.rocksync.executePlan(plan.id);
       setMessage(
         result.state === "completed"
-          ? `Synchronised ${result.completedOperations} operation${result.completedOperations === 1 ? "" : "s"}; ${formatBytes(result.verifiedBytes)} verified.`
+          ? `Synchronised ${result.completedOperations} operation${result.completedOperations === 1 ? "" : "s"}; ${formatBytes(result.verifiedBytes)} verified. If you browse by tags, use the device's documented Rockbox Database update command.`
           : (result.error ?? "Synchronisation stopped safely."),
       );
       if (result.state === "completed") {
@@ -315,6 +450,21 @@ export default function App() {
     plan && !plan.blocked && plan.operations.some((operation) => operation.approved),
   );
   const planCount = plan?.operations.length ?? 0;
+  const operationGroups = useMemo(() => {
+    const groups = new Map<string, SyncPlan["operations"]>();
+    for (const operation of plan?.operations ?? []) {
+      const label =
+        operation.direction === "outbound"
+          ? "Add or update on device"
+          : operation.direction === "inbound"
+            ? "Import to library"
+            : operation.action === "remove"
+              ? "Remove from device"
+              : "Adopt existing device files";
+      groups.set(label, [...(groups.get(label) ?? []), operation]);
+    }
+    return groups;
+  }, [plan]);
 
   return (
     <main className="appShell">
@@ -351,27 +501,27 @@ export default function App() {
           >
             {theme === "light" ? "Dark" : "Light"}
           </button>
-          <button
-            type="button"
-            onClick={() =>
-              setMessage(
-                "RockSync 0.1.0-alpha.0 · GPL-3.0-or-later · Independent software for Rockbox-compatible devices.",
-              )
-            }
-          >
+          <button type="button" onClick={() => setAboutOpen(true)}>
             About
+          </button>
+          <button type="button" onClick={() => void toggleGlobalAutoSyncPause()}>
+            {snapshot.automaticSyncPaused ? "Resume auto-adds" : "Pause auto-adds"}
           </button>
         </div>
       </header>
 
-      <section className="workbench" aria-label="RockSync workbench">
+      <section
+        className="workbench"
+        aria-label="RockSync workbench"
+        style={{ gridTemplateColumns: `${paneSplit}fr 8px ${100 - paneSplit}fr` }}
+      >
         <section className="pane libraryPane" aria-labelledby="library-heading">
           <div className="paneHeader">
             <div>
               <h1 id="library-heading">Master library</h1>
               <span>
                 {snapshot.scan
-                  ? `${snapshot.scan.fileCount} tracks · ${formatBytes(snapshot.scan.totalBytes)}`
+                  ? `${snapshot.scan.fileCount} tracks · ${formatBytes(snapshot.scan.totalBytes)} · last scan ${new Date(snapshot.scan.scannedAtMs).toLocaleString()}`
                   : "Choose a folder to begin"}
               </span>
             </div>
@@ -387,9 +537,27 @@ export default function App() {
                 aria-label="Search library folders"
               />
             </label>
-            <button type="button" className="sortButton" title="Current sort: name">
-              Name ↕
-            </button>
+            <label className="compactSelect">
+              <span className="srOnly">Sort library</span>
+              <select
+                value={librarySort}
+                onChange={(event) => setLibrarySort(event.target.value as "name" | "size")}
+              >
+                <option value="name">Name</option>
+                <option value="size">Size</option>
+              </select>
+            </label>
+            <label className="compactSelect">
+              <span className="srOnly">Filter library status</span>
+              <select
+                value={libraryFilter}
+                onChange={(event) => setLibraryFilter(event.target.value as typeof libraryFilter)}
+              >
+                <option value="all">All</option>
+                <option value="selected">Selected</option>
+                <option value="unselected">Unselected</option>
+              </select>
+            </label>
           </div>
           {snapshot.scan ? (
             <FolderTree
@@ -397,6 +565,8 @@ export default function App() {
               rules={snapshot.rules}
               search={search}
               onToggle={handleToggle}
+              sort={librarySort}
+              statusFilter={libraryFilter}
             />
           ) : (
             <div className="emptyState">
@@ -411,12 +581,28 @@ export default function App() {
             </div>
           )}
         </section>
+        <div
+          className="paneSplitter"
+          role="separator"
+          tabIndex={0}
+          aria-label="Resize library and device panes"
+          aria-valuemin={28}
+          aria-valuemax={72}
+          aria-valuenow={Math.round(paneSplit)}
+          onMouseDown={startPaneResize}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") setPaneSplit((current) => Math.max(28, current - 2));
+            if (event.key === "ArrowRight") setPaneSplit((current) => Math.min(72, current + 2));
+          }}
+        />
         <section className="pane devicePaneWrap" aria-labelledby="device-heading">
           <div className="paneHeader">
             <div>
               <h1 id="device-heading">Device storage</h1>
               <span>
-                {selectedVolume ? selectedVolume.label : "Mounted volumes · read-only discovery"}
+                {selectedVolume
+                  ? `${selectedVolume.label}${deviceScan ? ` · last scan ${new Date(deviceScan.scannedAtMs).toLocaleString()}` : ""}`
+                  : "Mounted volumes · read-only discovery"}
               </span>
             </div>
             <span className="paneBadge paneBadge--cool">Actual contents</span>
@@ -431,6 +617,16 @@ export default function App() {
                 aria-label="Search device files"
               />
             </label>
+            <label className="compactSelect">
+              <span className="srOnly">Sort device files</span>
+              <select
+                value={deviceSort}
+                onChange={(event) => setDeviceSort(event.target.value as "name" | "size")}
+              >
+                <option value="name">Name</option>
+                <option value="size">Size</option>
+              </select>
+            </label>
             <button type="button" className="sortButton" onClick={() => void refreshVolumes()}>
               Refresh
             </button>
@@ -442,14 +638,16 @@ export default function App() {
             selectedProfile={profileForSelectedVolume()}
             scan={deviceScan}
             search={deviceSearch}
+            sort={deviceSort}
             onSelect={(volume) => void selectVolume(volume)}
             onRegister={() => void registerSelectedDevice()}
             onSetAutoSync={(enabled) => void setAutoSync(enabled)}
+            onRenameProfile={() => void renameSelectedProfile()}
           />
         </section>
       </section>
 
-      <CapacityStrip selectedBytes={selected} volume={selectedVolume} />
+      <CapacityStrip selectedBytes={selected} volume={selectedVolume} capacity={plan?.capacity} />
       <footer className="statusBar">
         <span className="statusDot" aria-hidden="true" /> <span>{message}</span>
         {progress && (
@@ -458,6 +656,18 @@ export default function App() {
           </span>
         )}
         <span className="statusPolicy">Writes require a reviewed, approved plan</span>
+        {snapshot.recoveryJobs.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              void refreshRecovery();
+              setRecoveryOpen(true);
+            }}
+            disabled={busy}
+          >
+            Recovery ({snapshot.recoveryJobs.length})
+          </button>
+        )}
         {progress && (
           <button type="button" onClick={() => void cancelSync()}>
             Cancel
@@ -518,37 +728,44 @@ export default function App() {
                   <span>Existing unmanaged content is retained; no master files are deleted.</span>
                 </div>
               ) : (
-                plan.operations.map((operation) => (
-                  <label className="reviewOperation" key={operation.id}>
-                    <input
-                      type="checkbox"
-                      checked={reviewedOperationIds.has(operation.id)}
-                      onChange={() =>
-                        setReviewedOperationIds((current) => {
-                          const next = new Set(current);
-                          if (next.has(operation.id)) next.delete(operation.id);
-                          else next.add(operation.id);
-                          return next;
-                        })
-                      }
-                      disabled={Boolean(operation.approved)}
-                    />
-                    <span className="operationType">
-                      {operation.direction === "outbound"
-                        ? "Add to device"
-                        : operation.direction === "inbound"
-                          ? "Import to library"
-                          : operation.action === "remove"
-                            ? "Remove from device"
-                            : "Adopt"}
-                    </span>
-                    <span className="operationPath">
-                      {operation.relativePath}
-                      <small>{operation.reason}</small>
-                    </span>
-                    <span className="operationBytes">{formatBytes(operation.bytes)}</span>
-                    {operation.approved && <span className="operationApproved">Approved</span>}
-                  </label>
+                [...operationGroups.entries()].map(([group, operations]) => (
+                  <div className="reviewGroup" key={group}>
+                    <h3>
+                      {group} <span>{operations.length}</span>
+                    </h3>
+                    {operations.map((operation) => (
+                      <label className="reviewOperation" key={operation.id}>
+                        <input
+                          type="checkbox"
+                          checked={reviewedOperationIds.has(operation.id)}
+                          onChange={() =>
+                            setReviewedOperationIds((current) => {
+                              const next = new Set(current);
+                              if (next.has(operation.id)) next.delete(operation.id);
+                              else next.add(operation.id);
+                              return next;
+                            })
+                          }
+                          disabled={Boolean(operation.approved)}
+                        />
+                        <span className="operationType">
+                          {operation.direction === "outbound"
+                            ? "Add to device"
+                            : operation.direction === "inbound"
+                              ? "Import to library"
+                              : operation.action === "remove"
+                                ? "Remove from device"
+                                : "Adopt"}
+                        </span>
+                        <span className="operationPath">
+                          {operation.relativePath}
+                          <small>{operation.reason}</small>
+                        </span>
+                        <span className="operationBytes">{formatBytes(operation.bytes)}</span>
+                        {operation.approved && <span className="operationApproved">Approved</span>}
+                      </label>
+                    ))}
+                  </div>
                 ))
               )}
             </div>
@@ -574,6 +791,48 @@ export default function App() {
                 Synchronise approved
               </button>
             </footer>
+          </section>
+        </div>
+      )}
+      {recoveryOpen && (
+        <RecoveryCenter
+          details={recoveryDetails}
+          busy={busy}
+          onClose={() => setRecoveryOpen(false)}
+          onRestore={(jobId, operationId) => void restoreRecovery(jobId, operationId)}
+          onCleanup={(jobId, operationId) => void cleanupRecovery(jobId, operationId)}
+          onExport={(jobId) => void exportRecoveryLog(jobId)}
+        />
+      )}
+      {aboutOpen && (
+        <div
+          className="reviewOverlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="about-title"
+        >
+          <section className="aboutPanel">
+            <header className="reviewHeader">
+              <div>
+                <h2 id="about-title">About RockSync</h2>
+                <span>Independent music library synchronisation for Rockbox devices</span>
+              </div>
+              <button type="button" onClick={() => setAboutOpen(false)} aria-label="Close About">
+                Close
+              </button>
+            </header>
+            <div className="aboutBody">
+              <img className="aboutWordmark" src={brandWordmarkUrl} alt="RockSync" />
+              <p>
+                RockSync is independent, open-source software. It does not represent Rockbox or any
+                device manufacturer.
+              </p>
+              <p>Version 0.1.0-alpha.0 · GPL-3.0-or-later · source-only pre-alpha</p>
+              <p>
+                All synchronisation writes require a reviewed plan. Incoming transfers and
+                destructive operations require explicit approval.
+              </p>
+            </div>
           </section>
         </div>
       )}

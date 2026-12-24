@@ -12,5 +12,7 @@ export async function readCapacity(root: string): Promise<CapacitySnapshot> {
     reserveBytes: defaultReserveBytes(capacityBytes),
     temporaryPeakBytes: 0n,
     measured: capacityBytes > 0n,
+    allocationUnitBytes: stats.bsize,
+    allocationMeasured: stats.bsize > 0n,
   };
 }

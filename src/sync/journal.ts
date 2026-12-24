@@ -8,7 +8,9 @@ export type JournalState =
   | "committed"
   | "skipped"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "restored"
+  | "cleaned";
 
 export interface JournalEntry {
   jobId: string;
@@ -17,6 +19,8 @@ export interface JournalEntry {
   state: JournalState;
   tempPath?: string;
   backupPath?: string;
+  expectedSha256?: string;
+  expectedBytes?: bigint;
   message?: string;
   updatedAtMs: number;
 }
@@ -81,6 +85,8 @@ export function pendingJournalEntry(jobId: string, operation: PlanOperation): Jo
     operationId: operation.id,
     relativePath: operation.relativePath,
     state: "pending",
+    expectedSha256: operation.expectedDestinationSha256 ?? operation.sourceSha256,
+    expectedBytes: operation.bytes,
     updatedAtMs: Date.now(),
   };
 }

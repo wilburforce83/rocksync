@@ -9,7 +9,7 @@ interface TreeNode {
   children: TreeNode[];
 }
 
-function buildTree(entries: ScanEntry[]): TreeNode[] {
+function buildTree(entries: ScanEntry[], sort: "name" | "size"): TreeNode[] {
   const root: TreeNode = { name: "", relativePath: "", kind: "directory", bytes: 0n, children: [] };
   const directories = new Map<string, TreeNode>([["", root]]);
   for (const entry of entries) {
@@ -34,15 +34,21 @@ function buildTree(entries: ScanEntry[]): TreeNode[] {
       parent = child;
     });
   }
-  const sort = (nodes: TreeNode[]) => {
+  const sortNodes = (nodes: TreeNode[]) => {
     nodes.sort(
       (a, b) =>
-        Number(b.kind === "directory") - Number(a.kind === "directory") ||
+        (sort === "name"
+          ? Number(b.kind === "directory") - Number(a.kind === "directory")
+          : b.bytes > a.bytes
+            ? 1
+            : b.bytes < a.bytes
+              ? -1
+              : Number(b.kind === "directory") - Number(a.kind === "directory")) ||
         a.name.localeCompare(b.name),
     );
-    nodes.forEach((node) => sort(node.children));
+    nodes.forEach((node) => sortNodes(node.children));
   };
-  sort(root.children);
+  sortNodes(root.children);
   return root.children;
 }
 
@@ -62,11 +68,27 @@ function compactBytes(bytes: bigint): string {
   return `${bytes} B`;
 }
 
-function DeviceTreeRow({ node, depth, search }: { node: TreeNode; depth: number; search: string }) {
+function DeviceTreeRow({
+  node,
+  depth,
+  search,
+  sort,
+}: {
+  node: TreeNode;
+  depth: number;
+  search: string;
+  sort: "name" | "size";
+}) {
   if (!matches(node, search)) return null;
   return (
     <>
-      <div className="treeRow deviceTreeRow" role="treeitem" aria-level={depth + 1} tabIndex={0}>
+      <div
+        className="treeRow deviceTreeRow"
+        role="treeitem"
+        aria-level={depth + 1}
+        data-sort={sort}
+        tabIndex={0}
+      >
         <span className="treeIndent" style={{ width: `${depth * 18}px` }} aria-hidden="true" />
         <span className="treeGlyph" aria-hidden="true">
           {node.kind === "directory" ? "▸" : "·"}
@@ -78,20 +100,34 @@ function DeviceTreeRow({ node, depth, search }: { node: TreeNode; depth: number;
         <span className="treeBytes">{compactBytes(node.bytes)}</span>
       </div>
       {node.children.map((child) => (
-        <DeviceTreeRow key={child.relativePath} node={child} depth={depth + 1} search={search} />
+        <DeviceTreeRow
+          key={child.relativePath}
+          node={child}
+          depth={depth + 1}
+          search={search}
+          sort={sort}
+        />
       ))}
     </>
   );
 }
 
-export default function DeviceTree({ entries, search }: { entries: ScanEntry[]; search: string }) {
-  const tree = useMemo(() => buildTree(entries), [entries]);
+export default function DeviceTree({
+  entries,
+  search,
+  sort,
+}: {
+  entries: ScanEntry[];
+  search: string;
+  sort: "name" | "size";
+}) {
+  const tree = useMemo(() => buildTree(entries, sort), [entries, sort]);
   if (tree.length === 0)
     return <div className="emptyTree">No supported music files found on this device.</div>;
   return (
     <div className="folderTree deviceTree" role="tree" aria-label="Actual device files">
       {tree.map((node) => (
-        <DeviceTreeRow key={node.relativePath} node={node} depth={0} search={search} />
+        <DeviceTreeRow key={node.relativePath} node={node} depth={0} search={search} sort={sort} />
       ))}
     </div>
   );

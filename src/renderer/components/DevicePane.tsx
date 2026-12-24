@@ -9,9 +9,11 @@ interface DevicePaneProps {
   selectedProfile?: DeviceProfile;
   scan?: ScanResult;
   search: string;
+  sort: "name" | "size";
   onSelect: (volume: MountedVolume) => void;
   onRegister: () => void;
   onSetAutoSync: (enabled: boolean) => void;
+  onRenameProfile: () => void;
 }
 
 export default function DevicePane({
@@ -21,9 +23,11 @@ export default function DevicePane({
   selectedProfile,
   scan,
   search,
+  sort,
   onSelect,
   onRegister,
   onSetAutoSync,
+  onRenameProfile,
 }: DevicePaneProps) {
   return (
     <div className="devicePane">
@@ -92,22 +96,27 @@ export default function DevicePane({
           )}
       </div>
       {selectedProfile && (
-        <label className="autoSyncSetting">
-          <input
-            type="checkbox"
-            checked={selectedProfile.autoSyncEnabled}
-            onChange={(event) => onSetAutoSync(event.target.checked)}
-          />
-          <span>
-            <strong>Automatically add new selections</strong>
-            <small>
-              Only fresh, vacant outbound additions are allowed; imports and removals still need
-              review.
-            </small>
-          </span>
-        </label>
+        <div className="deviceProfileSettings">
+          <label className="autoSyncSetting">
+            <input
+              type="checkbox"
+              checked={selectedProfile.autoSyncEnabled}
+              onChange={(event) => onSetAutoSync(event.target.checked)}
+            />
+            <span>
+              <strong>Automatically add new selections</strong>
+              <small>
+                Only fresh, vacant outbound additions are allowed; imports and removals still need
+                review.
+              </small>
+            </span>
+          </label>
+          <button type="button" className="profileRenameButton" onClick={onRenameProfile}>
+            Rename “{selectedProfile.label}”…
+          </button>
+        </div>
       )}
-      {scan && <DeviceTree entries={scan.entries} search={search} />}
+      {scan && <DeviceTree entries={scan.entries} search={search} sort={sort} />}
     </div>
   );
 }

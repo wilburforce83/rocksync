@@ -287,4 +287,41 @@ describe("verified sync executor on synthetic roots", () => {
     expect(result.state).toBe("failed");
     await expect(fs.stat(path.join(deviceMusicRoot, "Artist/Album/full.mp3"))).rejects.toThrow();
   });
+
+  it("records an ambiguous filesystem commit when the journal commit is interrupted", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const relativePath = "Artist/Album/commit-crash.mp3";
+    const source = path.join(libraryRoot, relativePath);
+    await fs.writeFile(source, "filesystem-committed");
+    const journal = new MemoryJournal();
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: `add:${relativePath}`,
+        relativePath,
+        direction: "outbound",
+        action: "add",
+        reason: "fault injection",
+        bytes: 19n,
+        requiresApproval: true,
+        approved: true,
+        sourceSha256: await sha256File(source),
+      },
+    ]);
+    const result = await executePlan({
+      plan,
+      profile,
+      reserveBytes: 1n,
+      journal,
+      faultInjector: {
+        afterFilesystemCommitBeforeJournal: () => {
+          throw new Error("Injected process interruption before journal commit.");
+        },
+      },
+    });
+    expect(result.state).toBe("failed");
+    expect((await journal.list(plan.id))[0].state).toBe("failed");
+    expect(await fs.readFile(path.join(deviceMusicRoot, relativePath), "utf8")).toBe(
+      "filesystem-committed",
+    );
+  });
 });

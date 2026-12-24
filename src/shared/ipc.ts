@@ -8,6 +8,7 @@ import type {
   SelectionRule,
   SyncProgress,
   SyncPlan,
+  RecoveryDetail,
 } from "./types";
 
 export interface RockSyncApi {
@@ -25,6 +26,8 @@ export interface RockSyncApi {
     musicRelativePath: string;
   }): Promise<DeviceProfile>;
   setAutoSync(profileId: string, enabled: boolean): Promise<DeviceProfile>;
+  renameDeviceProfile(profileId: string, label: string): Promise<DeviceProfile>;
+  setAutomaticSyncPaused(paused: boolean): Promise<boolean>;
   setSelectionRules(rules: SelectionRule[], profileId?: string): Promise<SelectionRule[]>;
   getSelectionRules(profileId: string): Promise<SelectionRule[]>;
   buildPlan(profileId: string, volumeId: string): Promise<SyncPlan | undefined>;
@@ -33,6 +36,10 @@ export interface RockSyncApi {
   cancelPlan(planId: string): Promise<void>;
   onSyncProgress(callback: (progress: SyncProgress) => void): () => void;
   setTheme(theme: "light" | "dark" | "system"): Promise<void>;
+  getRecoveryDetails(): Promise<RecoveryDetail[]>;
+  restoreRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;
+  cleanupRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;
+  exportRecoveryLog(jobId: string): Promise<{ path: string; contents: string }>;
 }
 
 declare global {

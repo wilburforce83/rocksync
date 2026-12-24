@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { deserialiseScan, serialiseScan } from "../shared/types";
 import type {
   DeviceProfile,
   LibraryRecord,
@@ -6,6 +7,8 @@ import type {
   SelectionRule,
   SyncJobState,
   SyncPlan,
+  ScanResult,
+  SerializedScanResult,
 } from "../shared/types";
 import type { JournalEntry } from "../sync/journal";
 
@@ -64,6 +67,8 @@ export class AppDatabase {
         state TEXT NOT NULL,
         temp_path TEXT,
         backup_path TEXT,
+        expected_sha256 TEXT,
+        expected_bytes TEXT,
         message TEXT,
         updated_at_ms INTEGER NOT NULL,
         PRIMARY KEY(job_id, operation_id)
@@ -75,7 +80,26 @@ export class AppDatabase {
         created_at_ms INTEGER NOT NULL,
         updated_at_ms INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS app_setting (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS scan_cache (
+        cache_key TEXT PRIMARY KEY,
+        scan_json TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
     `);
+    for (const statement of [
+      "ALTER TABLE sync_job_operation ADD COLUMN expected_sha256 TEXT",
+      "ALTER TABLE sync_job_operation ADD COLUMN expected_bytes TEXT",
+    ]) {
+      try {
+        this.db.exec(statement);
+      } catch {
+        // Existing databases already have the migration column.
+      }
+    }
   }
 
   public getLibrary(): LibraryRecord | undefined {
@@ -193,6 +217,48 @@ export class AppDatabase {
     }));
   }
 
+  public renameDeviceProfile(profileId: string, label: string): DeviceProfile | undefined {
+    this.db.prepare("UPDATE device_profile SET label = ? WHERE id = ?").run(label, profileId);
+    return this.getDeviceProfiles().find((profile) => profile.id === profileId);
+  }
+
+  public getBooleanSetting(key: string, fallback = false): boolean {
+    const row = this.db.prepare("SELECT value FROM app_setting WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    return row ? row.value === "1" : fallback;
+  }
+
+  public setBooleanSetting(key: string, value: boolean): void {
+    this.db
+      .prepare(`
+      INSERT INTO app_setting (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `)
+      .run(key, value ? "1" : "0");
+  }
+
+  public saveScanCache(key: string, scan: ScanResult): void {
+    this.db
+      .prepare(`
+      INSERT INTO scan_cache (cache_key, scan_json, updated_at_ms) VALUES (?, ?, ?)
+      ON CONFLICT(cache_key) DO UPDATE SET scan_json = excluded.scan_json, updated_at_ms = excluded.updated_at_ms
+    `)
+      .run(key, JSON.stringify(serialiseScan(scan)), Date.now());
+  }
+
+  public getScanCache(key: string): ScanResult | undefined {
+    const row = this.db.prepare("SELECT scan_json FROM scan_cache WHERE cache_key = ?").get(key) as
+      | { scan_json: string }
+      | undefined;
+    if (!row) return undefined;
+    try {
+      return deserialiseScan(JSON.parse(row.scan_json) as SerializedScanResult);
+    } catch {
+      return undefined;
+    }
+  }
+
   public getManagedEntries(profileId: string): ManagedEntry[] {
     const rows = this.db
       .prepare("SELECT * FROM managed_entry WHERE profile_id = ? ORDER BY relative_path")
@@ -244,8 +310,8 @@ export class AppDatabase {
   public appendJournal(entry: JournalEntry): void {
     this.db
       .prepare(`
-      INSERT INTO sync_job_operation (job_id, operation_id, relative_path, state, temp_path, backup_path, message, updated_at_ms)
-      VALUES (@jobId, @operationId, @relativePath, @state, @tempPath, @backupPath, @message, @updatedAtMs)
+      INSERT INTO sync_job_operation (job_id, operation_id, relative_path, state, temp_path, backup_path, expected_sha256, expected_bytes, message, updated_at_ms)
+      VALUES (@jobId, @operationId, @relativePath, @state, @tempPath, @backupPath, @expectedSha256, @expectedBytes, @message, @updatedAtMs)
     `)
       .run({
         jobId: entry.jobId,
@@ -254,6 +320,8 @@ export class AppDatabase {
         state: entry.state,
         tempPath: entry.tempPath ?? null,
         backupPath: entry.backupPath ?? null,
+        expectedSha256: entry.expectedSha256 ?? null,
+        expectedBytes: entry.expectedBytes?.toString() ?? null,
         message: entry.message ?? null,
         updatedAtMs: entry.updatedAtMs,
       });
@@ -268,19 +336,23 @@ export class AppDatabase {
           state: JournalEntry["state"];
           temp_path?: string;
           backup_path?: string;
+          expected_sha256?: string;
+          expected_bytes?: string;
           message?: string;
         }
       | undefined;
     if (!current) throw new Error("Journal entry does not exist.");
     this.db
       .prepare(`
-      UPDATE sync_job_operation SET state = ?, temp_path = ?, backup_path = ?, message = ?, updated_at_ms = ?
+      UPDATE sync_job_operation SET state = ?, temp_path = ?, backup_path = ?, expected_sha256 = ?, expected_bytes = ?, message = ?, updated_at_ms = ?
       WHERE job_id = ? AND operation_id = ?
     `)
       .run(
         update.state ?? current.state,
         update.tempPath ?? current.temp_path ?? null,
         update.backupPath ?? current.backup_path ?? null,
+        update.expectedSha256 ?? current.expected_sha256 ?? null,
+        update.expectedBytes?.toString() ?? current.expected_bytes ?? null,
         update.message ?? current.message ?? null,
         Date.now(),
         jobId,
@@ -300,6 +372,8 @@ export class AppDatabase {
       state: JournalEntry["state"];
       temp_path?: string;
       backup_path?: string;
+      expected_sha256?: string;
+      expected_bytes?: string;
       message?: string;
       updated_at_ms: number;
     }>;
@@ -310,6 +384,8 @@ export class AppDatabase {
       state: row.state,
       tempPath: row.temp_path,
       backupPath: row.backup_path,
+      expectedSha256: row.expected_sha256,
+      expectedBytes: row.expected_bytes ? BigInt(row.expected_bytes) : undefined,
       message: row.message,
       updatedAtMs: row.updated_at_ms,
     }));
@@ -339,18 +415,20 @@ export class AppDatabase {
     const now = Date.now();
     this.db.exec("BEGIN");
     try {
+      const running = this.db
+        .prepare("SELECT job_id FROM sync_job WHERE state = 'running'")
+        .all() as Array<{ job_id: string }>;
       this.db
         .prepare(
           "UPDATE sync_job SET state = 'interrupted', updated_at_ms = ? WHERE state = 'running'",
         )
         .run(now);
-      this.db
-        .prepare(`
+      const mark = this.db.prepare(`
         UPDATE sync_job_operation
         SET state = 'failed', message = 'Application stopped before this operation was resolved.', updated_at_ms = ?
-        WHERE state IN ('pending', 'copying')
-      `)
-        .run(now);
+        WHERE job_id = ? AND state IN ('pending', 'copying')
+      `);
+      for (const job of running) mark.run(now, job.job_id);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -382,6 +460,34 @@ export class AppDatabase {
       createdAtMs: job.created_at_ms,
       operations: this.listJournal(job.job_id),
     }));
+  }
+
+  public getRecoveryJob(jobId: string):
+    | {
+        jobId: string;
+        profileId: string;
+        state: SyncJobState;
+        createdAtMs: number;
+        operations: JournalEntry[];
+      }
+    | undefined {
+    const row = this.db.prepare("SELECT * FROM sync_job WHERE job_id = ?").get(jobId) as
+      | { job_id: string; profile_id: string; state: SyncJobState; created_at_ms: number }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      jobId: row.job_id,
+      profileId: row.profile_id,
+      state: row.state,
+      createdAtMs: row.created_at_ms,
+      operations: this.listJournal(row.job_id),
+    };
+  }
+
+  public setRecoveryJobState(jobId: string, state: SyncJobState): void {
+    this.db
+      .prepare("UPDATE sync_job SET state = ?, updated_at_ms = ? WHERE job_id = ?")
+      .run(state, Date.now(), jobId);
   }
 
   public close(): void {

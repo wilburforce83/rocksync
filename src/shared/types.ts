@@ -77,12 +77,15 @@ export interface DeviceMarker {
 export interface MountedVolume {
   id: string;
   volumeIdentity?: string;
+  identitySource?: "os-volume-uuid" | "reported-device-id" | "unavailable";
+  identityConfidence?: "high" | "medium" | "low";
   label: string;
   mountPath: string;
   isRemovable: boolean;
   isSystem: boolean;
   isReadOnly: boolean;
   filesystem?: string;
+  allocationUnitBytes?: bigint;
   totalBytes?: bigint;
   freeBytes?: bigint;
   rockboxIndicator: "possible" | "not-found" | "unreadable";
@@ -167,7 +170,13 @@ export interface SyncProgress {
   bytes: bigint;
 }
 
-export type SyncJobState = "running" | "completed" | "failed" | "cancelled" | "interrupted";
+export type SyncJobState =
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted"
+  | "resolved";
 
 export interface RecoveryOperation {
   jobId: string;
@@ -176,6 +185,8 @@ export interface RecoveryOperation {
   state: string;
   tempPath?: string;
   backupPath?: string;
+  expectedSha256?: string;
+  expectedBytes?: bigint;
   message?: string;
   updatedAtMs: number;
 }
@@ -186,6 +197,26 @@ export interface RecoveryJob {
   state: SyncJobState;
   createdAtMs: number;
   operations: RecoveryOperation[];
+  storageBytes?: bigint;
+}
+
+export interface RecoveryFileStatus {
+  jobId: string;
+  operationId: string;
+  relativePath: string;
+  state: string;
+  backupPath?: string;
+  temporaryPath?: string;
+  backupBytes: bigint;
+  backupSha256?: string;
+  backupVerified: boolean;
+  destinationState: "missing" | "matches-backup" | "different" | "unavailable";
+  message?: string;
+}
+
+export interface RecoveryDetail {
+  job: RecoveryJob;
+  files: RecoveryFileStatus[];
 }
 
 export interface CapacitySnapshot {
@@ -194,6 +225,14 @@ export interface CapacitySnapshot {
   reserveBytes: bigint;
   temporaryPeakBytes: bigint;
   measured: boolean;
+  allocationUnitBytes?: bigint;
+  allocationMeasured?: boolean;
+  existingManagedBytes?: bigint;
+  unmanagedMusicBytes?: bigint;
+  otherBytes?: bigint;
+  masterFreeBytes?: bigint;
+  masterReserveBytes?: bigint;
+  masterMeasured?: boolean;
 }
 
 export interface CapacityResult {
@@ -203,6 +242,20 @@ export interface CapacityResult {
   peakFreeBytes: bigint;
   fits: boolean;
   reason?: string;
+  totalBytes?: bigint;
+  freeBytes?: bigint;
+  reserveBytes?: bigint;
+  existingManagedBytes?: bigint;
+  unmanagedMusicBytes?: bigint;
+  otherBytes?: bigint;
+  incomingBytes?: bigint;
+  masterFreeBytes?: bigint;
+  masterProjectedFreeBytes?: bigint;
+  masterFits?: boolean;
+  temporaryBytes?: bigint;
+  rollbackBytes?: bigint;
+  allocationUnitBytes?: bigint;
+  allocationEstimated?: boolean;
 }
 
 export interface AppSnapshot {
@@ -214,6 +267,8 @@ export interface AppSnapshot {
   activeProfileId: string;
   writePolicy: "review-required";
   recoveryJobs: RecoveryJob[];
+  automaticSyncPaused: boolean;
+  cachedDeviceScans: Record<string, ScanResult>;
 }
 
 export function serialiseScan(scan: ScanResult): SerializedScanResult {

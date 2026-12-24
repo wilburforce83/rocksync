@@ -22,9 +22,15 @@ export function calculateCapacity(
       reason: "Device capacity is unavailable or invalid.",
     };
   }
+  const allocationUnit =
+    snapshot.allocationUnitBytes && snapshot.allocationUnitBytes > 0n
+      ? snapshot.allocationUnitBytes
+      : 1n;
+  const allocate = (bytes: bigint): bigint =>
+    bytes === 0n ? 0n : ((bytes + allocationUnit - 1n) / allocationUnit) * allocationUnit;
   const additionsBytes = operations
     .filter((operation) => operation.direction === "outbound" && operation.action !== "remove")
-    .reduce((total, operation) => total + operation.bytes, 0n);
+    .reduce((total, operation) => total + allocate(operation.bytes), 0n);
   const releasesBytes = operations
     .filter(
       (operation) =>
@@ -32,20 +38,52 @@ export function calculateCapacity(
         operation.action === "remove" &&
         operation.approved === true,
     )
-    .reduce((total, operation) => total + operation.bytes, 0n);
+    .reduce((total, operation) => total + allocate(operation.bytes), 0n);
+  const incomingBytes = operations
+    .filter((operation) => operation.direction === "inbound")
+    .reduce((total, operation) => total + allocate(operation.bytes), 0n);
   const projectedFreeBytes = snapshot.freeBytes - additionsBytes + releasesBytes;
-  const peakFreeBytes = snapshot.freeBytes - additionsBytes - snapshot.temporaryPeakBytes;
-  const fits =
+  const temporaryBytes = allocate(snapshot.temporaryPeakBytes);
+  const peakFreeBytes = snapshot.freeBytes - additionsBytes - temporaryBytes;
+  const deviceFits =
     projectedFreeBytes >= snapshot.reserveBytes && peakFreeBytes >= snapshot.reserveBytes;
+  const masterProjectedFreeBytes =
+    snapshot.masterFreeBytes === undefined ? undefined : snapshot.masterFreeBytes - incomingBytes;
+  const masterFits =
+    incomingBytes === 0n
+      ? true
+      : snapshot.masterMeasured === true &&
+        masterProjectedFreeBytes !== undefined &&
+        masterProjectedFreeBytes >= (snapshot.masterReserveBytes ?? 0n);
+  const fits = deviceFits && masterFits;
+  const reasons: string[] = [];
+  if (!deviceFits)
+    reasons.push("The plan would breach the device free-space reserve or peak-space budget.");
+  if (!masterFits)
+    reasons.push(
+      "The master library does not have measured capacity for approved incoming copies.",
+    );
   return {
     additionsBytes,
     releasesBytes,
     projectedFreeBytes,
     peakFreeBytes,
     fits,
-    reason: fits
-      ? undefined
-      : "The plan would breach the configured free-space reserve or peak-space budget.",
+    reason: fits ? undefined : reasons.join(" "),
+    totalBytes: snapshot.capacityBytes,
+    freeBytes: snapshot.freeBytes,
+    reserveBytes: snapshot.reserveBytes,
+    existingManagedBytes: snapshot.existingManagedBytes,
+    unmanagedMusicBytes: snapshot.unmanagedMusicBytes,
+    otherBytes: snapshot.otherBytes,
+    incomingBytes,
+    masterFreeBytes: snapshot.masterFreeBytes,
+    masterProjectedFreeBytes,
+    masterFits,
+    temporaryBytes,
+    rollbackBytes: temporaryBytes,
+    allocationUnitBytes: snapshot.allocationUnitBytes,
+    allocationEstimated: snapshot.allocationMeasured !== true,
   };
 }
 

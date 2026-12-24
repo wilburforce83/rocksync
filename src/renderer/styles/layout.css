@@ -93,7 +93,19 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   min-height: 0;
   padding: 12px 12px 0;
-  gap: 10px;
+  gap: 0;
+}
+.paneSplitter {
+  width: 8px;
+  min-width: 8px;
+  cursor: col-resize;
+  background: var(--app-background);
+  border-inline: 1px solid var(--border);
+}
+.paneSplitter:hover,
+.paneSplitter:focus-visible {
+  background: var(--surface-selected);
+  outline: 0;
 }
 .pane {
   min-width: 0;
@@ -167,6 +179,14 @@
 .sortButton {
   min-width: 68px;
   padding-inline: 7px;
+}
+.compactSelect select {
+  min-height: 30px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  background: var(--surface);
+  padding: 4px 6px;
+  font-size: 11px;
 }
 .folderTree,
 .devicePane {
@@ -282,6 +302,15 @@
 }
 .capacityDelta {
   color: var(--accent);
+}
+.capacityBreakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .statusBar {
   display: flex;

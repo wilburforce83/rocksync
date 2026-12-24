@@ -14,6 +14,10 @@ const api: RockSyncApi = {
   registerDevice: (input) => ipcRenderer.invoke("device:register", input),
   setAutoSync: (profileId: string, enabled: boolean) =>
     ipcRenderer.invoke("device:set-auto-sync", profileId, enabled),
+  renameDeviceProfile: (profileId: string, label: string) =>
+    ipcRenderer.invoke("device:rename-profile", profileId, label),
+  setAutomaticSyncPaused: (paused: boolean) =>
+    ipcRenderer.invoke("settings:set-auto-sync-paused", paused),
   setSelectionRules: (rules: SelectionRule[], profileId?: string) =>
     ipcRenderer.invoke("selection:set-rules", rules, profileId),
   getSelectionRules: (profileId: string) => ipcRenderer.invoke("selection:get-rules", profileId),
@@ -32,6 +36,12 @@ const api: RockSyncApi = {
     return () => ipcRenderer.removeListener("sync:progress", listener);
   },
   setTheme: (theme) => ipcRenderer.invoke("settings:set-theme", theme),
+  getRecoveryDetails: () => ipcRenderer.invoke("recovery:list"),
+  restoreRecovery: (jobId: string, operationId: string) =>
+    ipcRenderer.invoke("recovery:restore", jobId, operationId),
+  cleanupRecovery: (jobId: string, operationId: string) =>
+    ipcRenderer.invoke("recovery:cleanup", jobId, operationId),
+  exportRecoveryLog: (jobId: string) => ipcRenderer.invoke("recovery:export-log", jobId),
 };
 
 contextBridge.exposeInMainWorld("rocksync", api);

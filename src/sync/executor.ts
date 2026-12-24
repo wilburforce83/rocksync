@@ -20,6 +20,10 @@ export interface ExecutePlanContext {
   journal: JournalStore;
   signal?: AbortSignal;
   assertCurrentDevice?: () => Promise<void>;
+  faultInjector?: {
+    beforeCommit?: (operation: PlanOperation) => void | Promise<void>;
+    afterFilesystemCommitBeforeJournal?: (operation: PlanOperation) => void | Promise<void>;
+  };
   onProgress?: (progress: {
     completed: number;
     total: number;
@@ -53,7 +57,15 @@ async function assertCapacity(
   reserveBytes: bigint,
 ): Promise<void> {
   const capacity = await readCapacity(destinationRoot);
-  if (!capacity.measured || capacity.freeBytes < requiredBytes + reserveBytes)
+  const allocationUnit =
+    capacity.allocationUnitBytes && capacity.allocationUnitBytes > 0n
+      ? capacity.allocationUnitBytes
+      : 1n;
+  const allocated =
+    requiredBytes === 0n
+      ? 0n
+      : ((requiredBytes + allocationUnit - 1n) / allocationUnit) * allocationUnit;
+  if (!capacity.measured || capacity.freeBytes < allocated + reserveBytes)
     throw new Error("Current device free space is below the required transfer and safety reserve.");
 }
 
@@ -81,6 +93,7 @@ async function executeOperation(
         context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
       onBackupPath: (backupPath: string) =>
         context.journal.update(context.plan.id, operation.id, { backupPath }),
+      beforeCommit: () => context.faultInjector?.beforeCommit?.(operation),
     };
     if (operation.action === "update") {
       const existingStat = await fs.lstat(destinationPath);
@@ -116,7 +129,12 @@ async function executeOperation(
     const incomingRelative = path.posix.join("Incoming", safeLabel, operation.relativePath);
     const sourcePath = resolveAuthorisedPath(context.plan.deviceMusicRoot, operation.relativePath);
     const sourceStat = await fs.lstat(sourcePath);
-    await assertCapacity(context.incomingDirectory, BigInt(sourceStat.size), context.reserveBytes);
+    const masterCapacity = await readCapacity(context.incomingDirectory);
+    await assertCapacity(
+      context.incomingDirectory,
+      BigInt(sourceStat.size),
+      masterCapacity.reserveBytes,
+    );
     const result = await copyVerifiedFileBetween(
       context.plan.deviceMusicRoot,
       operation.relativePath,
@@ -127,6 +145,7 @@ async function executeOperation(
         expectedSourceSha256: operation.sourceSha256,
         onTemporaryPath: (temporaryPath: string) =>
           context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
+        beforeCommit: () => context.faultInjector?.beforeCommit?.(operation),
       },
     );
     return result.bytes;
@@ -159,6 +178,7 @@ async function executeOperation(
         expectedSourceSha256: operation.expectedDestinationSha256,
         onTemporaryPath: (temporaryPath: string) =>
           context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
+        beforeCommit: () => context.faultInjector?.beforeCommit?.(operation),
       },
     );
     await context.journal.update(context.plan.id, operation.id, {
@@ -197,6 +217,7 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
       await context.journal.update(plan.id, operation.id, { state: "copying" });
       try {
         const bytes = await executeOperation(context, operation);
+        await context.faultInjector?.afterFilesystemCommitBeforeJournal?.(operation);
         verifiedBytes += bytes;
         completedOperations += 1;
         await context.journal.update(plan.id, operation.id, { state: "committed" });

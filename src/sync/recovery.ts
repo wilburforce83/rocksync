@@ -1,0 +1,204 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { copyVerifiedFileBetween } from "./copy";
+import type { JournalEntry, JournalStore } from "./journal";
+import { readCapacity } from "../filesystem/space";
+import { sha256File } from "../filesystem/scan";
+import { assertContained } from "../filesystem/path-guard";
+import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
+import type { RecoveryDetail, RecoveryFileStatus, RecoveryJob } from "../shared/types";
+
+export interface RecoveryContext {
+  job: RecoveryJob;
+  deviceRoot: string;
+  recoveryRoot: string;
+  reserveBytes: bigint;
+  journal: JournalStore;
+  assertCurrentDevice?: () => Promise<void>;
+}
+
+async function statRegular(filePath: string): Promise<import("node:fs").Stats | undefined> {
+  try {
+    const stat = await fs.lstat(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return undefined;
+    return stat;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+async function backupInfo(
+  entry: JournalEntry,
+  recoveryRoot: string,
+): Promise<{ path?: string; bytes: bigint; sha256?: string; verified: boolean }> {
+  if (!entry.backupPath) return { bytes: 0n, verified: false };
+  const backupPath = path.resolve(entry.backupPath);
+  assertContained(recoveryRoot, backupPath);
+  await assertNoLinkComponents(recoveryRoot, backupPath, false);
+  const stat = await statRegular(backupPath);
+  if (!stat) return { path: backupPath, bytes: 0n, verified: false };
+  const sha256 = await sha256File(backupPath);
+  return {
+    path: backupPath,
+    bytes: BigInt(stat.size),
+    sha256,
+    verified: Boolean(entry.expectedSha256 && sha256 === entry.expectedSha256),
+  };
+}
+
+async function destinationState(
+  entry: JournalEntry,
+  deviceRoot: string,
+): Promise<RecoveryFileStatus["destinationState"]> {
+  const destinationPath = resolveAuthorisedPath(deviceRoot, entry.relativePath);
+  const stat = await statRegular(destinationPath);
+  if (!stat) return "missing";
+  if (!entry.expectedSha256) return "unavailable";
+  return (await sha256File(destinationPath)) === entry.expectedSha256
+    ? "matches-backup"
+    : "different";
+}
+
+export async function inspectRecoveryOperation(
+  entry: JournalEntry,
+  deviceRoot: string,
+  recoveryRoot: string,
+): Promise<RecoveryFileStatus> {
+  const backup = await backupInfo(entry, recoveryRoot);
+  let temporaryPath: string | undefined;
+  if (entry.tempPath) {
+    const candidate = path.resolve(entry.tempPath);
+    assertContained(deviceRoot, candidate);
+    if (path.basename(candidate).startsWith(".rocksync-tmp-")) temporaryPath = candidate;
+  }
+  return {
+    jobId: entry.jobId,
+    operationId: entry.operationId,
+    relativePath: entry.relativePath,
+    state: entry.state,
+    backupPath: backup.path,
+    temporaryPath,
+    backupBytes: backup.bytes,
+    backupSha256: backup.sha256,
+    backupVerified: backup.verified,
+    destinationState: await destinationState(entry, deviceRoot),
+    message: entry.message,
+  };
+}
+
+export async function inspectRecoveryJob(
+  job: RecoveryJob,
+  deviceRoot: string,
+  recoveryRoot: string,
+): Promise<RecoveryDetail> {
+  const files = await Promise.all(
+    job.operations.map((operation) =>
+      inspectRecoveryOperation(
+        {
+          jobId: operation.jobId,
+          operationId: operation.operationId,
+          relativePath: operation.relativePath,
+          state: operation.state as JournalEntry["state"],
+          backupPath: operation.backupPath,
+          tempPath: operation.tempPath,
+          expectedSha256: operation.expectedSha256,
+          expectedBytes: operation.expectedBytes,
+          message: operation.message,
+          updatedAtMs: operation.updatedAtMs,
+        },
+        deviceRoot,
+        recoveryRoot,
+      ),
+    ),
+  );
+  return {
+    job: { ...job, storageBytes: files.reduce((total, file) => total + file.backupBytes, 0n) },
+    files,
+  };
+}
+
+async function assertRecoveryDevice(context: RecoveryContext): Promise<void> {
+  await context.assertCurrentDevice?.();
+  await assertNoLinkComponents(context.deviceRoot, context.deviceRoot, false);
+  await assertNoLinkComponents(context.recoveryRoot, context.recoveryRoot, true);
+}
+
+async function getEntry(context: RecoveryContext, operationId: string): Promise<JournalEntry> {
+  const entry = (await context.journal.list(context.job.jobId)).find(
+    (item) => item.operationId === operationId,
+  );
+  if (!entry) throw new Error("The recovery operation no longer exists.");
+  return entry;
+}
+
+export async function restoreRecoveryOperation(
+  context: RecoveryContext,
+  operationId: string,
+): Promise<void> {
+  await assertRecoveryDevice(context);
+  const entry = await getEntry(context, operationId);
+  const backup = await backupInfo(entry, context.recoveryRoot);
+  if (!backup.path || !backup.verified || !entry.expectedSha256)
+    throw new Error(
+      "The recovery backup is missing or failed verification; it cannot be restored.",
+    );
+  const destinationPath = resolveAuthorisedPath(context.deviceRoot, entry.relativePath);
+  const state = await destinationState(entry, context.deviceRoot);
+  if (state === "different")
+    throw new Error(
+      "The current destination differs from the verified backup; it was not overwritten.",
+    );
+  if (state === "missing") {
+    const currentCapacity = await readCapacity(context.deviceRoot);
+    if (
+      !currentCapacity.measured ||
+      currentCapacity.freeBytes < backup.bytes + context.reserveBytes
+    )
+      throw new Error(
+        "The device does not have enough verified free space to restore this backup.",
+      );
+    const backupRelative = path
+      .relative(context.recoveryRoot, backup.path)
+      .split(path.sep)
+      .join("/");
+    await copyVerifiedFileBetween(
+      context.recoveryRoot,
+      backupRelative,
+      context.deviceRoot,
+      entry.relativePath,
+      { expectedSourceSha256: entry.expectedSha256 },
+    );
+  } else if (state !== "matches-backup") {
+    throw new Error("The current destination cannot be safely compared with the recovery backup.");
+  }
+  await context.journal.update(context.job.jobId, operationId, {
+    state: "restored",
+    message: "Verified recovery backup restored after explicit approval.",
+  });
+  await fs.lstat(destinationPath);
+}
+
+export async function cleanupRecoveryOperation(
+  context: RecoveryContext,
+  operationId: string,
+): Promise<void> {
+  await assertRecoveryDevice(context);
+  const entry = await getEntry(context, operationId);
+  const backup = await backupInfo(entry, context.recoveryRoot);
+  if (entry.backupPath && !backup.verified)
+    throw new Error("The recovery backup is ambiguous or unverifiable; it was not deleted.");
+  if (backup.path) await fs.rm(backup.path, { force: false });
+  if (entry.tempPath) {
+    const temporaryPath = path.resolve(entry.tempPath);
+    assertContained(context.deviceRoot, temporaryPath);
+    if (!path.basename(temporaryPath).startsWith(".rocksync-tmp-"))
+      throw new Error("The temporary path is not a RockSync-owned file.");
+    const stat = await statRegular(temporaryPath);
+    if (stat) await fs.rm(temporaryPath, { force: false });
+  }
+  await context.journal.update(context.job.jobId, operationId, {
+    state: "cleaned",
+    message: "Verified RockSync recovery files were explicitly cleaned up.",
+  });
+}

@@ -6,6 +6,7 @@ import { AppDatabase } from "../../src/db/database";
 import { SqliteJournal, pendingJournalEntry } from "../../src/sync/journal";
 import { createImmutablePlan } from "../../src/domain/plan";
 import type { DeviceProfile, PlanOperation } from "../../src/shared/types";
+import type { ScanResult } from "../../src/shared/types";
 
 const roots: string[] = [];
 
@@ -99,5 +100,53 @@ describe("local SQLite records", () => {
     expect(jobs[0].operations[0].state).toBe("failed");
     expect(jobs[0].operations[0].tempPath).toContain(".rocksync-tmp");
     database.close();
+  });
+
+  it("persists scan caches, global settings and profile renames across database instances", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-db-cache-"));
+    roots.push(root);
+    const file = path.join(root, "rocksync.sqlite");
+    const scan: ScanResult = {
+      generationId: "cached-generation",
+      root: "/synthetic/library",
+      rootKind: "library",
+      complete: true,
+      entries: [
+        {
+          relativePath: "Artist/track.mp3",
+          kind: "file",
+          bytes: 12n,
+          modifiedAtMs: 1,
+          status: "complete",
+        },
+      ],
+      errors: [],
+      fileCount: 1,
+      folderCount: 1,
+      totalBytes: 12n,
+      scannedAtMs: 2,
+    };
+    const database = new AppDatabase(file);
+    database.upsertDeviceProfile({
+      id: "profile-cache",
+      label: "Before rename",
+      markerId: "marker-cache",
+      authorisedMusicPath: "Music",
+      autoSyncEnabled: false,
+    });
+    database.saveScanCache("library:primary", scan);
+    database.setBooleanSetting("automatic-sync-paused", true);
+    expect(database.getScanCache("library:primary")).toEqual(scan);
+    expect(database.getBooleanSetting("automatic-sync-paused")).toBe(true);
+    expect(database.renameDeviceProfile("profile-cache", "After rename")?.label).toBe(
+      "After rename",
+    );
+    database.close();
+
+    const reopened = new AppDatabase(file);
+    expect(reopened.getScanCache("library:primary")).toEqual(scan);
+    expect(reopened.getDeviceProfiles()[0].label).toBe("After rename");
+    expect(reopened.getBooleanSetting("automatic-sync-paused")).toBe(true);
+    reopened.close();
   });
 });

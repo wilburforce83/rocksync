@@ -25,5 +25,11 @@ jobs:
       - run: npm run audit:runtime
       - run: npm run typecheck
       - run: npm test
+      - name: Run Electron GUI smoke suite
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run test:e2e:gui
+      - name: Run Electron GUI smoke suite
+        if: runner.os != 'Linux'
+        run: npm run test:e2e:gui
       - run: npm run lint
       - run: npm run package

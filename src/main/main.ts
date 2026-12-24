@@ -8,6 +8,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import started from "electron-squirrel-startup";
 import { AppDatabase } from "../db/database";
@@ -21,7 +22,13 @@ import { normaliseRelativePath } from "../domain/selection";
 import { buildPlan as buildDomainPlan } from "../domain/planner";
 import { isSafeAutomaticAddPlan } from "../domain/autosync";
 import { createImmutablePlan, hashEvidence } from "../domain/plan";
+import { calculateCapacity } from "../domain/capacity";
 import { executePlan as executeSyncPlan } from "../sync/executor";
+import {
+  cleanupRecoveryOperation,
+  inspectRecoveryJob,
+  restoreRecoveryOperation,
+} from "../sync/recovery";
 import { SqliteJournal } from "../sync/journal";
 import { newId } from "../shared/ids";
 import {
@@ -36,6 +43,8 @@ import {
   type SelectionRule,
   type SyncProgress,
   type SyncPlan,
+  type RecoveryDetail,
+  type RecoveryJob,
 } from "../shared/types";
 
 if (started) app.quit();
@@ -118,6 +127,12 @@ function getSnapshot(): AppSnapshot {
     deviceProfiles,
     activeProfileId,
     writePolicy: "review-required",
+    automaticSyncPaused: database.getBooleanSetting("automatic_sync_paused"),
+    cachedDeviceScans: Object.fromEntries(
+      deviceProfiles
+        .map((profile) => [profile.id, database.getScanCache(`device:${profile.id}`)] as const)
+        .filter((entry): entry is [string, ScanResult] => entry[1] !== undefined),
+    ),
     recoveryJobs: database.getRecoveryJobs().map((job) => ({
       jobId: job.jobId,
       profileId: job.profileId,
@@ -126,6 +141,127 @@ function getSnapshot(): AppSnapshot {
       operations: job.operations,
     })),
   };
+}
+
+function recoveryJobFromDatabase(
+  job: ReturnType<AppDatabase["getRecoveryJobs"]>[number],
+): RecoveryJob {
+  return {
+    jobId: job.jobId,
+    profileId: job.profileId,
+    state: job.state,
+    createdAtMs: job.createdAtMs,
+    operations: job.operations.map((operation) => ({
+      jobId: operation.jobId,
+      operationId: operation.operationId,
+      relativePath: operation.relativePath,
+      state: operation.state,
+      tempPath: operation.tempPath,
+      backupPath: operation.backupPath,
+      expectedSha256: operation.expectedSha256,
+      expectedBytes: operation.expectedBytes,
+      message: operation.message,
+      updatedAtMs: operation.updatedAtMs,
+    })),
+  };
+}
+
+async function getRecoveryDetails(): Promise<RecoveryDetail[]> {
+  const jobs = database.getRecoveryJobs();
+  const details: RecoveryDetail[] = [];
+  for (const storedJob of jobs) {
+    const job = recoveryJobFromDatabase(storedJob);
+    const profile = database.getDeviceProfiles().find((item) => item.id === job.profileId);
+    const volume = profile
+      ? currentVolumes.find(
+          (item) =>
+            item.volumeIdentity === profile.volumeId &&
+            item.identityConfidence === "high" &&
+            !item.isReadOnly,
+        )
+      : undefined;
+    if (!profile || !volume) {
+      details.push({
+        job,
+        files: job.operations.map((operation) => ({
+          jobId: job.jobId,
+          operationId: operation.operationId,
+          relativePath: operation.relativePath,
+          state: operation.state,
+          backupPath: operation.backupPath,
+          temporaryPath: operation.tempPath,
+          backupBytes: 0n,
+          backupSha256: undefined,
+          backupVerified: false,
+          destinationState: "unavailable" as const,
+          message: "Reconnect the uniquely identified device to inspect this operation.",
+        })),
+      });
+      continue;
+    }
+    const musicRoot = path.resolve(volume.mountPath, ...profile.authorisedMusicPath.split("/"));
+    details.push(
+      await inspectRecoveryJob(
+        job,
+        musicRoot,
+        path.join(musicRoot, ".rocksync-recovery", job.jobId),
+      ),
+    );
+  }
+  return details;
+}
+
+async function withRecoveryContext(
+  jobId: string,
+  operationId: string,
+  action: "restore" | "cleanup",
+): Promise<RecoveryDetail> {
+  const stored = database.getRecoveryJob(jobId);
+  if (!stored) throw new Error("The recovery job no longer exists.");
+  const profile = database.getDeviceProfiles().find((item) => item.id === stored.profileId);
+  if (!profile) throw new Error("The recovery profile no longer exists.");
+  const matching = currentVolumes.filter(
+    (item) =>
+      item.volumeIdentity === profile.volumeId &&
+      item.identityConfidence === "high" &&
+      !item.isReadOnly,
+  );
+  if (matching.length !== 1)
+    throw new Error("Reconnect the uniquely identified device before recovery.");
+  const volume = matching[0];
+  const musicRoot = path.resolve(volume.mountPath, ...profile.authorisedMusicPath.split("/"));
+  const marker = await readDeviceMarker(musicRoot);
+  if (!marker || marker.markerId !== profile.markerId)
+    throw new Error("The recovery device marker does not match the registered profile.");
+  const job = recoveryJobFromDatabase(stored);
+  const context = {
+    job,
+    deviceRoot: musicRoot,
+    recoveryRoot: path.join(musicRoot, ".rocksync-recovery", jobId),
+    reserveBytes: (await readCapacity(musicRoot)).reserveBytes,
+    journal: new SqliteJournal(database),
+    assertCurrentDevice: async () => {
+      const current = currentVolumes.filter(
+        (item) =>
+          item.volumeIdentity === profile.volumeId &&
+          item.identityConfidence === "high" &&
+          !item.isReadOnly,
+      );
+      if (
+        current.length !== 1 ||
+        path.resolve(current[0].mountPath) !== path.resolve(volume.mountPath)
+      )
+        throw new Error("The registered device was disconnected or remounted; recovery stopped.");
+    },
+  };
+  if (action === "restore") await restoreRecoveryOperation(context, operationId);
+  else await cleanupRecoveryOperation(context, operationId);
+  const updated = await getRecoveryDetails();
+  const detail = updated.find((item) => item.job.jobId === jobId);
+  if (!detail) throw new Error("Recovery state could not be reloaded.");
+  if (action === "cleanup" && detail.files.every((file) => !file.backupPath && !file.temporaryPath))
+    database.setRecoveryJobState(jobId, "resolved");
+  return detail;
 }
 
 function assertTrustedSender(event: IpcMainInvokeEvent): void {
@@ -152,6 +288,7 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
     lastScanComplete: result.complete,
     lastScanAtMs: result.scannedAtMs,
   });
+  database.saveScanCache("library:primary", result);
   return result;
 }
 
@@ -187,8 +324,15 @@ function getMountedProfile(
   const profile = database.getDeviceProfiles().find((item) => item.id === profileId);
   if (!profile) throw new Error("The device profile is not registered.");
   const volume = currentVolumes.find((item) => item.id === volumeId);
-  if (!volume || volume.isReadOnly || volume.volumeIdentity !== profile.volumeId)
-    throw new Error("The selected mounted volume does not match the registered profile.");
+  if (
+    !volume ||
+    volume.isReadOnly ||
+    volume.identityConfidence !== "high" ||
+    volume.volumeIdentity !== profile.volumeId
+  )
+    throw new Error(
+      "The selected volume has no confident OS identity or does not match the registered profile.",
+    );
   const musicRoot = path.resolve(volume.mountPath, ...profile.authorisedMusicPath.split("/"));
   return { profile, volume, musicRoot };
 }
@@ -281,6 +425,17 @@ async function buildPlanForDevice(
     }
   }
   const capacity = await readCapacity(musicRoot);
+  const existingManagedBytes = managedEntries.reduce(
+    (total, entry) => total + (deviceFiles.get(entry.relativePath)?.bytes ?? 0n),
+    0n,
+  );
+  const unmanagedMusicBytes = deviceScan.totalBytes - existingManagedBytes;
+  const occupiedBytes = capacity.capacityBytes - capacity.freeBytes;
+  const otherBytes =
+    occupiedBytes > deviceScan.totalBytes ? occupiedBytes - deviceScan.totalBytes : 0n;
+  capacity.existingManagedBytes = existingManagedBytes;
+  capacity.unmanagedMusicBytes = unmanagedMusicBytes > 0n ? unmanagedMusicBytes : 0n;
+  capacity.otherBytes = otherBytes;
   capacity.temporaryPeakBytes = operations
     .filter((operation) => operation.action === "update" || operation.action === "remove")
     .reduce(
@@ -291,14 +446,11 @@ async function buildPlanForDevice(
           : (deviceFiles.get(operation.relativePath)?.bytes ?? 0n)),
       0n,
     );
-  const capacityResult = buildDomainPlan({
-    library: libraryFiles,
-    device: deviceFiles,
-    baseline,
-    managed,
-    rules: database.getSelectionRules(profileId),
-    capacity,
-  });
+  const masterCapacity = await readCapacity(library.rootPath);
+  capacity.masterFreeBytes = masterCapacity.freeBytes;
+  capacity.masterReserveBytes = masterCapacity.reserveBytes;
+  capacity.masterMeasured = masterCapacity.measured;
+  const capacityResult = calculateCapacity(capacity, operations);
   const plan = createImmutablePlan({
     id: newId(),
     profileId,
@@ -307,9 +459,9 @@ async function buildPlanForDevice(
     libraryScanGeneration: currentScan.generationId,
     deviceScanGeneration: deviceScan.generationId,
     operations,
-    blocked: capacityResult.blocked,
-    blockReasons: capacityResult.blockReasons,
-    capacity: capacityResult.capacity,
+    blocked: !capacityResult.fits,
+    blockReasons: capacityResult.reason ? [capacityResult.reason] : [],
+    capacity: capacityResult,
     libraryEvidenceHash: hashEvidence(libraryFiles),
     deviceEvidenceHash: hashEvidence(deviceFiles),
   });
@@ -323,7 +475,10 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   const profile = database.getDeviceProfiles().find((item) => item.id === plan.profileId);
   if (!profile) throw new Error("The device profile is no longer registered.");
   const matchingVolumes = currentVolumes.filter(
-    (item) => item.volumeIdentity === profile.volumeId && !item.isReadOnly,
+    (item) =>
+      item.volumeIdentity === profile.volumeId &&
+      item.identityConfidence === "high" &&
+      !item.isReadOnly,
   );
   if (matchingVolumes.length !== 1)
     throw new Error("The registered device is disconnected or ambiguous.");
@@ -361,7 +516,10 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       signal: controller.signal,
       assertCurrentDevice: async () => {
         const currentMatches = currentVolumes.filter(
-          (item) => item.volumeIdentity === profile.volumeId && !item.isReadOnly,
+          (item) =>
+            item.volumeIdentity === profile.volumeId &&
+            item.identityConfidence === "high" &&
+            !item.isReadOnly,
         );
         if (
           currentMatches.length !== 1 ||
@@ -409,13 +567,17 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
 }
 
 async function runAutoSync(): Promise<void> {
-  if (autoSyncRunning || !database) return;
+  if (autoSyncRunning || !database || database.getBooleanSetting("automatic_sync_paused")) return;
   autoSyncRunning = true;
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
       if (database.getRecoveryJobs().some((job) => job.profileId === profile.id)) continue;
       const matchingVolumes = currentVolumes.filter(
-        (item) => item.volumeIdentity === profile.volumeId && !item.isReadOnly && item.isRemovable,
+        (item) =>
+          item.volumeIdentity === profile.volumeId &&
+          item.identityConfidence === "high" &&
+          !item.isReadOnly &&
+          item.isRemovable,
       );
       if (matchingVolumes.length !== 1 || (await countMatchingMarkers(profile)) !== 1) continue;
       try {
@@ -510,6 +672,7 @@ app.whenReady().then(async () => {
       },
     });
   });
+  currentScan = database.getScanCache("library:primary");
   await scanCurrentLibrary().catch(() => undefined);
   database.markInterruptedJobs();
   await refreshMountedVolumes(false);
@@ -556,7 +719,9 @@ ipcMain.handle("device:scan", async (event, profileId: unknown, volumeId: unknow
     throw new Error("The mounted device marker is missing or does not match this profile.");
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; scan stopped.");
-  return scanDirectory(musicRoot, { rootKind: "device" });
+  const result = await scanDirectory(musicRoot, { rootKind: "device" });
+  database.saveScanCache(`device:${profile.id}`, result);
+  return result;
 });
 ipcMain.handle("device:choose-music-directory", async (event, volumeId: unknown) => {
   assertTrustedSender(event);
@@ -593,6 +758,10 @@ ipcMain.handle("device:register", async (event, input: unknown) => {
   const volume = currentVolumes.find((item) => item.id === value.volumeId);
   if (!volume || volume.isReadOnly)
     throw new Error("The selected volume is unavailable or read-only.");
+  if (!volume.volumeIdentity || volume.identityConfidence !== "high")
+    throw new Error(
+      "This volume has no confident OS-provided identity. Registration and writes are blocked.",
+    );
   const relative = normaliseRelativePath(value.musicRelativePath);
   const relativeCheck = validateRelativePath(relative);
   if (!relativeCheck.ok) throw new Error(relativeCheck.reason);
@@ -603,7 +772,7 @@ ipcMain.handle("device:register", async (event, input: unknown) => {
     volumeRoot: volume.mountPath,
     musicRelativePath: value.musicRelativePath,
     label: value.label,
-    volumeId: volume.volumeIdentity ?? volume.id,
+    volumeId: volume.volumeIdentity,
   });
   database.upsertDeviceProfile(profile);
   return profile;
@@ -624,6 +793,24 @@ ipcMain.handle("device:set-auto-sync", (event, profileId: unknown, enabled: unkn
   database.upsertDeviceProfile({ ...profile, autoSyncEnabled: enabled });
   if (enabled) void runAutoSync();
   return database.getDeviceProfiles().find((item) => item.id === profileId);
+});
+ipcMain.handle("device:rename-profile", (event, profileId: unknown, label: unknown) => {
+  assertTrustedSender(event);
+  if (typeof profileId !== "string" || typeof label !== "string")
+    throw new Error("Invalid device profile name.");
+  const cleanLabel = label.trim();
+  if (!cleanLabel || cleanLabel.length > 100) throw new Error("The device name is invalid.");
+  assertKnownProfile(profileId);
+  const profile = database.renameDeviceProfile(profileId, cleanLabel);
+  if (!profile) throw new Error("The device profile is not registered.");
+  return profile;
+});
+ipcMain.handle("settings:set-auto-sync-paused", (event, paused: unknown) => {
+  assertTrustedSender(event);
+  if (typeof paused !== "boolean") throw new Error("Invalid automatic sync pause setting.");
+  database.setBooleanSetting("automatic_sync_paused", paused);
+  if (!paused) void runAutoSync();
+  return paused;
 });
 ipcMain.handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
   assertTrustedSender(event);
@@ -711,6 +898,54 @@ ipcMain.handle("plan:cancel", (event, planId: unknown) => {
 ipcMain.handle("settings:set-theme", (event, theme: unknown) => {
   assertTrustedSender(event);
   if (!["light", "dark", "system"].includes(String(theme))) throw new Error("Invalid theme.");
+});
+ipcMain.handle("recovery:list", async (event) => {
+  assertTrustedSender(event);
+  return getRecoveryDetails();
+});
+ipcMain.handle("recovery:restore", async (event, jobId: unknown, operationId: unknown) => {
+  assertTrustedSender(event);
+  if (typeof jobId !== "string" || typeof operationId !== "string")
+    throw new Error("Invalid recovery operation.");
+  return withRecoveryContext(jobId, operationId, "restore");
+});
+ipcMain.handle("recovery:cleanup", async (event, jobId: unknown, operationId: unknown) => {
+  assertTrustedSender(event);
+  if (typeof jobId !== "string" || typeof operationId !== "string")
+    throw new Error("Invalid recovery operation.");
+  return withRecoveryContext(jobId, operationId, "cleanup");
+});
+ipcMain.handle("recovery:export-log", async (event, jobId: unknown) => {
+  assertTrustedSender(event);
+  if (typeof jobId !== "string") throw new Error("Invalid recovery job.");
+  const detail = (await getRecoveryDetails()).find((item) => item.job.jobId === jobId);
+  if (!detail) throw new Error("The recovery job no longer exists.");
+  const contents = `${JSON.stringify(
+    {
+      product: "RockSync",
+      jobId: detail.job.jobId,
+      state: detail.job.state,
+      createdAtMs: detail.job.createdAtMs,
+      files: detail.files.map((file) => ({
+        pathHash: createHash("sha256").update(file.relativePath).digest("hex").slice(0, 16),
+        state: file.state,
+        backupBytes: file.backupBytes.toString(),
+        backupVerified: file.backupVerified,
+        destinationState: file.destinationState,
+        message: file.message,
+      })),
+    },
+    null,
+    2,
+  )}\n`;
+  const result = await dialog.showSaveDialog({
+    title: "Export redacted recovery log",
+    defaultPath: `rocksync-recovery-${jobId.slice(0, 8)}.json`,
+    filters: [{ name: "JSON", extensions: ["json"] }],
+  });
+  if (result.canceled || !result.filePath) throw new Error("Recovery log export cancelled.");
+  await fs.writeFile(result.filePath, contents, { encoding: "utf8", flag: "wx" });
+  return { path: result.filePath, contents };
 });
 ipcMain.handle("shell:show-path", (event, value: unknown) => {
   assertTrustedSender(event);

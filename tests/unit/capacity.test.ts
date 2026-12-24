@@ -61,4 +61,32 @@ describe("capacity model", () => {
     expect(result.peakFreeBytes).toBe(-1n * GIB);
     expect(result.fits).toBe(false);
   });
+
+  it("rounds projected allocations and checks master import capacity separately", () => {
+    const snapshot: CapacitySnapshot = {
+      capacityBytes: 10_000n,
+      freeBytes: 4_000n,
+      reserveBytes: 1_000n,
+      temporaryPeakBytes: 500n,
+      allocationUnitBytes: 1_024n,
+      allocationMeasured: true,
+      measured: true,
+      masterFreeBytes: 1_500n,
+      masterReserveBytes: 1_000n,
+      masterMeasured: true,
+    };
+    const result = calculateCapacity(snapshot, [
+      operation(1_025n),
+      {
+        ...operation(600n),
+        direction: "inbound",
+        action: "import",
+      },
+    ]);
+    expect(result.additionsBytes).toBe(2_048n);
+    expect(result.incomingBytes).toBe(1_024n);
+    expect(result.masterProjectedFreeBytes).toBe(476n);
+    expect(result.masterFits).toBe(false);
+    expect(result.fits).toBe(false);
+  });
 });

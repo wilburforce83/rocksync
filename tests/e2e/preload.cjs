@@ -1,0 +1,158 @@
+const { contextBridge } = require("electron");
+
+const scan = {
+  generationId: "e2e-library-scan",
+  root: "/synthetic/library",
+  rootKind: "library",
+  complete: true,
+  entries: [
+    {
+      relativePath: "Artist/Album/track.mp3",
+      kind: "file",
+      bytes: 4096n,
+      modifiedAtMs: 1,
+      status: "complete",
+    },
+    {
+      relativePath: "Artist/Album/cover.jpg",
+      kind: "file",
+      bytes: 1024n,
+      modifiedAtMs: 1,
+      status: "complete",
+    },
+  ],
+  errors: [],
+  fileCount: 2,
+  folderCount: 2,
+  totalBytes: 5120n,
+  scannedAtMs: Date.now(),
+};
+const volume = {
+  id: "uuid:e2e-volume:/synthetic/device",
+  volumeIdentity: "uuid:e2e-volume",
+  identitySource: "os-volume-uuid",
+  identityConfidence: "high",
+  label: "Synthetic Clip Zip",
+  mountPath: "/synthetic/device",
+  isRemovable: true,
+  isSystem: false,
+  isReadOnly: false,
+  filesystem: "exFAT",
+  totalBytes: 128n * 1024n * 1024n,
+  freeBytes: 96n * 1024n * 1024n,
+  rockboxIndicator: "possible",
+};
+const profile = {
+  id: "e2e-profile",
+  label: "Synthetic Clip Zip",
+  markerId: "00000000-0000-4000-8000-000000000001",
+  volumeId: volume.volumeIdentity,
+  authorisedMusicPath: "Music",
+  autoSyncEnabled: false,
+};
+const deviceScan = {
+  ...scan,
+  generationId: "e2e-device-scan",
+  root: "/synthetic/device/Music",
+  rootKind: "device",
+  entries: [],
+  fileCount: 0,
+  folderCount: 0,
+  totalBytes: 0n,
+};
+const capacity = {
+  additionsBytes: 4096n,
+  releasesBytes: 0n,
+  projectedFreeBytes: 96n * 1024n * 1024n - 4096n,
+  peakFreeBytes: 96n * 1024n * 1024n - 4096n,
+  fits: true,
+  totalBytes: volume.totalBytes,
+  freeBytes: volume.freeBytes,
+  reserveBytes: 256n * 1024n * 1024n,
+  existingManagedBytes: 0n,
+  unmanagedMusicBytes: 0n,
+  otherBytes: 32n * 1024n * 1024n,
+  incomingBytes: 0n,
+  temporaryBytes: 0n,
+};
+const plan = {
+  id: "e2e-plan",
+  profileId: profile.id,
+  libraryRoot: scan.root,
+  deviceMusicRoot: "/synthetic/device/Music",
+  libraryScanGeneration: scan.generationId,
+  deviceScanGeneration: deviceScan.generationId,
+  createdAtMs: Date.now(),
+  operations: [
+    {
+      id: "add:Artist/Album/track.mp3",
+      relativePath: "Artist/Album/track.mp3",
+      direction: "outbound",
+      action: "add",
+      reason: "Selected library file has a vacant device path.",
+      bytes: 4096n,
+      requiresApproval: true,
+      approved: false,
+    },
+  ],
+  blocked: false,
+  blockReasons: [],
+  capacity,
+  immutableHash: "e2e-plan-hash",
+};
+
+contextBridge.exposeInMainWorld("rocksync", {
+  getSnapshot: async () => ({
+    library: {
+      id: "primary-library",
+      rootPath: scan.root,
+      lastScanGeneration: scan.generationId,
+      lastScanComplete: true,
+      lastScanAtMs: scan.scannedAtMs,
+    },
+    scan,
+    rules: [],
+    volumes: [volume],
+    deviceProfiles: [profile],
+    activeProfileId: profile.id,
+    writePolicy: "review-required",
+    recoveryJobs: [],
+    automaticSyncPaused: false,
+    cachedDeviceScans: { [profile.id]: deviceScan },
+  }),
+  chooseLibrary: async () => ({
+    library: { id: "primary-library", rootPath: scan.root },
+    scan,
+    cancelled: false,
+  }),
+  scanLibrary: async () => scan,
+  listVolumes: async () => [volume],
+  scanDevice: async () => deviceScan,
+  chooseDeviceMusicDirectory: async () => ({ relativePath: "Music", cancelled: false }),
+  registerDevice: async () => profile,
+  setAutoSync: async (_id, enabled) => ({ ...profile, autoSyncEnabled: enabled }),
+  renameDeviceProfile: async (_id, label) => ({ ...profile, label }),
+  setAutomaticSyncPaused: async (paused) => paused,
+  setSelectionRules: async (rules) => rules,
+  getSelectionRules: async () => [],
+  buildPlan: async () => plan,
+  reviewPlan: async (_id, operationIds) => ({
+    ...plan,
+    operations: plan.operations.map((operation) => ({
+      ...operation,
+      approved: operationIds.includes(operation.id),
+    })),
+  }),
+  executePlan: async () => ({ state: "completed", completedOperations: 1, verifiedBytes: 4096n }),
+  cancelPlan: async () => undefined,
+  onSyncProgress: () => () => undefined,
+  setTheme: async () => undefined,
+  getRecoveryDetails: async () => [],
+  restoreRecovery: async () => {
+    throw new Error("No recovery fixture");
+  },
+  cleanupRecovery: async () => {
+    throw new Error("No recovery fixture");
+  },
+  exportRecoveryLog: async () => ({ path: "/tmp/redacted.json", contents: "{}" }),
+});

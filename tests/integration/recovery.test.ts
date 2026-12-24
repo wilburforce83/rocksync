@@ -1,0 +1,167 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { registerDevice } from "../../src/devices/registration";
+import { MemoryJournal } from "../../src/sync/journal";
+import {
+  cleanupRecoveryOperation,
+  inspectRecoveryJob,
+  restoreRecoveryOperation,
+} from "../../src/sync/recovery";
+import type { RecoveryJob } from "../../src/shared/types";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
+});
+
+async function fixture() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-recovery-"));
+  roots.push(root);
+  const volumeRoot = path.join(root, "device");
+  const deviceRoot = path.join(volumeRoot, "Music");
+  await fs.mkdir(deviceRoot, { recursive: true });
+  const profile = await registerDevice({
+    volumeRoot,
+    musicRelativePath: "Music",
+    label: "Recovery fixture",
+    volumeId: "fixture-volume",
+  });
+  return { volumeRoot, deviceRoot, profile };
+}
+
+function job(
+  jobId: string,
+  profileId: string,
+  operationId: string,
+  relativePath: string,
+): RecoveryJob {
+  return {
+    jobId,
+    profileId,
+    state: "interrupted",
+    createdAtMs: Date.now(),
+    operations: [
+      {
+        jobId,
+        operationId,
+        relativePath,
+        state: "failed",
+        updatedAtMs: Date.now(),
+      },
+    ],
+  };
+}
+
+describe("explicit recovery management", () => {
+  it("inspects and restores only a verified backup", async () => {
+    const { deviceRoot, profile } = await fixture();
+    const relativePath = "Artist/track.mp3";
+    const recoveryRoot = path.join(deviceRoot, ".rocksync-recovery", "job-1");
+    const backup = path.join(recoveryRoot, relativePath);
+    await fs.mkdir(path.dirname(backup), { recursive: true });
+    await fs.writeFile(backup, "verified-old");
+    const expectedSha256 = createHash("sha256").update("verified-old").digest("hex");
+    const journal = new MemoryJournal();
+    await journal.append({
+      jobId: "job-1",
+      operationId: "op-1",
+      relativePath,
+      state: "failed",
+      backupPath: backup,
+      expectedSha256,
+      expectedBytes: 12n,
+      updatedAtMs: Date.now(),
+    });
+    const current = job("job-1", profile.id, "op-1", relativePath);
+    current.operations[0].backupPath = backup;
+    current.operations[0].expectedSha256 = expectedSha256;
+    current.operations[0].expectedBytes = 12n;
+    const detail = await inspectRecoveryJob(current, deviceRoot, recoveryRoot);
+    expect(detail.files[0].backupVerified).toBe(true);
+    expect(detail.files[0].backupBytes).toBe(12n);
+    await restoreRecoveryOperation(
+      {
+        job: current,
+        deviceRoot,
+        recoveryRoot,
+        reserveBytes: 1n,
+        journal,
+      },
+      "op-1",
+    );
+    expect(await fs.readFile(path.join(deviceRoot, relativePath), "utf8")).toBe("verified-old");
+    expect((await journal.list("job-1"))[0].state).toBe("restored");
+  });
+
+  it("refuses to overwrite a destination that differs from the verified backup", async () => {
+    const { deviceRoot, profile } = await fixture();
+    const relativePath = "Artist/track.mp3";
+    const destination = path.join(deviceRoot, relativePath);
+    const recoveryRoot = path.join(deviceRoot, ".rocksync-recovery", "job-2");
+    const backup = path.join(recoveryRoot, relativePath);
+    await fs.mkdir(path.dirname(destination), { recursive: true });
+    await fs.mkdir(path.dirname(backup), { recursive: true });
+    await fs.writeFile(destination, "unrelated-current");
+    await fs.writeFile(backup, "verified-old");
+    const expectedSha256 = createHash("sha256").update("verified-old").digest("hex");
+    const journal = new MemoryJournal();
+    await journal.append({
+      jobId: "job-2",
+      operationId: "op-2",
+      relativePath,
+      state: "failed",
+      backupPath: backup,
+      expectedSha256,
+      updatedAtMs: Date.now(),
+    });
+    await expect(
+      restoreRecoveryOperation(
+        {
+          job: job("job-2", profile.id, "op-2", relativePath),
+          deviceRoot,
+          recoveryRoot,
+          reserveBytes: 1n,
+          journal,
+        },
+        "op-2",
+      ),
+    ).rejects.toThrow("differs");
+    expect(await fs.readFile(destination, "utf8")).toBe("unrelated-current");
+  });
+
+  it("does not clean an ambiguous recovery file", async () => {
+    const { deviceRoot, profile } = await fixture();
+    const relativePath = "Artist/track.mp3";
+    const recoveryRoot = path.join(deviceRoot, ".rocksync-recovery", "job-3");
+    const backup = path.join(recoveryRoot, relativePath);
+    await fs.mkdir(path.dirname(backup), { recursive: true });
+    await fs.writeFile(backup, "tampered");
+    const journal = new MemoryJournal();
+    await journal.append({
+      jobId: "job-3",
+      operationId: "op-3",
+      relativePath,
+      state: "failed",
+      backupPath: backup,
+      expectedSha256: createHash("sha256").update("original").digest("hex"),
+      updatedAtMs: Date.now(),
+    });
+    await expect(
+      cleanupRecoveryOperation(
+        {
+          job: job("job-3", profile.id, "op-3", relativePath),
+          deviceRoot,
+          recoveryRoot,
+          reserveBytes: 1n,
+          journal,
+        },
+        "op-3",
+      ),
+    ).rejects.toThrow("ambiguous");
+    expect(await fs.readFile(backup, "utf8")).toBe("tampered");
+  });
+});

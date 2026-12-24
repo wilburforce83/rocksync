@@ -15,9 +15,11 @@ interface FolderTreeProps {
   rules: SelectionRule[];
   search: string;
   onToggle: (relativePath: string, state: "include" | "exclude", scope: "folder" | "file") => void;
+  sort: "name" | "size";
+  statusFilter: "all" | "selected" | "unselected";
 }
 
-function buildTree(entries: ScanEntry[]): TreeNode[] {
+function buildTree(entries: ScanEntry[], sort: "name" | "size"): TreeNode[] {
   const root: TreeNode = { name: "", relativePath: "", kind: "directory", children: [] };
   const directories = new Map<string, TreeNode>([["", root]]);
   for (const entry of entries) {
@@ -42,15 +44,38 @@ function buildTree(entries: ScanEntry[]): TreeNode[] {
       parent = child;
     });
   }
-  const sort = (nodes: TreeNode[]) => {
+  const calculateDirectoryBytes = (node: TreeNode): bigint => {
+    if (node.kind === "file") return node.entry?.bytes ?? 0n;
+    node.entry = undefined;
+    node.children.forEach((child) => calculateDirectoryBytes(child));
+    const total = node.children.reduce((sum, child) => sum + calculateNodeBytes(child), 0n);
+    node.entry = {
+      relativePath: node.relativePath,
+      kind: "directory",
+      bytes: total,
+      modifiedAtMs: 0,
+      status: "complete",
+    };
+    return total;
+  };
+  const calculateNodeBytes = (node: TreeNode): bigint =>
+    node.kind === "file" ? (node.entry?.bytes ?? 0n) : (node.entry?.bytes ?? 0n);
+  root.children.forEach((node) => calculateDirectoryBytes(node));
+  const sortNodes = (nodes: TreeNode[]) => {
     nodes.sort(
       (a, b) =>
-        Number(b.kind === "directory") - Number(a.kind === "directory") ||
+        (sort === "name"
+          ? Number(b.kind === "directory") - Number(a.kind === "directory")
+          : Number(b.entry?.bytes ?? 0n) > Number(a.entry?.bytes ?? 0n)
+            ? 1
+            : Number(b.entry?.bytes ?? 0n) < Number(a.entry?.bytes ?? 0n)
+              ? -1
+              : Number(b.kind === "directory") - Number(a.kind === "directory")) ||
         a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
     );
-    nodes.forEach((node) => sort(node.children));
+    nodes.forEach((node) => sortNodes(node.children));
   };
-  sort(root.children);
+  sortNodes(root.children);
   return root.children;
 }
 
@@ -61,6 +86,19 @@ function nodeMatches(node: TreeNode, search: string): boolean {
     node.name.toLocaleLowerCase().includes(needle) ||
     node.children.some((child) => nodeMatches(child, search))
   );
+}
+
+function nodeHasFilter(
+  node: TreeNode,
+  rules: SelectionRule[],
+  filter: FolderTreeProps["statusFilter"],
+): boolean {
+  if (filter === "all") return true;
+  if (node.kind === "file") {
+    const selected = isSelected(node.relativePath, rules);
+    return filter === "selected" ? selected : !selected;
+  }
+  return node.children.some((child) => nodeHasFilter(child, rules, filter));
 }
 
 function TreeCheckbox({
@@ -96,13 +134,15 @@ function TreeRow({
   onToggle,
   collapsed,
   onToggleCollapsed,
+  sort,
+  statusFilter,
 }: FolderTreeProps & {
   node: TreeNode;
   depth: number;
   collapsed: Set<string>;
   onToggleCollapsed: (relativePath: string) => void;
 }) {
-  const visible = nodeMatches(node, search);
+  const visible = nodeMatches(node, search) && nodeHasFilter(node, rules, statusFilter);
   if (!visible) return null;
   const state =
     node.kind === "directory"
@@ -179,6 +219,8 @@ function TreeRow({
               depth: depth + 1,
               collapsed,
               onToggleCollapsed,
+              sort,
+              statusFilter,
             }}
           />
         ))}
@@ -194,8 +236,15 @@ function formatCompactBytes(bytes: bigint): string {
   return `${bytes} B`;
 }
 
-export default function FolderTree({ entries, rules, search, onToggle }: FolderTreeProps) {
-  const tree = useMemo(() => buildTree(entries), [entries]);
+export default function FolderTree({
+  entries,
+  rules,
+  search,
+  onToggle,
+  sort,
+  statusFilter,
+}: FolderTreeProps) {
+  const tree = useMemo(() => buildTree(entries, sort), [entries, sort]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const onToggleCollapsed = (relativePath: string) => {
     setCollapsed((current) => {
@@ -213,7 +262,18 @@ export default function FolderTree({ entries, rules, search, onToggle }: FolderT
         tree.map((node) => (
           <TreeRow
             key={node.relativePath}
-            {...{ entries, rules, search, onToggle, node, depth: 0, collapsed, onToggleCollapsed }}
+            {...{
+              entries,
+              rules,
+              search,
+              onToggle,
+              node,
+              depth: 0,
+              collapsed,
+              onToggleCollapsed,
+              sort,
+              statusFilter,
+            }}
           />
         ))
       )}

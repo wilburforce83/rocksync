@@ -11,7 +11,9 @@ const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 const execFileAsync = promisify(execFile);
 
 if (process.platform !== "darwin") {
-  throw new Error("Branding export requires the macOS sips/iconutil tools on this development host.");
+  throw new Error(
+    "Branding export requires the macOS sips/iconutil tools on this development host.",
+  );
 }
 
 await rm(output, { recursive: true, force: true });
@@ -19,13 +21,25 @@ await mkdir(output, { recursive: true });
 const pngs = new Map();
 for (const size of sizes) {
   const target = path.join(output, `rocksync-${size}.png`);
-  await execFileAsync("sips", ["-s", "format", "png", "-z", String(size), String(size), source, "--out", target]);
+  await execFileAsync("sips", [
+    "-s",
+    "format",
+    "png",
+    "-z",
+    String(size),
+    String(size),
+    source,
+    "--out",
+    target,
+  ]);
   const png = await readFile(target);
   pngs.set(size, png);
 }
 await writeFile(path.join(output, "rocksync.png"), pngs.get(1024));
 
-const icoEntries = sizes.filter((size) => size <= 256).map((size) => ({ size, png: pngs.get(size) }));
+const icoEntries = sizes
+  .filter((size) => size <= 256)
+  .map((size) => ({ size, png: pngs.get(size) }));
 const icoHeader = Buffer.alloc(6 + icoEntries.length * 16);
 icoHeader.writeUInt16LE(0, 0);
 icoHeader.writeUInt16LE(1, 2);
@@ -55,7 +69,15 @@ if (process.platform === "darwin") {
     await writeFile(path.join(iconset, `icon_${size}x${size}.png`), pngs.get(size));
     await writeFile(path.join(iconset, `icon_${size}x${size}@2x.png`), pngs.get(size * 2));
   }
-  await execFileAsync("iconutil", ["-c", "icns", iconset, "-o", path.join(output, "rocksync.icns")]);
+  await execFileAsync("iconutil", [
+    "-c",
+    "icns",
+    iconset,
+    "-o",
+    path.join(output, "rocksync.icns"),
+  ]);
   await rm(iconset, { recursive: true, force: true });
 }
-console.log(`Generated ${sizes.length} RockSync PNG icons, ICO and ${process.platform === "darwin" ? "ICNS" : "no ICNS (non-macOS host)"} in ${output}`);
+console.log(
+  `Generated ${sizes.length} RockSync PNG icons, ICO and ${process.platform === "darwin" ? "ICNS" : "no ICNS (non-macOS host)"} in ${output}`,
+);
