@@ -5,7 +5,8 @@ const electronPath = createRequire(import.meta.url)("electron");
 const environment = { ...process.env };
 delete environment.ELECTRON_RUN_AS_NODE;
 
-const child = spawn(electronPath, process.argv.slice(2), {
+const flags = process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : [];
+const child = spawn(electronPath, [...flags, ...process.argv.slice(2)], {
   env: environment,
   stdio: "inherit",
   windowsHide: false,
