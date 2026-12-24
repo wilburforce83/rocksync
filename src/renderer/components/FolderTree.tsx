@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { FolderPresence } from "../folder-presence";
+import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from "react";
 import type { ScanEntry, SelectionRule } from "../../shared/types";
-import { getTriState, isSelected, type TriState } from "../../domain/selection";
+import { isSelected, type TriState } from "../../domain/selection";
 
 interface TreeNode {
   name: string;
@@ -11,6 +12,7 @@ interface TreeNode {
 }
 
 interface FolderTreeProps {
+  presence?: FolderPresence;
   entries: ScanEntry[];
   rules: SelectionRule[];
   search: string;
@@ -27,9 +29,7 @@ function buildTree(entries: ScanEntry[], sort: "name" | "size"): TreeNode[] {
     let parent = root;
     parts.forEach((part, index) => {
       const relativePath = parts.slice(0, index + 1).join("/");
-      let child =
-        directories.get(relativePath) ??
-        parent.children.find((node) => node.relativePath === relativePath);
+      let child = directories.get(relativePath);
       if (!child) {
         child = {
           name: part,
@@ -39,7 +39,7 @@ function buildTree(entries: ScanEntry[], sort: "name" | "size"): TreeNode[] {
           entry: index === parts.length - 1 ? entry : undefined,
         };
         parent.children.push(child);
-        if (child.kind === "directory") directories.set(relativePath, child);
+        directories.set(relativePath, child);
       }
       parent = child;
     });
@@ -61,6 +61,7 @@ function buildTree(entries: ScanEntry[], sort: "name" | "size"): TreeNode[] {
   const calculateNodeBytes = (node: TreeNode): bigint =>
     node.kind === "file" ? (node.entry?.bytes ?? 0n) : (node.entry?.bytes ?? 0n);
   root.children.forEach((node) => calculateDirectoryBytes(node));
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   const sortNodes = (nodes: TreeNode[]) => {
     nodes.sort(
       (a, b) =>
@@ -71,7 +72,7 @@ function buildTree(entries: ScanEntry[], sort: "name" | "size"): TreeNode[] {
             : Number(b.entry?.bytes ?? 0n) < Number(a.entry?.bytes ?? 0n)
               ? -1
               : Number(b.kind === "directory") - Number(a.kind === "directory")) ||
-        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+        collator.compare(a.name, b.name),
     );
     nodes.forEach((node) => sortNodes(node.children));
   };
@@ -133,7 +134,29 @@ function TreeCheckbox({
   );
 }
 
+function FolderBadge({
+  path,
+  presence,
+  state,
+}: {
+  path: string;
+  presence?: FolderPresence;
+  state: TriState;
+}) {
+  const status = useSyncExternalStore(
+    (listener) => presence?.subscribe(path, listener) ?? (() => {}),
+    () => presence?.status(path),
+  );
+  return (
+    <span className="treeStatus" data-presence={status}>
+      {status ?? (state === "mixed" ? "Partial" : state === "checked" ? "Included" : "Excluded")}
+    </span>
+  );
+}
+
 function TreeRow({
+  states,
+  presence,
   node,
   depth,
   entries,
@@ -145,6 +168,7 @@ function TreeRow({
   sort,
   statusFilter,
 }: FolderTreeProps & {
+  states: Map<string, TriState>;
   node: TreeNode;
   depth: number;
   collapsed: Set<string>;
@@ -152,12 +176,7 @@ function TreeRow({
 }) {
   const visible = nodeMatches(node, search) && nodeHasFilter(node, rules, statusFilter);
   if (!visible) return null;
-  const state =
-    node.kind === "directory"
-      ? getTriState(node.relativePath, entries, rules)
-      : isSelected(node.relativePath, rules)
-        ? "checked"
-        : "unchecked";
+  const state = states.get(node.relativePath)!;
   const isFiltered =
     Boolean(search) && !node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const isCollapsed = node.kind === "directory" && collapsed.has(node.relativePath);
@@ -222,9 +241,7 @@ function TreeRow({
           <span className="treeBytes">{formatCompactBytes(node.entry.bytes)}</span>
         )}
         {node.kind === "directory" && (
-          <span className="treeStatus">
-            {state === "mixed" ? "Partial" : state === "checked" ? "Included" : "Excluded"}
-          </span>
+          <FolderBadge path={node.relativePath} presence={presence} state={state} />
         )}
       </div>
       {!isCollapsed &&
@@ -233,6 +250,8 @@ function TreeRow({
             key={child.relativePath}
             {...{
               entries,
+              states,
+              presence,
               rules,
               search,
               onToggle,
@@ -258,6 +277,7 @@ function formatCompactBytes(bytes: bigint): string {
 }
 
 export default function FolderTree({
+  presence,
   entries,
   rules,
   search,
@@ -266,6 +286,29 @@ export default function FolderTree({
   statusFilter,
 }: FolderTreeProps) {
   const tree = useMemo(() => buildTree(entries, sort), [entries, sort]);
+  const states = useMemo(() => {
+    const result = new Map<string, TriState>();
+    function count(node: TreeNode): [number, number] {
+      let total = Number(node.kind === "file");
+      let selected = total && isSelected(node.relativePath, rules) ? 1 : 0;
+      for (const child of node.children) {
+        const [files, checked] = count(child);
+        total += files;
+        selected += checked;
+      }
+      result.set(
+        node.relativePath,
+        selected && selected < total
+          ? "mixed"
+          : selected || (!total && isSelected(node.relativePath, rules))
+            ? "checked"
+            : "unchecked",
+      );
+      return [total, selected];
+    }
+    tree.forEach(count);
+    return result;
+  }, [tree, rules]);
   const allDirectoryPaths = useMemo(() => directoryPaths(tree), [tree]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(allDirectoryPaths));
   useEffect(() => {
@@ -289,6 +332,8 @@ export default function FolderTree({
             key={node.relativePath}
             {...{
               entries,
+              states,
+              presence,
               rules,
               search,
               onToggle,

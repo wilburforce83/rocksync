@@ -255,6 +255,14 @@
   min-width: 65px;
   text-align: right;
 }
+.treeStatus[data-presence] {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--success);
+}
+.treeStatus[data-presence="Partially on device"] {
+  color: var(--error);
+}
 .capacityStrip {
   padding: 10px 18px 8px;
   border-top: 1px solid var(--border-strong);

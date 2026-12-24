@@ -33,19 +33,34 @@ export class TransferMeter {
     if (time - this.samples.at(-1)!.time >= 1000) this.samples.push({ time, bytes: this.verified });
   }
 
-  report(operation: PlanOperation, phase: SyncProgress["phase"], bytes = 0n) {
+  private pending: NonNullable<SyncProgress["changes"]> = [];
+  private lastCommit?: SyncProgress;
+
+  flush() {
+    if (this.lastCommit && this.pending.length) this.publish(this.lastCommit);
+  }
+
+  report(operation: PlanOperation, phase: SyncProgress["phase"], bytes = 0n, sha256?: string) {
     const elapsedMs = this.now() - this.start;
     if (phase === "committed") {
       this.completed++;
+      if (operation.direction === "outbound" || operation.action === "remove")
+        this.pending.push({
+          relativePath: operation.relativePath,
+          bytes,
+          sha256,
+          removed: operation.action === "remove",
+        });
       if (operation.direction !== "device") {
         this.verified += bytes;
         this.sample(elapsedMs);
       }
     }
-    if (elapsedMs - this.lastSent < 500 && this.completed !== this.totals.count) return;
-    this.lastSent = elapsedMs;
+    const throttled = elapsedMs - this.lastSent < 500 && this.completed !== this.totals.count;
+    if (throttled && phase !== "committed") return;
     const progress: SyncProgress = {
       planId: this.plan.id,
+      profileId: this.plan.profileId,
       completed: this.completed,
       total: this.totals.count,
       relativePath: operation.relativePath,
@@ -58,6 +73,16 @@ export class TransferMeter {
       averageBps: this.averageBps,
       recentBps: this.recentBps,
     };
+    if (phase === "committed") this.lastCommit = progress;
+    if (!throttled) this.publish(progress);
+  }
+
+  private publish(progress: SyncProgress) {
+    this.lastSent = progress.elapsedMs;
+    if (this.pending.length) {
+      progress.changes = this.pending;
+      this.pending = [];
+    }
     try {
       this.send(progress);
     } catch {

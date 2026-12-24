@@ -87,6 +87,9 @@ async function run() {
   assert.equal(await evaluate("document.documentElement.dataset.theme"), "dark");
   assert.doesNotMatch(await body(), /Read-only image/);
   await click("button.volumeRow", "Synthetic Clip Zip");
+  await waitFor(
+    "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
+  );
   await click(".statusBar button", "Resolve sync issue");
   await waitFor("document.querySelector('.recoveryOperation')");
   await click(".recoveryHint button", "Show technical details");
@@ -120,6 +123,7 @@ async function run() {
   await click(".statusBar .syncButton");
   await click(".syncSummaryPanel .syncButton");
   await visible(".transferStrip progress");
+  await waitFor("document.querySelector('.libraryPane .treeStatus')?.textContent === 'On device'");
   assert.match(await body(), /Verifying copy/);
   assert.match(await body(), /Recent 1.00 MB\/s/);
   assert.match(await body(), /Average 2.00 MB\/s/);

@@ -235,8 +235,8 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
   activeProfiles.add(plan.profileId);
   let completedOperations = 0;
   let verifiedBytes = 0n;
+  const meter = context.onTransfer && new TransferMeter(plan, context.onTransfer);
   try {
-    const meter = context.onTransfer && new TransferMeter(plan, context.onTransfer);
     const total = plan.operations.filter((op) => !op.requiresApproval || op.approved).length;
     for (const operation of plan.operations) {
       if (context.signal?.aborted)
@@ -268,7 +268,7 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
         });
         if (operation.direction !== "device") verifiedBytes += result.bytes;
         completedOperations += 1;
-        meter?.report(operation, "committed", result.bytes);
+        meter?.report(operation, "committed", result.bytes, result.sha256);
       } catch (error) {
         const cancelled = error instanceof Error && error.message === "Sync cancelled.";
         await context.journal.update(plan.id, operation.id, {
@@ -285,6 +285,7 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
     }
     return { state: "completed", completedOperations, verifiedBytes };
   } finally {
+    meter?.flush();
     activeProfiles.delete(plan.profileId);
   }
 }

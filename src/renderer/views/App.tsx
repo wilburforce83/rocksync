@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { FolderPresence } from "../folder-presence";
 import FolderTree from "../components/FolderTree";
 import DevicePane from "../components/DevicePane";
 import CapacityStrip from "../components/CapacityStrip";
@@ -59,6 +60,7 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
   const [showReadOnlyVolumes, setShowReadOnlyVolumes] = useState(false);
+  const deviceRequest = useRef(0);
   const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
   const [deviceSearch, setDeviceSearch] = useState("");
   const [librarySort, setLibrarySort] = useState<"name" | "size">("name");
@@ -272,6 +274,25 @@ export default function App() {
     }
   }
 
+  const displayedProfile = profileForSelectedVolume()?.id;
+  const presence = useMemo(
+    () =>
+      displayedProfile && snapshot.scan?.complete && deviceScan?.complete
+        ? new FolderPresence(snapshot.scan, deviceScan)
+        : undefined,
+    [displayedProfile, snapshot.scan, deviceScan],
+  );
+  useEffect(
+    () =>
+      transfer.subscribe(() => {
+        const progress = transfer.read();
+        if (progress?.changes && progress.profileId === displayedProfile)
+          presence?.apply(progress.changes);
+        if (!progress && presence) setDeviceScan(presence.snapshot());
+      }),
+    [presence, displayedProfile, transfer],
+  );
+
   useEffect(
     () =>
       window.rocksync.onSyncProgress((progress) => {
@@ -332,6 +353,10 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (!selectedVolume) {
+      setDeviceScan(undefined);
+      return;
+    }
     if (selectedVolume && !visibleVolumes.some((volume) => volume.id === selectedVolume.id)) {
       setSelectedVolume(undefined);
       setDeviceScan(undefined);
@@ -505,6 +530,7 @@ export default function App() {
   }
 
   async function selectVolume(volume: MountedVolume) {
+    const request = ++deviceRequest.current;
     setPlan(undefined);
     setSelectedVolume(volume);
     const profile = snapshot.deviceProfiles.find((item) => item.volumeId === volume.volumeIdentity);
@@ -517,12 +543,15 @@ export default function App() {
       }));
       return;
     }
-    setDeviceScan(snapshot.cachedDeviceScans[profile.id]);
+    setDeviceScan(undefined);
     try {
       const rules = await window.rocksync.getSelectionRules(profile.id);
+      if (request !== deviceRequest.current) return;
       setSnapshot((current) => ({ ...current, activeProfileId: profile.id, rules }));
-      setDeviceScan(await window.rocksync.scanDevice(profile.id, volume.id));
+      const scan = await window.rocksync.scanDevice(profile.id, volume.id);
+      if (request === deviceRequest.current) setDeviceScan(scan);
     } catch {
+      if (request !== deviceRequest.current) return;
       setDeviceScan(undefined);
       setMessage("Unable to load this device profile's selection rules.");
     }
@@ -933,6 +962,7 @@ export default function App() {
           </div>
           {snapshot.scan ? (
             <FolderTree
+              presence={presence}
               entries={snapshot.scan.entries}
               rules={snapshot.rules}
               search={search}

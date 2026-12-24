@@ -177,7 +177,16 @@ export interface ExecutionReport {
 
 export type CopyPhase = "staging" | "checking-stage" | "writing" | "checking-file" | "backup";
 
+export interface DeviceChange {
+  relativePath: string;
+  bytes: bigint;
+  sha256?: string;
+  removed: boolean;
+}
+
 export interface SyncProgress {
+  profileId?: string;
+  changes?: DeviceChange[];
   planId: string;
   completed: number;
   total: number;

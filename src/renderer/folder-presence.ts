@@ -1,0 +1,132 @@
+import type { DeviceChange, FileEvidence, ScanResult } from "../shared/types";
+
+const key = (path: string) => path.normalize("NFC").toLowerCase();
+function parents(path: string, visit: (parent: string) => void) {
+  for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1))
+    visit(path.slice(0, end));
+}
+
+// Display only. Never use a scan match to authorise or skip a transfer.
+export class FolderPresence {
+  private readonly wanted = new Map<string, FileEvidence | null>();
+  private readonly present = new Map<string, FileEvidence | null>();
+  private readonly folders = new Map<string, { total: number; matches: number; exists: boolean }>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  private readonly changes = new Map<string, DeviceChange>();
+
+  constructor(
+    library: ScanResult,
+    private readonly device: ScanResult,
+  ) {
+    for (const entry of library.entries) {
+      if (entry.kind !== "file") continue;
+      const path = key(entry.relativePath);
+      this.wanted.set(path, this.wanted.has(path) ? null : entry);
+      parents(path, (parent) => {
+        const counts = this.folders.get(parent) ?? { total: 0, matches: 0, exists: false };
+        counts.total++;
+        this.folders.set(parent, counts);
+      });
+    }
+    for (const entry of device.entries) {
+      const path = key(entry.relativePath);
+      if (entry.kind === "directory") {
+        const folder = this.folders.get(path);
+        if (folder) folder.exists = true;
+      } else if (this.wanted.has(path)) {
+        this.present.set(path, this.present.has(path) ? null : entry);
+      }
+      parents(path, (parent) => {
+        const folder = this.folders.get(parent);
+        if (folder) folder.exists = true;
+      });
+    }
+    for (const [path, entry] of this.present)
+      if (this.matches(path, entry)) parents(path, (parent) => this.folders.get(parent)!.matches++);
+  }
+
+  private matches(path: string, actual?: FileEvidence | null) {
+    const expected = this.wanted.get(path);
+    return Boolean(
+      expected &&
+      actual &&
+      expected.status === "complete" &&
+      actual.status === "complete" &&
+      expected.bytes === actual.bytes &&
+      (!expected.sha256 || !actual.sha256 || expected.sha256 === actual.sha256),
+    );
+  }
+
+  status(relativePath: string) {
+    const folder = this.folders.get(key(relativePath));
+    if (!folder?.exists) return undefined;
+    return folder.matches === folder.total ? "On device" : "Partially on device";
+  }
+
+  subscribe(relativePath: string, listener: () => void) {
+    const path = key(relativePath);
+    const set = this.listeners.get(path) ?? new Set();
+    set.add(listener);
+    this.listeners.set(path, set);
+    return () => {
+      set.delete(listener);
+      if (!set.size) this.listeners.delete(path);
+    };
+  }
+
+  apply(batch: DeviceChange[]) {
+    const changed = new Set<string>();
+    for (const item of batch) {
+      const path = key(item.relativePath);
+      this.changes.set(path, item);
+      if (!this.wanted.has(path)) continue;
+      const before = this.matches(path, this.present.get(path));
+      const entry: FileEvidence | undefined = item.removed
+        ? undefined
+        : {
+            kind: "file",
+            status: "complete",
+            modifiedAtMs: 0,
+            bytes: item.bytes,
+            relativePath: item.relativePath,
+            sha256: item.sha256,
+          };
+      if (entry) this.present.set(path, entry);
+      else this.present.delete(path);
+      const delta = Number(this.matches(path, entry)) - Number(before);
+      parents(path, (parent) => {
+        const folder = this.folders.get(parent)!;
+        folder.matches += delta;
+        if (entry) folder.exists = true;
+        changed.add(parent);
+      });
+    }
+    for (const parent of changed) this.listeners.get(parent)?.forEach((listener) => listener());
+  }
+
+  // Refresh the right pane once at a session boundary without touching the player.
+  snapshot(): ScanResult {
+    if (!this.changes.size) return this.device;
+    const entries = this.device.entries.filter(
+      (entry) => entry.kind !== "file" || !this.changes.has(key(entry.relativePath)),
+    );
+    for (const item of this.changes.values()) {
+      if (!item.removed)
+        entries.push({
+          kind: "file",
+          status: "complete",
+          relativePath: item.relativePath,
+          bytes: item.bytes,
+          sha256: item.sha256,
+          modifiedAtMs: 0,
+        });
+    }
+    const files = entries.filter((entry) => entry.kind === "file");
+    return {
+      ...this.device,
+      entries,
+      fileCount: files.length,
+      totalBytes: files.reduce((sum, file) => sum + file.bytes, 0n),
+    };
+  }
+}

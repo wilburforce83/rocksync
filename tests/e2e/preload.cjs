@@ -223,6 +223,8 @@ contextBridge.exposeInMainWorld("rocksync", {
     const finished = new Promise((resolve) => ipcRenderer.once("fixture:finish", () => resolve()));
     reportProgress({
       planId: plan.id,
+      profileId: profile.id,
+      changes: [{ relativePath: scan.entries[1].relativePath, bytes: 1024n, removed: false }],
       completed: 1,
       total: 2,
       relativePath: "Album/".repeat(90) + "second.mp3",
