@@ -1,20 +1,29 @@
-import type { DeviceProfile, MountedVolume } from "../../shared/types";
+import type { DeviceProfile, MountedVolume, ScanResult } from "../../shared/types";
 import { formatBytes } from "../../domain/capacity";
+import DeviceTree from "./DeviceTree";
 
 interface DevicePaneProps {
   volumes: MountedVolume[];
   selectedId?: string;
   profiles: DeviceProfile[];
+  selectedProfile?: DeviceProfile;
+  scan?: ScanResult;
+  search: string;
   onSelect: (volume: MountedVolume) => void;
   onRegister: () => void;
+  onSetAutoSync: (enabled: boolean) => void;
 }
 
 export default function DevicePane({
   volumes,
   selectedId,
   profiles,
+  selectedProfile,
+  scan,
+  search,
   onSelect,
   onRegister,
+  onSetAutoSync,
 }: DevicePaneProps) {
   return (
     <div className="devicePane">
@@ -82,6 +91,23 @@ export default function DevicePane({
             </button>
           )}
       </div>
+      {selectedProfile && (
+        <label className="autoSyncSetting">
+          <input
+            type="checkbox"
+            checked={selectedProfile.autoSyncEnabled}
+            onChange={(event) => onSetAutoSync(event.target.checked)}
+          />
+          <span>
+            <strong>Automatically add new selections</strong>
+            <small>
+              Only fresh, vacant outbound additions are allowed; imports and removals still need
+              review.
+            </small>
+          </span>
+        </label>
+      )}
+      {scan && <DeviceTree entries={scan.entries} search={search} />}
     </div>
   );
 }

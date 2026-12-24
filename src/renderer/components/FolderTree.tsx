@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ScanEntry, SelectionRule } from "../../shared/types";
 import { getTriState, isSelected, type TriState } from "../../domain/selection";
 
@@ -94,7 +94,14 @@ function TreeRow({
   rules,
   search,
   onToggle,
-}: FolderTreeProps & { node: TreeNode; depth: number }) {
+  collapsed,
+  onToggleCollapsed,
+}: FolderTreeProps & {
+  node: TreeNode;
+  depth: number;
+  collapsed: Set<string>;
+  onToggleCollapsed: (relativePath: string) => void;
+}) {
   const visible = nodeMatches(node, search);
   if (!visible) return null;
   const state =
@@ -105,16 +112,36 @@ function TreeRow({
         : "unchecked";
   const isFiltered =
     Boolean(search) && !node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase());
+  const isCollapsed = node.kind === "directory" && collapsed.has(node.relativePath);
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      onToggle(
+        node.relativePath,
+        state === "checked" ? "exclude" : "include",
+        node.kind === "directory" ? "folder" : "file",
+      );
+    } else if (node.kind === "directory" && event.key === "ArrowRight" && isCollapsed) {
+      event.preventDefault();
+      onToggleCollapsed(node.relativePath);
+    } else if (node.kind === "directory" && event.key === "ArrowLeft" && !isCollapsed) {
+      event.preventDefault();
+      onToggleCollapsed(node.relativePath);
+    }
+  }
   return (
     <>
       <div
         className={`treeRow ${isFiltered ? "treeRow--context" : ""}`}
         role="treeitem"
         aria-level={depth + 1}
+        aria-expanded={node.kind === "directory" ? !isCollapsed : undefined}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
       >
         <span className="treeIndent" style={{ width: `${depth * 18}px` }} aria-hidden="true" />
         <span className="treeGlyph" aria-hidden="true">
-          {node.kind === "directory" ? "▸" : "·"}
+          {node.kind === "directory" ? (isCollapsed ? "▸" : "▾") : "·"}
         </span>
         <TreeCheckbox
           state={state}
@@ -139,12 +166,22 @@ function TreeRow({
           </span>
         )}
       </div>
-      {node.children.map((child) => (
-        <TreeRow
-          key={child.relativePath}
-          {...{ entries, rules, search, onToggle, node: child, depth: depth + 1 }}
-        />
-      ))}
+      {!isCollapsed &&
+        node.children.map((child) => (
+          <TreeRow
+            key={child.relativePath}
+            {...{
+              entries,
+              rules,
+              search,
+              onToggle,
+              node: child,
+              depth: depth + 1,
+              collapsed,
+              onToggleCollapsed,
+            }}
+          />
+        ))}
     </>
   );
 }
@@ -159,6 +196,15 @@ function formatCompactBytes(bytes: bigint): string {
 
 export default function FolderTree({ entries, rules, search, onToggle }: FolderTreeProps) {
   const tree = useMemo(() => buildTree(entries), [entries]);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const onToggleCollapsed = (relativePath: string) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(relativePath)) next.delete(relativePath);
+      else next.add(relativePath);
+      return next;
+    });
+  };
   return (
     <div className="folderTree" role="tree" aria-label="Master library folders">
       {tree.length === 0 ? (
@@ -167,7 +213,7 @@ export default function FolderTree({ entries, rules, search, onToggle }: FolderT
         tree.map((node) => (
           <TreeRow
             key={node.relativePath}
-            {...{ entries, rules, search, onToggle, node, depth: 0 }}
+            {...{ entries, rules, search, onToggle, node, depth: 0, collapsed, onToggleCollapsed }}
           />
         ))
       )}

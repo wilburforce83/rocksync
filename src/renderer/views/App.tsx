@@ -4,7 +4,13 @@ import DevicePane from "../components/DevicePane";
 import CapacityStrip from "../components/CapacityStrip";
 import { selectedBytes, toggleRule } from "../../domain/selection";
 import { formatBytes } from "../../domain/capacity";
-import type { AppSnapshot, MountedVolume, SelectionRule, SyncPlan } from "../../shared/types";
+import type {
+  AppSnapshot,
+  MountedVolume,
+  SelectionRule,
+  SyncPlan,
+  SyncProgress,
+} from "../../shared/types";
 
 const EMPTY_SNAPSHOT: AppSnapshot = {
   rules: [],
@@ -12,25 +18,33 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   deviceProfiles: [],
   activeProfileId: "development-device",
   writePolicy: "review-required",
+  recoveryJobs: [],
 };
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [search, setSearch] = useState("");
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
+  const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
+  const [deviceSearch, setDeviceSearch] = useState("");
   const [message, setMessage] = useState("Ready. No library has been selected.");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<SyncPlan>();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewedOperationIds, setReviewedOperationIds] = useState<Set<string>>(new Set());
+  const [progress, setProgress] = useState<SyncProgress>();
 
   useEffect(() => {
     void window.rocksync
       .getSnapshot()
       .then((next) => {
         setSnapshot(next);
-        if (next.scan)
+        if (next.recoveryJobs.length > 0) {
+          setMessage(
+            `${next.recoveryJobs.length} previous sync job${next.recoveryJobs.length === 1 ? "" : "s"} need recovery review before another sync.`,
+          );
+        } else if (next.scan)
           setMessage(
             `Last scan: ${next.scan.fileCount} tracks, ${formatBytes(next.scan.totalBytes)}.`,
           );
@@ -43,8 +57,14 @@ export default function App() {
     const apply = () => setTheme(media.matches ? "dark" : "light");
     apply();
     media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
+    const volumeTimer = window.setInterval(() => void refreshVolumes(), 5000);
+    return () => {
+      media.removeEventListener("change", apply);
+      window.clearInterval(volumeTimer);
+    };
   }, []);
+
+  useEffect(() => window.rocksync.onSyncProgress(setProgress), []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -164,12 +184,38 @@ export default function App() {
   async function selectVolume(volume: MountedVolume) {
     setSelectedVolume(volume);
     const profile = snapshot.deviceProfiles.find((item) => item.volumeId === volume.volumeIdentity);
-    if (!profile) return;
+    if (!profile) {
+      setDeviceScan(undefined);
+      return;
+    }
     try {
       const rules = await window.rocksync.getSelectionRules(profile.id);
       setSnapshot((current) => ({ ...current, activeProfileId: profile.id, rules }));
+      setDeviceScan(await window.rocksync.scanDevice(profile.id, volume.id));
     } catch {
+      setDeviceScan(undefined);
       setMessage("Unable to load this device profile's selection rules.");
+    }
+  }
+
+  async function setAutoSync(enabled: boolean) {
+    const profile = profileForSelectedVolume();
+    if (!profile) return;
+    try {
+      const updated = await window.rocksync.setAutoSync(profile.id, enabled);
+      setSnapshot((current) => ({
+        ...current,
+        deviceProfiles: current.deviceProfiles.map((item) =>
+          item.id === updated.id ? updated : item,
+        ),
+      }));
+      setMessage(
+        enabled
+          ? "Safe automatic additions enabled for this device."
+          : "Automatic additions paused for this device.",
+      );
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Unable to change automatic sync.");
     }
   }
 
@@ -228,6 +274,13 @@ export default function App() {
   async function executeApprovedPlan() {
     if (!plan || plan.blocked || !plan.operations.some((operation) => operation.approved)) return;
     setBusy(true);
+    setProgress({
+      planId: plan.id,
+      completed: 0,
+      total: plan.operations.length,
+      relativePath: "",
+      bytes: 0n,
+    });
     try {
       const result = await window.rocksync.executePlan(plan.id);
       setMessage(
@@ -243,6 +296,17 @@ export default function App() {
       setMessage(error instanceof Error ? error.message : "Synchronisation could not start.");
     } finally {
       setBusy(false);
+      setProgress(undefined);
+    }
+  }
+
+  async function cancelSync() {
+    if (!progress) return;
+    try {
+      await window.rocksync.cancelPlan(progress.planId);
+      setMessage("Cancellation requested; the current file will stop at the next safe boundary.");
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Unable to cancel synchronisation.");
     }
   }
 
@@ -352,7 +416,12 @@ export default function App() {
           <div className="paneTools">
             <label className="searchField">
               <span aria-hidden="true">⌕</span>
-              <input placeholder="Search devices…" aria-label="Search devices" disabled />
+              <input
+                value={deviceSearch}
+                onChange={(event) => setDeviceSearch(event.target.value)}
+                placeholder="Search device files…"
+                aria-label="Search device files"
+              />
             </label>
             <button type="button" className="sortButton" onClick={() => void refreshVolumes()}>
               Refresh
@@ -362,8 +431,12 @@ export default function App() {
             volumes={snapshot.volumes}
             selectedId={selectedVolume?.id}
             profiles={snapshot.deviceProfiles}
+            selectedProfile={profileForSelectedVolume()}
+            scan={deviceScan}
+            search={deviceSearch}
             onSelect={(volume) => void selectVolume(volume)}
             onRegister={() => void registerSelectedDevice()}
+            onSetAutoSync={(enabled) => void setAutoSync(enabled)}
           />
         </section>
       </section>
@@ -371,7 +444,17 @@ export default function App() {
       <CapacityStrip selectedBytes={selected} volume={selectedVolume} />
       <footer className="statusBar">
         <span className="statusDot" aria-hidden="true" /> <span>{message}</span>
+        {progress && (
+          <span className="statusProgress">
+            {progress.completed}/{progress.total} · {progress.relativePath || "preparing"}
+          </span>
+        )}
         <span className="statusPolicy">Writes require a reviewed, approved plan</span>
+        {progress && (
+          <button type="button" onClick={() => void cancelSync()}>
+            Cancel
+          </button>
+        )}
         <button
           type="button"
           className="reviewButton"

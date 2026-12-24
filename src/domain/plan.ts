@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CapacityResult, PlanOperation, SyncPlan } from "../shared/types";
+import type { CapacityResult, FileEvidence, PlanOperation, SyncPlan } from "../shared/types";
 
 export interface PlanInput {
   id: string;
@@ -12,6 +12,20 @@ export interface PlanInput {
   blocked: boolean;
   blockReasons: string[];
   capacity?: CapacityResult;
+  libraryEvidenceHash?: string;
+  deviceEvidenceHash?: string;
+}
+
+export function hashEvidence(files: ReadonlyMap<string, FileEvidence>): string {
+  const hash = createHash("sha256");
+  for (const [relativePath, evidence] of [...files.entries()].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
+    hash.update(
+      `${relativePath}\0${evidence.bytes.toString()}\0${evidence.modifiedAtMs}\0${evidence.status}\0${evidence.sha256 ?? ""}\n`,
+    );
+  }
+  return hash.digest("hex");
 }
 
 function stablePlanPayload(input: PlanInput): string {
@@ -36,6 +50,8 @@ function stablePlanPayload(input: PlanInput): string {
       fits: input.capacity.fits,
       reason: input.capacity.reason,
     },
+    libraryEvidenceHash: input.libraryEvidenceHash,
+    deviceEvidenceHash: input.deviceEvidenceHash,
   });
 }
 
@@ -53,6 +69,8 @@ export function createImmutablePlan(input: PlanInput): SyncPlan {
     blocked: input.blocked,
     blockReasons: [...input.blockReasons],
     capacity: input.capacity && { ...input.capacity },
+    libraryEvidenceHash: input.libraryEvidenceHash,
+    deviceEvidenceHash: input.deviceEvidenceHash,
     immutableHash: createHash("sha256").update(payload).digest("hex"),
   };
 }
@@ -90,6 +108,8 @@ export function verifyPlanHash(plan: SyncPlan): boolean {
     blocked: plan.blocked,
     blockReasons: plan.blockReasons,
     capacity: plan.capacity,
+    libraryEvidenceHash: plan.libraryEvidenceHash,
+    deviceEvidenceHash: plan.deviceEvidenceHash,
   });
   return rebuilt.immutableHash === plan.immutableHash;
 }

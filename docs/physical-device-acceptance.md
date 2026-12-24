@@ -1,0 +1,37 @@
+# Physical-device acceptance procedure
+
+This procedure is a gate for the owner's explicit approval. It must not be run against a real RockSync library or either named player until the owner authorises that exact trial. Use a spare card or backed-up device storage wherever possible.
+
+## Preconditions
+
+1. Record OS version, RockSync commit, Electron package version, device model, Rockbox/community-port build, filesystem, capacity and whether storage is internal or microSD.
+2. Create and verify a byte-level backup of the complete device volume, including `.rockbox` and hidden/system files. Record the backup location outside the device.
+3. Create a synthetic test library in a temporary directory containing small generated FLAC/MP3/OGG/WAV files, artwork and a `.cue` file. Do not use album art, personal filenames or real music.
+4. Confirm the device volume is writable, mounted as ordinary storage and not the computer's system volume. Do not grant administrator/root privileges.
+5. Record pre-test hashes and directory listings for `.rockbox`, boot/config/theme/database files and unrelated fixture content. RockSync must never select those paths.
+
+## Test sequence
+
+1. Launch RockSync offline. Select the synthetic library and confirm scan counts, hierarchy and byte totals without source changes.
+2. Enumerate volumes. Confirm the intended volume label, mount path, read/write state, capacity and advisory Rockbox indicator. Confirm other system volumes are not offered.
+3. Register only the chosen `Music/` directory. Confirm the marker is created there and nowhere else; verify the profile label and volume identity are persisted.
+4. Select two folders and review the plan. Confirm all additions show direction, relative path, reason, bytes and explicit approval. Confirm protected content is absent.
+5. Execute the approved additions. Verify destination hashes and timestamps where supported; confirm the master library is byte-identical. Run a second review and confirm zero transfer operations.
+6. Add a generated child file under an included folder. Confirm it is proposed as a new addition. With automatic additions disabled, confirm it is not copied before approval.
+7. Enable automatic additions for this removable profile, reconnect/remount, and confirm only the vacant addition is executed. Confirm imports, updates, adoption and removals still require review.
+8. Place a generated unmanaged file on the device. Confirm it is retained and no import occurs without current-plan approval. Approve an import and verify the source remains on the device and the copy is under `Incoming/device-<name>/`.
+9. Modify one managed file only on the device and another only in the library. Confirm conflict status and no overwrite. Modify the library while the device remains at the baseline and confirm an explicitly approved update plus recovery backup.
+10. Deselect a managed file, approve removal and verify the master remains unchanged. Confirm a verified recovery copy is present and `.rockbox` remains byte-identical.
+11. Fill the device fixture close to its reserve. Confirm capacity and rollback peak block the plan. Reduce free space during an approved fixture run and confirm execution stops without false success.
+12. Deliberately unplug during a generated transfer. Confirm the job stops, no operation after the detach is claimed complete, temporary files are limited to RockSync-owned names and the journal reports interruption/failure.
+13. Mount a different volume at the same path. Confirm marker/volume identity mismatch blocks execution. Restore the original volume and verify a fresh plan is required.
+14. Repeat the small sync on FAT32 and exFAT sacrificial media. Record filename, Unicode/case collision, reserved-name, timestamp and free-space outcomes. Do not infer support from a synthetic POSIX directory.
+15. After each test, compare protected and unrelated pre/post hashes. Use the operating system's eject action; RockSync must not claim safe eject unless a tested adapter is added.
+
+## Stop conditions
+
+Stop immediately and restore from backup if any protected file changes, the master library changes unexpectedly, a write occurs outside the authorised music directory, a different marker is accepted, or the app reports completion without a verified journal commit. Record the exact operation and do not retry on physical media until the fixture regression is added.
+
+## Current evidence status
+
+The procedure has not been run against a Sansa Clip Zip, Innioasis Y1, FAT32 media or exFAT media. Those combinations remain unverified and must not be advertised as supported.

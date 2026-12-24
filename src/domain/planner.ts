@@ -29,6 +29,10 @@ export interface PlanResult {
   blockReasons: string[];
 }
 
+function collisionKey(relativePath: string): string {
+  return relativePath.normalize("NFC").toLowerCase();
+}
+
 export function buildPlan(input: PlannerInput): PlanResult {
   const paths = new Set([
     ...input.library.keys(),
@@ -38,6 +42,29 @@ export function buildPlan(input: PlannerInput): PlanResult {
   const comparisons: ComparisonResult[] = [];
   const operations: PlanOperation[] = [];
   const blockReasons: string[] = [];
+  const collisionGroups = new Map<string, string[]>();
+  for (const relativePath of input.library.keys()) {
+    const key = collisionKey(relativePath);
+    collisionGroups.set(key, [...(collisionGroups.get(key) ?? []), relativePath]);
+  }
+  for (const relativePath of input.device.keys()) {
+    const key = collisionKey(relativePath);
+    if (!collisionGroups.get(key)?.includes(relativePath))
+      collisionGroups.set(key, [...(collisionGroups.get(key) ?? []), relativePath]);
+  }
+  for (const relativePath of input.baseline.keys()) {
+    const key = collisionKey(relativePath);
+    if (!collisionGroups.get(key)?.includes(relativePath))
+      collisionGroups.set(key, [...(collisionGroups.get(key) ?? []), relativePath]);
+  }
+  for (const relativePaths of collisionGroups.values()) {
+    const uniquePaths = [...new Set(relativePaths)];
+    if (uniquePaths.length > 1) {
+      blockReasons.push(
+        `Potential case or Unicode filename collision: ${uniquePaths.sort().join(", ")}.`,
+      );
+    }
+  }
   for (const relativePath of [...paths].sort()) {
     const selected = isSelected(relativePath, input.rules);
     const comparison = comparePath(relativePath, {

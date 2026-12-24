@@ -37,13 +37,14 @@ Gate: fixture integration tests pass for the implemented normative rows before a
 
 ## M3 — recovery and device integration
 
-Status: planned.
+Status: implementation complete locally; cross-platform and physical evidence pending.
 
-- Remount/detach identity checks, cancellation and app-owned recovery: `DEV-02`, `DEV-03`, `SYNC-06`.
-- Safe-add-only auto-sync opt-in: `SYNC-07`.
-- Native packaging and OS-specific tests: `CI-01`, `REL-01`.
+- Remount/detach identity checks, cancellation and app-owned recovery journal: `DEV-02`, `DEV-03`, `SYNC-06`.
+- Safe-add-only auto-sync opt-in and polling: `SYNC-07`.
+- Device-content tree, keyboard tree actions and progress/cancel status: `UI-01`.
+- Native packaging matrix workflow: `CI-01`, `REL-01`.
 
-Gate: physical tests require owner approval, backed-up sacrificial media and an explicit recorded matrix result.
+Gate: GitHub Actions must pass on all three OS families; physical tests require owner approval, backed-up sacrificial media and an explicit recorded matrix result.
 
 ## M4/M5 — release gates
 

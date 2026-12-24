@@ -78,4 +78,22 @@ describe("sync comparison contract", () => {
     expect(result.comparisons[0].status).toBe("device-only");
     expect(result.operations).toHaveLength(0);
   });
+
+  it("blocks case and Unicode-equivalent path collisions", () => {
+    const result = buildPlan({
+      library: new Map([
+        ["Artist/Track.mp3", file("Artist/Track.mp3", "library")],
+        ["Artist/Caf\u00e9.mp3", file("Artist/Caf\u00e9.mp3", "cafe")],
+      ]),
+      device: new Map([
+        ["artist/track.mp3", file("artist/track.mp3", "device")],
+        ["Artist/Cafe\u0301.mp3", file("Artist/Cafe\u0301.mp3", "device-cafe")],
+      ]),
+      baseline: new Map(),
+      managed: new Set(),
+      rules: [],
+    });
+    expect(result.blocked).toBe(true);
+    expect(result.blockReasons.some((reason) => reason.includes("case or Unicode"))).toBe(true);
+  });
 });

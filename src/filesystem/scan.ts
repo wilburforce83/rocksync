@@ -9,6 +9,7 @@ import type {
   ScanRootKind,
 } from "../shared/types";
 import { isAllowedMusicFile, isProtectedComponent, validateRelativePath } from "./path-guard";
+import { openRegularFile } from "./open";
 
 export interface ScanOptions {
   rootKind: ScanRootKind;
@@ -96,6 +97,13 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
       if (!options.includeAllFiles && !isAllowedMusicFile(childRelative)) continue;
       try {
         const stat = await fs.lstat(childAbsolute);
+        if (stat.isSymbolicLink() || !stat.isFile()) {
+          errors.push({
+            relativePath: childRelative,
+            message: "The file changed into a link or special file.",
+          });
+          continue;
+        }
         const file: FileEvidence = {
           relativePath: childRelative,
           kind: "file",
@@ -132,7 +140,7 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
 
 export async function sha256File(filePath: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  const handle = await fs.open(filePath, "r");
+  const handle = await openRegularFile(filePath);
   try {
     const buffer = Buffer.allocUnsafe(1024 * 1024);
     let position = 0;

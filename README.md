@@ -8,7 +8,7 @@ The application is deliberately file-first: the master library remains authorita
 
 ## Development status
 
-This repository has completed the M0–M2 development milestones. The current build has a functional Electron shell, read-only library scanning, mounted-volume discovery, persistent device profiles and selection rules, a bespoke two-pane workbench, immutable plans and a guarded execution engine with verified copies, journal state and recovery backups. M3 remains focused on remount/recovery integration, packaging and broader platform validation.
+This repository has completed the core M0–M3 implementation work. The current build has a functional Electron shell, read-only library/device scanning, persistent device profiles and selection rules, a bespoke two-pane workbench, immutable evidence-bound plans, guarded execution with verified copies and recovery backups, interruption journals, cancellation and safe-add-only automatic synchronisation. Cross-platform CI and physical-device validation remain evidence gates rather than support claims.
 
 Hardware support is not claimed until the documented physical-device matrix has been run on backed-up sacrificial media.
 
@@ -45,4 +45,6 @@ RockSync source is released under GNU GPL version 3 or later. See [LICENSE](LICE
 - [Architecture](docs/architecture.md)
 - [Synchronisation contract](docs/sync-contract.md)
 - [Testing and supported matrix](docs/testing.md)
+- [Implementation audit](docs/implementation-audit.md)
+- [Physical-device acceptance procedure](docs/physical-device-acceptance.md)
 - [Branding and licences](docs/branding-and-licenses.md)

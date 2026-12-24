@@ -8,6 +8,7 @@ import { sha256File } from "../../src/filesystem/scan";
 import { createImmutablePlan } from "../../src/domain/plan";
 import { executePlan } from "../../src/sync/executor";
 import { MemoryJournal } from "../../src/sync/journal";
+import { copyVerifiedFile } from "../../src/sync/copy";
 import type { DeviceProfile, PlanOperation } from "../../src/shared/types";
 
 const roots: string[] = [];
@@ -177,5 +178,113 @@ describe("verified sync executor on synthetic roots", () => {
     expect(result.completedOperations).toBe(0);
     expect((await journal.list(plan.id))[0].state).toBe("skipped");
     await expect(fs.stat(path.join(deviceMusicRoot, "Artist/Album/skipped.mp3"))).rejects.toThrow();
+  });
+
+  it("preserves a destination that appears during the no-clobber race", async () => {
+    const { libraryRoot, deviceMusicRoot } = await fixture();
+    const relativePath = "Artist/Album/race.mp3";
+    await fs.writeFile(path.join(libraryRoot, relativePath), "library-content");
+    const result = copyVerifiedFile(libraryRoot, deviceMusicRoot, relativePath, {
+      beforeCommit: async () => {
+        await fs.mkdir(path.dirname(path.join(deviceMusicRoot, relativePath)), { recursive: true });
+        await fs.writeFile(path.join(deviceMusicRoot, relativePath), "foreign-content");
+      },
+    });
+    await expect(result).rejects.toThrow();
+    expect(await fs.readFile(path.join(deviceMusicRoot, relativePath), "utf8")).toBe(
+      "foreign-content",
+    );
+  });
+
+  it("backs up a managed removal before deleting the device file", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const relativePath = "Artist/Album/remove.mp3";
+    const devicePath = path.join(deviceMusicRoot, relativePath);
+    await fs.mkdir(path.dirname(devicePath), { recursive: true });
+    await fs.writeFile(devicePath, "managed-device-content");
+    const hash = await sha256File(devicePath);
+    const journal = new MemoryJournal();
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: `remove:${relativePath}`,
+        relativePath,
+        direction: "device",
+        action: "remove",
+        reason: "explicit removal",
+        bytes: 21n,
+        requiresApproval: true,
+        approved: true,
+        expectedDestinationSha256: hash,
+      },
+    ]);
+    const result = await executePlan({ plan, profile, reserveBytes: 1n, journal });
+    expect(result.state).toBe("completed");
+    await expect(fs.stat(devicePath)).rejects.toThrow();
+    expect(
+      await fs.readFile(
+        path.join(deviceMusicRoot, ".rocksync-recovery", plan.id, "removed", relativePath),
+        "utf8",
+      ),
+    ).toBe("managed-device-content");
+    expect((await journal.list(plan.id))[0].backupPath).toContain(".rocksync-recovery");
+  });
+
+  it("stops before copying when the mounted-device identity changes", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const source = path.join(libraryRoot, "Artist/Album/disconnected.mp3");
+    await fs.writeFile(source, "disconnected-content");
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: "add:Artist/Album/disconnected.mp3",
+        relativePath: "Artist/Album/disconnected.mp3",
+        direction: "outbound",
+        action: "add",
+        reason: "selected",
+        bytes: 20n,
+        requiresApproval: true,
+        approved: true,
+        sourceSha256: await sha256File(source),
+      },
+    ]);
+    const result = await executePlan({
+      plan,
+      profile,
+      reserveBytes: 1n,
+      journal: new MemoryJournal(),
+      assertCurrentDevice: async () => {
+        throw new Error("The registered device was disconnected or remounted; sync stopped.");
+      },
+    });
+    expect(result.state).toBe("failed");
+    await expect(
+      fs.stat(path.join(deviceMusicRoot, "Artist/Album/disconnected.mp3")),
+    ).rejects.toThrow();
+  });
+
+  it("halts safely when the current free-space reserve is insufficient", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const source = path.join(libraryRoot, "Artist/Album/full.mp3");
+    await fs.writeFile(source, "full-device-content");
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: "add:Artist/Album/full.mp3",
+        relativePath: "Artist/Album/full.mp3",
+        direction: "outbound",
+        action: "add",
+        reason: "selected",
+        bytes: 19n,
+        requiresApproval: true,
+        approved: true,
+        sourceSha256: await sha256File(source),
+      },
+    ]);
+    const result = await executePlan({
+      plan,
+      profile,
+      reserveBytes: 10n ** 18n,
+      journal: new MemoryJournal(),
+    });
+    expect(result.state).toBe("failed");
+    await expect(fs.stat(path.join(deviceMusicRoot, "Artist/Album/full.mp3"))).rejects.toThrow();
   });
 });

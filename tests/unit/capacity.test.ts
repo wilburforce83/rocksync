@@ -45,4 +45,20 @@ describe("capacity model", () => {
     ]);
     expect(result.releasesBytes).toBe(0n);
   });
+
+  it("requires rollback headroom for an approved removal backup", () => {
+    const snapshot: CapacitySnapshot = {
+      capacityBytes: 10n * GIB,
+      freeBytes: 1n * GIB,
+      reserveBytes: 256n * MIB,
+      temporaryPeakBytes: 2n * GIB,
+      measured: true,
+    };
+    const result = calculateCapacity(snapshot, [
+      { ...operation(2n * GIB, "remove"), approved: true },
+    ]);
+    expect(result.releasesBytes).toBe(2n * GIB);
+    expect(result.peakFreeBytes).toBe(-1n * GIB);
+    expect(result.fits).toBe(false);
+  });
 });

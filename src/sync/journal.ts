@@ -71,6 +71,10 @@ export class SqliteJournal implements JournalStore {
   }
 }
 
+export function isRecoverableJournalState(state: JournalState): boolean {
+  return state === "pending" || state === "copying" || state === "failed" || state === "cancelled";
+}
+
 export function pendingJournalEntry(jobId: string, operation: PlanOperation): JournalEntry {
   return {
     jobId,

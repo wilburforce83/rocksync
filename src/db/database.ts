@@ -1,5 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import type { DeviceProfile, LibraryRecord, ManagedEntry, SelectionRule } from "../shared/types";
+import type {
+  DeviceProfile,
+  LibraryRecord,
+  ManagedEntry,
+  SelectionRule,
+  SyncJobState,
+  SyncPlan,
+} from "../shared/types";
 import type { JournalEntry } from "../sync/journal";
 
 export class AppDatabase {
@@ -60,6 +67,13 @@ export class AppDatabase {
         message TEXT,
         updated_at_ms INTEGER NOT NULL,
         PRIMARY KEY(job_id, operation_id)
+      );
+      CREATE TABLE IF NOT EXISTS sync_job (
+        job_id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
       );
     `);
   }
@@ -173,7 +187,7 @@ export class AppDatabase {
       id: row.id,
       label: row.label,
       markerId: row.marker_id,
-      volumeId: row.volume_id,
+      volumeId: row.volume_id ?? undefined,
       authorisedMusicPath: row.authorised_music_path,
       autoSyncEnabled: row.auto_sync_enabled === 1,
     }));
@@ -298,6 +312,75 @@ export class AppDatabase {
       backupPath: row.backup_path,
       message: row.message,
       updatedAtMs: row.updated_at_ms,
+    }));
+  }
+
+  public startSyncJob(plan: SyncPlan): void {
+    const now = Date.now();
+    this.db
+      .prepare(`
+      INSERT INTO sync_job (job_id, profile_id, state, created_at_ms, updated_at_ms)
+      VALUES (?, ?, 'running', ?, ?)
+      ON CONFLICT(job_id) DO UPDATE SET state = 'running', updated_at_ms = excluded.updated_at_ms
+    `)
+      .run(plan.id, plan.profileId, now, now);
+  }
+
+  public finishSyncJob(
+    jobId: string,
+    state: Exclude<SyncJobState, "running" | "interrupted">,
+  ): void {
+    this.db
+      .prepare("UPDATE sync_job SET state = ?, updated_at_ms = ? WHERE job_id = ?")
+      .run(state, Date.now(), jobId);
+  }
+
+  public markInterruptedJobs(): void {
+    const now = Date.now();
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(
+          "UPDATE sync_job SET state = 'interrupted', updated_at_ms = ? WHERE state = 'running'",
+        )
+        .run(now);
+      this.db
+        .prepare(`
+        UPDATE sync_job_operation
+        SET state = 'failed', message = 'Application stopped before this operation was resolved.', updated_at_ms = ?
+        WHERE state IN ('pending', 'copying')
+      `)
+        .run(now);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  public getRecoveryJobs(): Array<{
+    jobId: string;
+    profileId: string;
+    state: SyncJobState;
+    createdAtMs: number;
+    operations: JournalEntry[];
+  }> {
+    const jobs = this.db
+      .prepare(
+        "SELECT * FROM sync_job WHERE state IN ('interrupted', 'failed', 'cancelled') ORDER BY created_at_ms DESC",
+      )
+      .all() as Array<{
+      job_id: string;
+      profile_id: string;
+      state: SyncJobState;
+      created_at_ms: number;
+    }>;
+    return jobs.map((job) => ({
+      jobId: job.job_id,
+      profileId: job.profile_id,
+      state: job.state,
+      createdAtMs: job.created_at_ms,
+      operations: this.listJournal(job.job_id),
     }));
   }
 

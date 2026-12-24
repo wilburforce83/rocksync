@@ -13,6 +13,8 @@ describe("path safety policy", () => {
     expect(validateRelativePath("CON").ok).toBe(false);
     expect(validateRelativePath("album/song.mp3:secret").ok).toBe(false);
     expect(validateRelativePath("album/song.").ok).toBe(false);
+    expect(validateRelativePath("album/.hidden.mp3").ok).toBe(false);
+    expect(validateRelativePath(`album/${"a".repeat(241)}.mp3`).ok).toBe(false);
   });
 
   it("allows the configured audio and sidecar policy only", () => {

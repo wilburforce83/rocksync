@@ -10,13 +10,13 @@ Preload (narrow API surface)
 Main process ── SQLite repository
         ├── library/device scanners
         ├── pure domain: selection, compare, capacity, plan
-        └── sync executor (M2): path guards, streaming copy, journal/recovery
+        └── sync executor (M3): path guards, streaming copy, journal/recovery, cancellation
 ```
 
 The renderer never receives general-purpose filesystem or shell access. It requests a folder through the native dialog, passes validated profile IDs, and renders structured scan/plan results. Main-process handlers validate sender, IDs and schema before invoking domain or filesystem services.
 
 The domain uses relative paths and content evidence, never absolute paths as identity. SQLite stores local profiles, rules, scan generations and verified ownership/baseline records. Device markers are small identity hints inside an explicitly authorised music root, not authoritative manifests.
 
-Persistence uses Electron's bundled Node `node:sqlite` `DatabaseSync` API, avoiding a separate native SQLite addon while retaining transactional local storage. The M2 executor provides bounded streaming I/O, SHA-256 verification, temporary files on the destination filesystem, no-clobber commit, explicit revalidation and a recoverable journal. Each device profile is locked against concurrent jobs.
+Persistence uses Electron's bundled Node `node:sqlite` `DatabaseSync` API, avoiding a separate native SQLite addon while retaining transactional local storage. The M3 executor provides bounded streaming I/O, SHA-256 verification, temporary files on the destination filesystem, no-clobber commit, evidence preflight, explicit volume identity revalidation, cancellation and a recoverable journal with verified rollback copies. Each device profile is locked against concurrent jobs.
 
 Electron is configured with context isolation, renderer sandboxing, disabled Node integration, local packaged resources and restrictive CSP. No network service or remote UI is required for core operation.

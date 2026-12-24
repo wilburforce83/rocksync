@@ -122,6 +122,29 @@
 .deviceEmptyDetail button {
   margin-left: auto;
 }
+.autoSyncSetting {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-selected) 28%, var(--surface));
+  font-size: 11px;
+}
+.autoSyncSetting span {
+  display: grid;
+  gap: 2px;
+}
+.autoSyncSetting small {
+  color: var(--muted);
+}
+.deviceTree {
+  border-top: 1px solid var(--border);
+}
+.deviceTreeRow:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .reviewOverlay {
   position: fixed;
   inset: 0;

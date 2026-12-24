@@ -147,6 +147,8 @@ export interface SyncPlan {
   blocked: boolean;
   blockReasons: string[];
   capacity?: CapacityResult;
+  libraryEvidenceHash?: string;
+  deviceEvidenceHash?: string;
   immutableHash: string;
 }
 
@@ -155,6 +157,35 @@ export interface ExecutionReport {
   completedOperations: number;
   verifiedBytes: bigint;
   error?: string;
+}
+
+export interface SyncProgress {
+  planId: string;
+  completed: number;
+  total: number;
+  relativePath: string;
+  bytes: bigint;
+}
+
+export type SyncJobState = "running" | "completed" | "failed" | "cancelled" | "interrupted";
+
+export interface RecoveryOperation {
+  jobId: string;
+  operationId: string;
+  relativePath: string;
+  state: string;
+  tempPath?: string;
+  backupPath?: string;
+  message?: string;
+  updatedAtMs: number;
+}
+
+export interface RecoveryJob {
+  jobId: string;
+  profileId: string;
+  state: SyncJobState;
+  createdAtMs: number;
+  operations: RecoveryOperation[];
 }
 
 export interface CapacitySnapshot {
@@ -182,6 +213,7 @@ export interface AppSnapshot {
   deviceProfiles: DeviceProfile[];
   activeProfileId: string;
   writePolicy: "review-required";
+  recoveryJobs: RecoveryJob[];
 }
 
 export function serialiseScan(scan: ScanResult): SerializedScanResult {

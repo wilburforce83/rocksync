@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
+import { openRegularFile } from "../filesystem/open";
 
 const CHUNK_SIZE = 1024 * 1024;
 
@@ -10,6 +11,9 @@ export interface CopyOptions {
   expectedDestinationSha256?: string;
   expectedSourceSha256?: string;
   recoveryDirectory?: string;
+  onTemporaryPath?: (temporaryPath: string) => void | Promise<void>;
+  onBackupPath?: (backupPath: string) => void | Promise<void>;
+  beforeCommit?: () => void | Promise<void>;
 }
 
 export interface CopyResult {
@@ -77,17 +81,19 @@ async function copyToExclusiveDestination(
   expectedSha256: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const source = await fs.open(tempPath, "r");
+  const source = await openRegularFile(tempPath);
   let destination: fs.FileHandle | undefined;
+  let destinationCreated = false;
   try {
     destination = await fs.open(destinationPath, "wx");
+    destinationCreated = true;
     const copied = await hashAndCopy(source, destination, signal);
     await destination.sync();
     if (copied.bytes !== expectedBytes || copied.sha256 !== expectedSha256)
       throw new Error("Final destination verification failed.");
   } catch (error) {
     await destination?.close().catch(() => undefined);
-    await fs.rm(destinationPath, { force: true }).catch(() => undefined);
+    if (destinationCreated) await fs.rm(destinationPath, { force: true }).catch(() => undefined);
     throw error;
   } finally {
     await source.close();
@@ -118,7 +124,7 @@ async function copyVerifiedFileInternal(
       throw new Error("Destination exists; no-clobber add refused.");
     if (!destinationStat.isFile() || destinationStat.isSymbolicLink())
       throw new Error("Existing destination is not a regular file.");
-    const existing = await fs.open(destinationPath, "r");
+    const existing = await openRegularFile(destinationPath);
     try {
       const existingHash = await hashFileHandle(
         existing,
@@ -136,10 +142,11 @@ async function copyVerifiedFileInternal(
   await fs.mkdir(directory, { recursive: true });
   await assertNoLinkComponents(destinationRoot, directory, false);
   const tempPath = path.join(directory, `.rocksync-tmp-${randomUUID()}`);
-  const source = await fs.open(sourcePath, "r");
+  const source = await openRegularFile(sourcePath);
   let temp: fs.FileHandle | undefined;
   try {
     temp = await fs.open(tempPath, "wx");
+    await options.onTemporaryPath?.(tempPath);
     const copied = await hashAndCopy(source, temp, options.signal);
     await temp.sync();
     const sourceStatAfter = await fs.lstat(sourcePath);
@@ -150,7 +157,7 @@ async function copyVerifiedFileInternal(
       throw new Error("The source changed during transfer.");
     await temp.close();
     temp = undefined;
-    const verifiedTemp = await fs.open(tempPath, "r");
+    const verifiedTemp = await openRegularFile(tempPath);
     try {
       const verifiedHash = await hashFileHandle(verifiedTemp, copied.bytes, options.signal);
       if (verifiedHash !== copied.sha256) throw new Error("Temporary file verification failed.");
@@ -159,6 +166,7 @@ async function copyVerifiedFileInternal(
     } finally {
       await verifiedTemp.close();
     }
+    await options.beforeCommit?.();
     await copyToExclusiveDestination(
       tempPath,
       destinationPath,
@@ -214,7 +222,7 @@ export async function updateVerifiedFile(
   const destinationStat = await fs.lstat(destinationPath);
   if (!destinationStat.isFile() || destinationStat.isSymbolicLink())
     throw new Error("The managed destination is not a regular file.");
-  const destinationHandle = await fs.open(destinationPath, "r");
+  const destinationHandle = await openRegularFile(destinationPath);
   try {
     const actual = await hashFileHandle(
       destinationHandle,
@@ -234,7 +242,9 @@ export async function updateVerifiedFile(
   await copyVerifiedFile(destinationRoot, recoveryRoot, relativePath, {
     signal: options.signal,
     expectedSourceSha256: expectedDestinationSha256,
+    onTemporaryPath: options.onTemporaryPath,
   });
+  await options.onBackupPath?.(backupPath);
   await fs.rm(destinationPath);
   try {
     const result = await copyVerifiedFile(sourceRoot, destinationRoot, relativePath, options);

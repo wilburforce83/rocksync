@@ -8,6 +8,7 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
   const drives = await list();
   const volumes: MountedVolume[] = [];
   for (const drive of drives) {
+    const volumeIdentity = drive.devicePath ?? drive.device;
     for (const mountpoint of drive.mountpoints) {
       const mountPath = path.resolve(mountpoint.path);
       let rockboxIndicator: MountedVolume["rockboxIndicator"] = "not-found";
@@ -24,8 +25,8 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
         capacity = undefined;
       }
       volumes.push({
-        id: `${drive.device}:${mountPath}`,
-        volumeIdentity: drive.device,
+        id: `${volumeIdentity}:${mountPath}`,
+        volumeIdentity,
         label: mountpoint.label || drive.description || mountPath,
         mountPath,
         isRemovable: drive.isRemovable,

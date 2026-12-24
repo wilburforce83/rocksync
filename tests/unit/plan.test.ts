@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createImmutablePlan, getStalePlanReasons, verifyPlanHash } from "../../src/domain/plan";
+import {
+  createImmutablePlan,
+  getStalePlanReasons,
+  hashEvidence,
+  verifyPlanHash,
+} from "../../src/domain/plan";
 import type { CapacityResult, PlanOperation } from "../../src/shared/types";
 
 const operation: PlanOperation = {
@@ -55,6 +60,32 @@ describe("immutable reviewed plans", () => {
     expect(verifyPlanHash(plan)).toBe(true);
     plan.capacity!.fits = false;
     expect(verifyPlanHash(plan)).toBe(false);
+  });
+
+  it("fingerprints content evidence independently of absolute roots", () => {
+    const first = new Map([
+      [
+        "Artist/Track.mp3",
+        {
+          relativePath: "Artist/Track.mp3",
+          kind: "file" as const,
+          bytes: 4n,
+          modifiedAtMs: 1,
+          sha256: "hash-a",
+          status: "complete" as const,
+        },
+      ],
+    ]);
+    const second = new Map([
+      [
+        "Artist/Track.mp3",
+        {
+          ...first.get("Artist/Track.mp3")!,
+          sha256: "hash-b",
+        },
+      ],
+    ]);
+    expect(hashEvidence(first)).not.toBe(hashEvidence(second));
   });
 
   it("invalidates a plan when roots, profile or scan generations change", () => {

@@ -19,6 +19,7 @@ export interface ExecutePlanContext {
   reserveBytes: bigint;
   journal: JournalStore;
   signal?: AbortSignal;
+  assertCurrentDevice?: () => Promise<void>;
   onProgress?: (progress: {
     completed: number;
     total: number;
@@ -39,6 +40,7 @@ function checkCancelled(signal?: AbortSignal): void {
 }
 
 async function assertDeviceIdentity(context: ExecutePlanContext): Promise<void> {
+  await context.assertCurrentDevice?.();
   await assertNoLinkComponents(context.plan.deviceMusicRoot, context.plan.deviceMusicRoot, false);
   const marker = await readDeviceMarker(context.plan.deviceMusicRoot);
   if (!marker || marker.markerId !== context.profile.markerId)
@@ -72,6 +74,14 @@ async function executeOperation(
     if (!sourceStat.isFile() || sourceStat.isSymbolicLink())
       throw new Error("Outbound source is not a regular file.");
     let required = BigInt(sourceStat.size);
+    const copyOptions = {
+      signal: context.signal,
+      expectedSourceSha256: operation.sourceSha256,
+      onTemporaryPath: (temporaryPath: string) =>
+        context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
+      onBackupPath: (backupPath: string) =>
+        context.journal.update(context.plan.id, operation.id, { backupPath }),
+    };
     if (operation.action === "update") {
       const existingStat = await fs.lstat(destinationPath);
       required += BigInt(existingStat.size);
@@ -87,14 +97,16 @@ async function executeOperation(
         operation.relativePath,
         operation.expectedDestinationSha256,
         recoveryDirectory,
-        { signal: context.signal, expectedSourceSha256: operation.sourceSha256 },
+        copyOptions,
       );
       return result.bytes;
     }
-    const result = await copyVerifiedFile(sourceRoot, destinationRoot, operation.relativePath, {
-      signal: context.signal,
-      expectedSourceSha256: operation.sourceSha256,
-    });
+    const result = await copyVerifiedFile(
+      sourceRoot,
+      destinationRoot,
+      operation.relativePath,
+      copyOptions,
+    );
     return result.bytes;
   }
   if (operation.direction === "inbound") {
@@ -110,7 +122,12 @@ async function executeOperation(
       operation.relativePath,
       context.incomingDirectory,
       incomingRelative,
-      { signal: context.signal, expectedSourceSha256: operation.sourceSha256 },
+      {
+        signal: context.signal,
+        expectedSourceSha256: operation.sourceSha256,
+        onTemporaryPath: (temporaryPath: string) =>
+          context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
+      },
     );
     return result.bytes;
   }
@@ -125,6 +142,28 @@ async function executeOperation(
     const actual = await sha256File(devicePath, context.signal);
     if (actual !== operation.expectedDestinationSha256)
       throw new Error("Managed removal target changed outside RockSync.");
+    await assertCapacity(context.plan.deviceMusicRoot, BigInt(stat.size), context.reserveBytes);
+    const recoveryDirectory = path.join(
+      context.plan.deviceMusicRoot,
+      ".rocksync-recovery",
+      context.plan.id,
+      "removed",
+    );
+    await assertNoLinkComponents(context.plan.deviceMusicRoot, recoveryDirectory, true);
+    await copyVerifiedFile(
+      context.plan.deviceMusicRoot,
+      recoveryDirectory,
+      operation.relativePath,
+      {
+        signal: context.signal,
+        expectedSourceSha256: operation.expectedDestinationSha256,
+        onTemporaryPath: (temporaryPath: string) =>
+          context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
+      },
+    );
+    await context.journal.update(context.plan.id, operation.id, {
+      backupPath: path.join(recoveryDirectory, ...operation.relativePath.split("/")),
+    });
     await fs.rm(devicePath);
     return BigInt(stat.size);
   }
@@ -145,7 +184,8 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
   let verifiedBytes = 0n;
   try {
     for (const operation of plan.operations) {
-      checkCancelled(context.signal);
+      if (context.signal?.aborted)
+        return { state: "cancelled", completedOperations, verifiedBytes };
       await context.journal.append(pendingJournalEntry(plan.id, operation));
       if (operation.requiresApproval && operation.approved !== true) {
         await context.journal.update(plan.id, operation.id, {

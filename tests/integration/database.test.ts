@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AppDatabase } from "../../src/db/database";
 import { SqliteJournal, pendingJournalEntry } from "../../src/sync/journal";
+import { createImmutablePlan } from "../../src/domain/plan";
 import type { DeviceProfile, PlanOperation } from "../../src/shared/types";
 
 const roots: string[] = [];
@@ -56,6 +57,47 @@ describe("local SQLite records", () => {
     await journal.append(pendingJournalEntry("job-1", operation));
     await journal.update("job-1", operation.id, { state: "committed" });
     expect((await journal.list("job-1"))[0].state).toBe("committed");
+    database.close();
+  });
+
+  it("marks an interrupted job and preserves recovery evidence", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-db-recovery-"));
+    roots.push(root);
+    const database = new AppDatabase(path.join(root, "rocksync.sqlite"));
+    const plan = createImmutablePlan({
+      id: "job-recovery",
+      profileId: "profile-recovery",
+      libraryRoot: "/library",
+      deviceMusicRoot: "/device/Music",
+      libraryScanGeneration: "library",
+      deviceScanGeneration: "device",
+      operations: [],
+      blocked: false,
+      blockReasons: [],
+    });
+    database.startSyncJob(plan);
+    const journal = new SqliteJournal(database);
+    await journal.append(
+      pendingJournalEntry("job-recovery", {
+        id: "add:track.mp3",
+        relativePath: "track.mp3",
+        direction: "outbound",
+        action: "add",
+        reason: "test",
+        bytes: 1n,
+        requiresApproval: true,
+        approved: true,
+      }),
+    );
+    await journal.update("job-recovery", "add:track.mp3", {
+      state: "copying",
+      tempPath: "/device/Music/.rocksync-tmp-test",
+    });
+    database.markInterruptedJobs();
+    const jobs = database.getRecoveryJobs();
+    expect(jobs[0].state).toBe("interrupted");
+    expect(jobs[0].operations[0].state).toBe("failed");
+    expect(jobs[0].operations[0].tempPath).toContain(".rocksync-tmp");
     database.close();
   });
 });

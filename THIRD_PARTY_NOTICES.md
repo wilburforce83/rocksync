@@ -12,9 +12,12 @@ Runtime and development dependencies are installed from npm and are pinned in `p
 | Vite / `@vitejs/plugin-react` | MIT | Build tooling |
 | TypeScript | Apache-2.0 | Type checking and compilation |
 | Vitest | MIT | Tests |
-| Node.js `node:sqlite` (bundled by Electron) | Node.js project licence | Local SQLite persistence without a separate native addon |
+| Node.js `node:sqlite` (bundled by Electron) | Node.js/Electron runtime notices | Local SQLite persistence without a separate native addon |
+| Electron Squirrel Startup | Apache-2.0 | Windows installer lifecycle hook |
 | drivelist | Apache-2.0 | Mounted-volume enumeration |
 | Zod | MIT | Runtime validation |
 | Electron Fuses | MIT | Packaged runtime hardening |
 
 This table is a project-level summary, not a substitute for the exact notices distributed by dependencies. Before a release, run the dependency licence audit and update this file with any transitive notices required by the chosen packaging process.
+
+The production dependency audit run on 24 December 2026 found only GPL-3.0-or-later for this project and permissive MIT, Apache-2.0, BSD, ISC and MIT/WTFPL alternatives in the runtime dependency tree. These are compatible with this GPL-3.0-or-later application; no Rockbox code, GPL-2.0-only code or unlicensed asset is bundled. Regenerate the exact transitive result whenever the lockfile changes.

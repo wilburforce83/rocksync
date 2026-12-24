@@ -24,6 +24,9 @@ export const SIDECAR_NAMES = new Set([
   "folder.png",
 ]);
 
+const MAX_PORTABLE_COMPONENT_LENGTH = 240;
+const MAX_PORTABLE_RELATIVE_PATH_LENGTH = 240;
+
 const PROTECTED_COMPONENTS = new Set([
   ".rockbox",
   ".trashes",
@@ -35,7 +38,7 @@ const PROTECTED_COMPONENTS = new Set([
 ]);
 
 export function isProtectedComponent(component: string): boolean {
-  const lower = component.toLocaleLowerCase();
+  const lower = component.toLowerCase();
   return PROTECTED_COMPONENTS.has(lower) || component === ".DS_Store" || component.startsWith("._");
 }
 
@@ -56,8 +59,17 @@ export function validateRelativePath(
     const normalised = normaliseRelativePath(relativePath);
     if (!normalised) return { ok: false, reason: "The path is empty." };
     const components = normalised.split("/");
+    if (
+      normalised.length > MAX_PORTABLE_RELATIVE_PATH_LENGTH ||
+      components.some((component) => component.length > MAX_PORTABLE_COMPONENT_LENGTH)
+    ) {
+      return { ok: false, reason: "The path is too long for the portable filesystem policy." };
+    }
     if (components.some((component) => isProtectedComponent(component))) {
       return { ok: false, reason: "Protected system or Rockbox path." };
+    }
+    if (components.some((component) => component.startsWith("."))) {
+      return { ok: false, reason: "Hidden and app-owned paths are not portable music paths." };
     }
     if (components.some((component) => component.endsWith(" ") || component.endsWith("."))) {
       return { ok: false, reason: "Trailing dots and spaces are not portable." };
