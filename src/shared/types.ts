@@ -7,6 +7,8 @@ export interface FileEvidence {
   kind: "file";
   bytes: bigint;
   modifiedAtMs: number;
+  /** Filesystem change time used to safely reuse an in-process content hash. */
+  changedAtMs?: number;
   sha256?: string;
   status: EvidenceStatus;
 }

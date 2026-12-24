@@ -33,6 +33,11 @@ function countLabel(count: number, singular: string): string {
   return `${count} ${count === 1 ? singular : `${singular}s`}`;
 }
 
+function displayError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : fallback;
+  return raw.replace(/^Error invoking remote method '[^']+':\s*Error:\s*/, "").trim() || fallback;
+}
+
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [search, setSearch] = useState("");
@@ -50,6 +55,7 @@ export default function App() {
   const [message, setMessage] = useState("Ready. No library has been selected.");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [busy, setBusy] = useState(false);
+  const [automaticSyncing, setAutomaticSyncing] = useState(false);
   const [plan, setPlan] = useState<SyncPlan>();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [syncSummaryOpen, setSyncSummaryOpen] = useState(false);
@@ -195,6 +201,7 @@ export default function App() {
     () =>
       window.rocksync.onAutomaticSyncStatus((status) => {
         setMessage(status.message);
+        setAutomaticSyncing(status.state === "checking" || status.state === "syncing");
         if (
           status.state === "completed" ||
           status.state === "failed" ||
@@ -576,7 +583,7 @@ export default function App() {
         await refreshRecovery();
       }
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Synchronisation could not start.");
+      setMessage(displayError(error, "Synchronisation could not start."));
     } finally {
       setBusy(false);
       setProgress(undefined);
@@ -624,7 +631,7 @@ export default function App() {
       setSyncSummaryOpen(true);
       setMessage("Ready to synchronise.");
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Synchronisation could not start.");
+      setMessage(displayError(error, "Synchronisation could not start."));
     } finally {
       setBusy(false);
     }
@@ -643,7 +650,7 @@ export default function App() {
       setMessage("Synchronising…");
       await executeApprovedPlan(approvedPlan);
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Synchronisation could not start.");
+      setMessage(displayError(error, "Synchronisation could not start."));
       setBusy(false);
     }
   }
@@ -685,6 +692,7 @@ export default function App() {
       (plan?.operations ?? []).filter((operation) => isAudioPath(operation.relativePath)).length,
     [plan],
   );
+  const transferBusy = busy || Boolean(progress) || automaticSyncing;
 
   return (
     <main className="appShell">
@@ -891,8 +899,10 @@ export default function App() {
 
       <CapacityStrip selectedBytes={selected} volume={selectedVolume} capacity={plan?.capacity} />
       <footer className="statusBar" aria-live="polite">
-        <span className={`statusDot ${busy ? "statusDot--busy" : ""}`} aria-hidden="true" />{" "}
-        <span>{message}</span>
+        <span className={`statusDot ${transferBusy ? "statusDot--busy" : ""}`} aria-hidden="true" />{" "}
+        <span className="statusMessage" title={message}>
+          {message}
+        </span>
         {progress && (
           <span className="statusProgress">
             {progress.completed}/{progress.total} · {progress.relativePath || "preparing"}
@@ -919,7 +929,7 @@ export default function App() {
         <button
           type="button"
           className="reviewButton"
-          disabled={busy}
+          disabled={transferBusy}
           onClick={() => void (plan ? setReviewOpen(true) : openReview())}
           title="See exactly what will happen before synchronising"
         >
@@ -928,11 +938,15 @@ export default function App() {
         <button
           type="button"
           className="syncButton"
-          disabled={busy}
+          disabled={transferBusy}
           onClick={() => void beginSynchronise()}
-          title="Show a short transfer summary and synchronise"
+          title={
+            transferBusy
+              ? "A synchronisation is already in progress"
+              : "Show a short transfer summary and synchronise"
+          }
         >
-          {busy ? "Working…" : "Synchronise"}
+          {busy ? "Working…" : automaticSyncing ? "Syncing…" : "Synchronise"}
         </button>
       </footer>
       {setupOpen && selectedVolume && (
@@ -1055,7 +1069,7 @@ export default function App() {
                 type="button"
                 className="syncButton"
                 onClick={() => void confirmSimpleSynchronise()}
-                disabled={busy}
+                disabled={transferBusy}
               >
                 Synchronise now
               </button>
@@ -1156,7 +1170,7 @@ export default function App() {
                 type="button"
                 className="syncButton"
                 onClick={() => void executeApprovedPlan()}
-                disabled={busy || !approved}
+                disabled={transferBusy || !approved}
               >
                 Synchronise selected
               </button>

@@ -109,6 +109,7 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
           kind: "file",
           bytes: BigInt(stat.size),
           modifiedAtMs: stat.mtimeMs,
+          changedAtMs: stat.ctimeMs,
           status: "complete",
         };
         entries.push(file);

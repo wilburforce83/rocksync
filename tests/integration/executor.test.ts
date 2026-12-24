@@ -324,4 +324,50 @@ describe("verified sync executor on synthetic roots", () => {
       "filesystem-committed",
     );
   });
+
+  it("rejects a concurrent execution for the same device profile", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const relativePath = "Artist/Album/concurrent.mp3";
+    const source = path.join(libraryRoot, relativePath);
+    await fs.writeFile(source, "concurrent-content");
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: `add:${relativePath}`,
+        relativePath,
+        direction: "outbound",
+        action: "add",
+        reason: "concurrency guard",
+        bytes: 18n,
+        requiresApproval: true,
+        approved: true,
+        sourceSha256: await sha256File(source),
+      },
+    ]);
+    let release!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = executePlan({
+      plan,
+      profile,
+      reserveBytes: 1n,
+      journal: new MemoryJournal(),
+      faultInjector: {
+        beforeCommit: async () => {
+          markStarted();
+          await gate;
+        },
+      },
+    });
+    await started;
+    await expect(
+      executePlan({ plan, profile, reserveBytes: 1n, journal: new MemoryJournal() }),
+    ).rejects.toThrow("already has an active sync job");
+    release();
+    expect((await first).state).toBe("completed");
+  });
 });

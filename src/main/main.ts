@@ -56,6 +56,11 @@ let currentScan: ScanResult | undefined;
 let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
 const activeControllers = new Map<string, AbortController>();
+const activeSyncProfiles = new Set<string>();
+const fileHashCache = new Map<
+  string,
+  { bytes: bigint; modifiedAtMs: number; changedAtMs?: number; sha256: string }
+>();
 let autoSyncRunning = false;
 let isShuttingDown = false;
 let databaseClosed = false;
@@ -318,7 +323,24 @@ async function hashScanFiles(root: string, scan: ScanResult): Promise<Map<string
   for (const entry of scan.entries) {
     if (entry.kind !== "file") continue;
     const filePath = path.resolve(root, ...entry.relativePath.split("/"));
+    const cacheKey = `${path.resolve(root)}\0${entry.relativePath}`;
+    const cached = fileHashCache.get(cacheKey);
+    if (
+      cached &&
+      cached.bytes === entry.bytes &&
+      cached.modifiedAtMs === entry.modifiedAtMs &&
+      cached.changedAtMs === entry.changedAtMs
+    ) {
+      files.set(entry.relativePath, { ...entry, sha256: cached.sha256 });
+      continue;
+    }
     const sha256 = await sha256File(filePath);
+    fileHashCache.set(cacheKey, {
+      bytes: entry.bytes,
+      modifiedAtMs: entry.modifiedAtMs,
+      changedAtMs: entry.changedAtMs,
+      sha256,
+    });
     files.set(entry.relativePath, { ...entry, sha256 });
   }
   return files;
@@ -494,95 +516,104 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   if (!plan) throw new Error("The reviewed plan is no longer available; build a fresh plan.");
   const profile = database.getDeviceProfiles().find((item) => item.id === plan.profileId);
   if (!profile) throw new Error("The device profile is no longer registered.");
-  const matchingVolumes = currentVolumes.filter(
-    (item) =>
-      item.volumeIdentity === profile.volumeId &&
-      item.identityConfidence === "high" &&
-      !item.isReadOnly,
-  );
-  if (matchingVolumes.length !== 1)
-    throw new Error("The registered device is disconnected or ambiguous.");
-  const musicRoot = path.resolve(
-    matchingVolumes[0].mountPath,
-    ...profile.authorisedMusicPath.split("/"),
-  );
-  await assertNoLinkComponents(matchingVolumes[0].mountPath, musicRoot, false);
-  await assertRootsDoNotOverlap(plan.libraryRoot, musicRoot);
-  if ((await countMatchingMarkers(profile)) !== 1)
-    throw new Error("This device marker is duplicated or ambiguous; sync stopped.");
-  if (musicRoot !== plan.deviceMusicRoot)
-    throw new Error("The device mount path changed; review a fresh plan.");
-  const library = database.getLibrary();
-  if (
-    !library ||
-    !currentScan ||
-    library.rootPath !== plan.libraryRoot ||
-    currentScan.generationId !== plan.libraryScanGeneration
-  )
-    throw new Error("The library scan is stale; scan again and review a fresh plan.");
-  await assertFreshPlanEvidence(plan);
-  const capacity = await readCapacity(musicRoot);
-  const journal = new SqliteJournal(database);
-  const controller = new AbortController();
-  activeControllers.set(plan.id, controller);
-  database.startSyncJob(plan);
+  if (activeSyncProfiles.has(profile.id))
+    throw new Error(
+      "This device is already synchronising. RockSync will continue the current transfer; try again when it finishes.",
+    );
+  activeSyncProfiles.add(profile.id);
   try {
-    const result = await executeSyncPlan({
-      plan,
-      profile,
-      incomingDirectory: library.rootPath,
-      reserveBytes: capacity.reserveBytes,
-      journal,
-      signal: controller.signal,
-      assertCurrentDevice: async () => {
-        const currentMatches = currentVolumes.filter(
-          (item) =>
-            item.volumeIdentity === profile.volumeId &&
-            item.identityConfidence === "high" &&
-            !item.isReadOnly,
-        );
-        if (
-          currentMatches.length !== 1 ||
-          path.resolve(currentMatches[0].mountPath) !== path.resolve(matchingVolumes[0].mountPath)
-        )
-          throw new Error("The registered device was disconnected or remounted; sync stopped.");
-        await assertNoLinkComponents(currentMatches[0].mountPath, musicRoot, false);
-      },
-      onProgress: ({ completed, total, relativePath, bytes }) => {
-        const progress: SyncProgress = {
-          planId: plan.id,
-          completed,
-          total,
-          relativePath,
-          bytes,
-        };
-        mainWindow?.webContents.send("sync:progress", progress);
-        const operation = plan.operations.find((item) => item.relativePath === relativePath);
-        if (!operation) return;
-        if (
-          (operation.direction === "outbound" || operation.action === "adopt") &&
-          operation.sourceSha256
-        ) {
-          database.upsertManagedEntry({
-            profileId: plan.profileId,
+    const matchingVolumes = currentVolumes.filter(
+      (item) =>
+        item.volumeIdentity === profile.volumeId &&
+        item.identityConfidence === "high" &&
+        !item.isReadOnly,
+    );
+    if (matchingVolumes.length !== 1)
+      throw new Error("The registered device is disconnected or ambiguous.");
+    const musicRoot = path.resolve(
+      matchingVolumes[0].mountPath,
+      ...profile.authorisedMusicPath.split("/"),
+    );
+    await assertNoLinkComponents(matchingVolumes[0].mountPath, musicRoot, false);
+    await assertRootsDoNotOverlap(plan.libraryRoot, musicRoot);
+    if ((await countMatchingMarkers(profile)) !== 1)
+      throw new Error("This device marker is duplicated or ambiguous; sync stopped.");
+    if (musicRoot !== plan.deviceMusicRoot)
+      throw new Error("The device mount path changed; review a fresh plan.");
+    const library = database.getLibrary();
+    if (
+      !library ||
+      !currentScan ||
+      library.rootPath !== plan.libraryRoot ||
+      currentScan.generationId !== plan.libraryScanGeneration
+    )
+      throw new Error("The library scan is stale; scan again and review a fresh plan.");
+    await assertFreshPlanEvidence(plan);
+    const capacity = await readCapacity(musicRoot);
+    const journal = new SqliteJournal(database);
+    const controller = new AbortController();
+    activeControllers.set(plan.id, controller);
+    database.startSyncJob(plan);
+    try {
+      const result = await executeSyncPlan({
+        plan,
+        profile,
+        incomingDirectory: library.rootPath,
+        reserveBytes: capacity.reserveBytes,
+        journal,
+        signal: controller.signal,
+        assertCurrentDevice: async () => {
+          const currentMatches = currentVolumes.filter(
+            (item) =>
+              item.volumeIdentity === profile.volumeId &&
+              item.identityConfidence === "high" &&
+              !item.isReadOnly,
+          );
+          if (
+            currentMatches.length !== 1 ||
+            path.resolve(currentMatches[0].mountPath) !== path.resolve(matchingVolumes[0].mountPath)
+          )
+            throw new Error("The registered device was disconnected or remounted; sync stopped.");
+          await assertNoLinkComponents(currentMatches[0].mountPath, musicRoot, false);
+        },
+        onProgress: ({ completed, total, relativePath, bytes }) => {
+          const progress: SyncProgress = {
+            planId: plan.id,
+            completed,
+            total,
             relativePath,
-            sourceSha256: operation.sourceSha256,
-            deviceSha256: operation.expectedDestinationSha256 ?? operation.sourceSha256,
-            bytes: bytes || operation.bytes,
-            verifiedAtMs: Date.now(),
-          });
-        } else if (operation.action === "remove") {
-          database.deleteManagedEntry(plan.profileId, relativePath);
-        }
-      },
-    });
-    database.finishSyncJob(plan.id, result.state);
-    return result;
-  } catch (error) {
-    database.finishSyncJob(plan.id, "failed");
-    throw error;
+            bytes,
+          };
+          mainWindow?.webContents.send("sync:progress", progress);
+          const operation = plan.operations.find((item) => item.relativePath === relativePath);
+          if (!operation) return;
+          if (
+            (operation.direction === "outbound" || operation.action === "adopt") &&
+            operation.sourceSha256
+          ) {
+            database.upsertManagedEntry({
+              profileId: plan.profileId,
+              relativePath,
+              sourceSha256: operation.sourceSha256,
+              deviceSha256: operation.expectedDestinationSha256 ?? operation.sourceSha256,
+              bytes: bytes || operation.bytes,
+              verifiedAtMs: Date.now(),
+            });
+          } else if (operation.action === "remove") {
+            database.deleteManagedEntry(plan.profileId, relativePath);
+          }
+        },
+      });
+      database.finishSyncJob(plan.id, result.state);
+      return result;
+    } catch (error) {
+      database.finishSyncJob(plan.id, "failed");
+      throw error;
+    } finally {
+      activeControllers.delete(plan.id);
+    }
   } finally {
-    activeControllers.delete(plan.id);
+    activeSyncProfiles.delete(profile.id);
   }
 }
 
@@ -598,6 +629,7 @@ async function runAutoSync(): Promise<void> {
   autoSyncRunning = true;
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
+      if (activeSyncProfiles.has(profile.id)) continue;
       if (database.getRecoveryJobs().some((job) => job.profileId === profile.id)) {
         reportAutomaticSync(
           "waiting",
