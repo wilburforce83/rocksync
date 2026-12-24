@@ -8,7 +8,7 @@ import type {
   PlanOperation,
   SelectionRule,
 } from "../shared/types";
-import { isSelected } from "./selection";
+import { selectionLookup } from "./selection";
 
 export interface PlannerInput {
   library: Map<string, FileEvidence>;
@@ -65,8 +65,9 @@ export function buildPlan(input: PlannerInput): PlanResult {
       );
     }
   }
+  const isSelected = selectionLookup(input.rules);
   for (const relativePath of [...paths].sort()) {
-    const selected = isSelected(relativePath, input.rules);
+    const selected = isSelected(relativePath);
     const comparison = comparePath(relativePath, {
       library: input.library.get(relativePath),
       device: input.device.get(relativePath),

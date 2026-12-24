@@ -33,7 +33,6 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   activeProfileId: "development-device",
   writePolicy: "review-required",
   recoveryJobs: [],
-  cachedDeviceScans: {},
 };
 
 function countLabel(count: number, singular: string): string {
@@ -61,6 +60,7 @@ export default function App() {
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
   const [showReadOnlyVolumes, setShowReadOnlyVolumes] = useState(false);
   const deviceRequest = useRef(0);
+  const [loadingDevice, setLoadingDevice] = useState(false);
   const [importRules, setImportRules] = useState<SelectionRule[]>([]);
   const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
   const [deviceSearch, setDeviceSearch] = useState("");
@@ -86,7 +86,8 @@ export default function App() {
   const [transfer] = useState(createProgressStore);
   const [manualPlanId, setManualPlanId] = useState<string>();
   const transferringId = useSyncExternalStore(transfer.subscribe, () => transfer.read()?.planId);
-  const activePlanId = transferringId ?? manualPlanId;
+  const [autoPlanId, setAutoPlanId] = useState<string>();
+  const activePlanId = transferringId ?? manualPlanId ?? autoPlanId;
   const [stoppingId, setStoppingId] = useState<string>();
   const stopping = Boolean(activePlanId && stoppingId === activePlanId);
   const setPaused = useCallback((id: string, paused: boolean) => {
@@ -325,6 +326,7 @@ export default function App() {
     () =>
       window.rocksync.onAutomaticSyncStatus((status) => {
         setMessage(status.message);
+        setAutoPlanId(status.state === "syncing" ? status.planId : undefined);
         setAutomaticSyncing(status.state === "checking" || status.state === "syncing");
         if (status.state === "failed") void refreshRecovery();
         if (
@@ -348,8 +350,10 @@ export default function App() {
   }, [theme]);
 
   const selected = useMemo(
-    () => (snapshot.scan ? selectedBytes(snapshot.scan.entries, snapshot.rules) : 0n),
-    [snapshot.scan, snapshot.rules],
+    () =>
+      presence?.missingBytes(libraryStates) ??
+      (snapshot.scan ? selectedBytes(snapshot.scan.entries, snapshot.rules) : 0n),
+    [presence, libraryStates, snapshot.scan, snapshot.rules],
   );
   const libraryStats = useMemo(
     () => getCollectionStats(snapshot.scan?.entries ?? []),
@@ -364,6 +368,8 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedVolume) {
+      ++deviceRequest.current;
+      setLoadingDevice(false);
       setDeviceScan(undefined);
       return;
     }
@@ -428,9 +434,17 @@ export default function App() {
   }
 
   async function updateRules(nextRules: SelectionRule[]) {
+    const profileId = snapshot.activeProfileId;
+    const previous = snapshot.rules;
+    setSnapshot((current) => ({ ...current, rules: nextRules }));
+    setPlan(undefined);
     try {
       const rules = await window.rocksync.setSelectionRules(nextRules, snapshot.activeProfileId);
-      setSnapshot((current) => ({ ...current, rules }));
+      setSnapshot((current) =>
+        current.activeProfileId === profileId && current.rules === nextRules
+          ? { ...current, rules }
+          : current,
+      );
       setMessage(
         snapshot.deviceProfiles.some(
           (profile) => profile.id === snapshot.activeProfileId && profile.autoSyncEnabled,
@@ -439,6 +453,11 @@ export default function App() {
           : "Selection saved. Choose Synchronise when ready.",
       );
     } catch (error: unknown) {
+      setSnapshot((current) =>
+        current.activeProfileId === profileId && current.rules === nextRules
+          ? { ...current, rules: previous }
+          : current,
+      );
       setMessage(error instanceof Error ? error.message : "Unable to save selection.");
     }
   }
@@ -554,16 +573,34 @@ export default function App() {
       return;
     }
     setDeviceScan(undefined);
+    setLoadingDevice(true);
+    setMessage("Reading the selected device…");
+    let rulesLoaded = false;
     try {
       const rules = await window.rocksync.getSelectionRules(profile.id);
       if (request !== deviceRequest.current) return;
       setSnapshot((current) => ({ ...current, activeProfileId: profile.id, rules }));
+      rulesLoaded = true;
       const scan = await window.rocksync.scanDevice(profile.id, volume.id);
-      if (request === deviceRequest.current) setDeviceScan(scan);
+      if (request === deviceRequest.current) {
+        setDeviceScan(scan);
+        setMessage(
+          profile.syncPaused
+            ? "Ready to resume. Completed songs will be checked and skipped."
+            : "Device ready.",
+        );
+      }
     } catch {
       if (request !== deviceRequest.current) return;
       setDeviceScan(undefined);
-      setMessage("Unable to load this device profile's selection rules.");
+      if (!rulesLoaded) setSelectedVolume(undefined);
+      setMessage(
+        rulesLoaded
+          ? "Could not read the device. Check the connection and select it again."
+          : "Could not load the saved selection. Select the device again.",
+      );
+    } finally {
+      if (request === deviceRequest.current) setLoadingDevice(false);
     }
   }
 
@@ -866,7 +903,7 @@ export default function App() {
       (plan?.operations ?? []).filter((operation) => isAudioPath(operation.relativePath)).length,
     [plan],
   );
-  const transferBusy = busy || Boolean(activePlanId) || automaticSyncing;
+  const transferBusy = busy || Boolean(activePlanId) || automaticSyncing || loadingDevice;
 
   return (
     <main className="appShell">
@@ -981,7 +1018,7 @@ export default function App() {
               states={libraryStates}
               presence={presence}
               entries={snapshot.scan.entries}
-              rules={snapshot.rules}
+              disabled={transferBusy}
               search={search}
               onToggle={transferBusy ? () => {} : handleToggle}
               sort={librarySort}
@@ -1046,7 +1083,12 @@ export default function App() {
                 <option value="size">Size</option>
               </select>
             </label>
-            <button type="button" className="sortButton" onClick={() => void refreshVolumes()}>
+            <button
+              type="button"
+              className="sortButton"
+              disabled={transferBusy}
+              onClick={() => void refreshVolumes()}
+            >
               Refresh
             </button>
           </div>
@@ -1277,8 +1319,9 @@ export default function App() {
               </div>
               <TransferEstimate plan={plan} selected={reviewedOperationIds} />
               <p>
-                RockSync only copies files that are missing or have different contents. Your library
-                will not be changed.
+                {plan.operations.some((op) => op.method === "direct")
+                  ? "New songs appear on the player while copying. Use Stop after this file before ejecting to avoid leaving an unfinished song."
+                  : "Only missing files will be copied. Your library stays unchanged."}
               </p>
             </div>
             <footer className="reviewFooter">

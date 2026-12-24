@@ -110,11 +110,17 @@ function sendToWindow(channel: string, value: unknown): void {
     mainWindow.webContents.send(channel, value);
 }
 
-function reportAutomaticSync(state: AutomaticSyncState, message: string, profileId?: string): void {
+function reportAutomaticSync(
+  state: AutomaticSyncState,
+  message: string,
+  profileId?: string,
+  planId?: string,
+): void {
   const key = `${state}:${profileId ?? ""}:${message}`;
   if (key === lastAutomaticSyncStatusKey) return;
   lastAutomaticSyncStatusKey = key;
   const status: AutomaticSyncStatus = {
+    planId,
     state,
     profileId,
     message,
@@ -225,11 +231,6 @@ function getSnapshot(): AppSnapshot {
     deviceProfiles,
     activeProfileId,
     writePolicy: "review-required",
-    cachedDeviceScans: Object.fromEntries(
-      deviceProfiles
-        .map((profile) => [profile.id, database.getScanCache(`device:${profile.id}`)] as const)
-        .filter((entry): entry is [string, ScanResult] => entry[1] !== undefined),
-    ),
     recoveryJobs: database.getRecoveryJobs().map((job) => ({
       jobId: job.jobId,
       profileId: job.profileId,
@@ -908,6 +909,7 @@ async function runAutoSync(): Promise<void> {
           "syncing",
           `Automatic sync started for ${plan.operations.length} eligible outbound addition${plan.operations.length === 1 ? "" : "s"}.`,
           profile.id,
+          plan.id,
         );
         const approved = createImmutablePlan({
           id: plan.id,
@@ -1094,7 +1096,6 @@ handle("device:scan", async (event, profileId: unknown, volumeId: unknown) => {
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; scan stopped.");
   const result = await scanDirectory(musicRoot, { rootKind: "device" });
-  database.saveScanCache(`device:${profile.id}`, result);
   return result;
 });
 handle("device:choose-music-directory", async (event, volumeId: unknown) => {

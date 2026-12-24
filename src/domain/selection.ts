@@ -73,10 +73,32 @@ export function toggleRule(
   return next.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 }
 
+// Compile once for a whole inventory. Each file only visits its own ancestors.
+export function selectionLookup(rules: SelectionRule[]) {
+  const folders = new Map<string, SelectionRule["state"]>();
+  const files = new Map<string, SelectionRule["state"]>();
+  for (const rule of rules)
+    (rule.scope === "folder" ? folders : files).set(
+      normaliseRelativePath(rule.relativePath),
+      rule.state,
+    );
+  return (path: string) => {
+    let state = files.get(path) ?? folders.get(path);
+    for (
+      let end = path.lastIndexOf("/");
+      state === undefined && end > 0;
+      end = path.lastIndexOf("/", end - 1)
+    )
+      state = folders.get(path.slice(0, end));
+    return (state ?? folders.get("")) === "include";
+  };
+}
+
 export function selectedBytes(entries: ScanEntry[], rules: SelectionRule[]): bigint {
+  const selected = selectionLookup(rules);
   return entries.reduce(
     (total, entry) =>
-      entry.kind === "file" && isSelected(entry.relativePath, rules) ? total + entry.bytes : total,
+      entry.kind === "file" && selected(entry.relativePath) ? total + entry.bytes : total,
     0n,
   );
 }
@@ -101,36 +123,21 @@ export function selectSubtree(
 }
 
 export function selectionStates(entries: ScanEntry[], rules: SelectionRule[]) {
-  const folders = new Map<string, SelectionRule["state"]>();
-  const files = new Map<string, SelectionRule["state"]>();
-  for (const rule of rules)
-    (rule.scope === "folder" ? folders : files).set(
-      normaliseRelativePath(rule.relativePath),
-      rule.state,
-    );
+  const selected = selectionLookup(rules);
   const results = new Map<string, TriState>();
   for (const entry of entries) {
     if (entry.kind !== "file") continue;
     const path = entry.relativePath;
-    const parents: string[] = [];
-    let selected = files.get(path) ?? folders.get(path);
+    const value = selected(path) ? "checked" : "unchecked";
+    results.set(path, value);
     for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
       const parent = path.slice(0, end);
-      selected ??= folders.get(parent);
-      parents.push(parent);
-    }
-    const value = (selected ?? folders.get("")) === "include" ? "checked" : "unchecked";
-    results.set(path, value);
-    for (const parent of parents) {
       const other = results.get(parent);
       results.set(parent, other && other !== value ? "mixed" : value);
     }
   }
   for (const entry of entries)
     if (entry.kind === "directory" && !results.has(entry.relativePath))
-      results.set(
-        entry.relativePath,
-        isSelected(entry.relativePath, rules) ? "checked" : "unchecked",
-      );
+      results.set(entry.relativePath, selected(entry.relativePath) ? "checked" : "unchecked");
   return results;
 }

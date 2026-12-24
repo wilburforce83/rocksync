@@ -57,6 +57,18 @@ export class FolderPresence {
     );
   }
 
+  missingBytes(states: ReadonlyMap<string, string>) {
+    let bytes = 0n;
+    for (const [path, entry] of this.wanted)
+      if (
+        entry &&
+        states.get(entry.relativePath) === "checked" &&
+        !this.matches(path, this.present.get(path))
+      )
+        bytes += entry.bytes;
+    return bytes;
+  }
+
   status(relativePath: string) {
     const folder = this.folders.get(key(relativePath));
     if (!folder?.exists) return undefined;

@@ -90,6 +90,9 @@ async function run() {
   await waitFor(
     "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
   );
+  const badgeColour = () =>
+    evaluate("getComputedStyle(document.querySelector('.libraryPane .treeStatus')).color");
+  assert.equal(await badgeColour(), "rgb(240, 151, 146)");
   await click(".statusBar button", "Resolve sync issue");
   await waitFor("document.querySelector('.recoveryOperation')");
   await click(".recoveryHint button", "Show technical details");
@@ -124,6 +127,7 @@ async function run() {
   await click(".syncSummaryPanel .syncButton");
   await visible(".transferStrip progress");
   await waitFor("document.querySelector('.libraryPane .treeStatus')?.textContent === 'On device'");
+  assert.equal(await badgeColour(), "rgb(131, 198, 154)");
   assert.match(await body(), /Verifying copy/);
   assert.match(await body(), /Recent 1.00 MB\/s/);
   assert.match(await body(), /Average 2.00 MB\/s/);

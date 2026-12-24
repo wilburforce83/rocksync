@@ -236,6 +236,7 @@ export type AutomaticSyncState =
   | "failed";
 
 export interface AutomaticSyncStatus {
+  planId?: string;
   state: AutomaticSyncState;
   profileId?: string;
   message: string;
@@ -344,7 +345,6 @@ export interface AppSnapshot {
   activeProfileId: string;
   writePolicy: "review-required";
   recoveryJobs: RecoveryJob[];
-  cachedDeviceScans: Record<string, ScanResult>;
 }
 
 export interface RecoveryCleanupSummary {

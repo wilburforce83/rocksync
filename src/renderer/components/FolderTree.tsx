@@ -1,7 +1,7 @@
 import type { FolderPresence } from "../folder-presence";
 import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from "react";
-import type { ScanEntry, SelectionRule } from "../../shared/types";
-import { isSelected, type TriState } from "../../domain/selection";
+import type { ScanEntry } from "../../shared/types";
+import type { TriState } from "../../domain/selection";
 
 interface TreeNode {
   name: string;
@@ -15,7 +15,7 @@ interface FolderTreeProps {
   presence?: FolderPresence;
   states: Map<string, TriState>;
   entries: ScanEntry[];
-  rules: SelectionRule[];
+  disabled?: boolean;
   search: string;
   onToggle: (relativePath: string, state: "include" | "exclude", scope: "folder" | "file") => void;
   sort: "name" | "size";
@@ -90,19 +90,6 @@ function nodeMatches(node: TreeNode, search: string): boolean {
   );
 }
 
-function nodeHasFilter(
-  node: TreeNode,
-  rules: SelectionRule[],
-  filter: FolderTreeProps["statusFilter"],
-): boolean {
-  if (filter === "all") return true;
-  if (node.kind === "file") {
-    const selected = isSelected(node.relativePath, rules);
-    return filter === "selected" ? selected : !selected;
-  }
-  return node.children.some((child) => nodeHasFilter(child, rules, filter));
-}
-
 function directoryPaths(nodes: TreeNode[]): string[] {
   return nodes.flatMap((node) =>
     node.kind === "directory"
@@ -114,19 +101,22 @@ function directoryPaths(nodes: TreeNode[]): string[] {
 export function TreeCheckbox({
   state,
   label,
+  disabled,
   onChange,
 }: {
   state: TriState;
   label: string;
+  disabled?: boolean;
   onChange: () => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = state === "mixed";
-  }, [state]);
+  });
   return (
     <input
       ref={ref}
+      disabled={disabled}
       type="checkbox"
       checked={state === "checked"}
       aria-label={label}
@@ -161,7 +151,7 @@ function TreeRow({
   node,
   depth,
   entries,
-  rules,
+  disabled,
   search,
   onToggle,
   collapsed,
@@ -175,15 +165,23 @@ function TreeRow({
   collapsed: Set<string>;
   onToggleCollapsed: (relativePath: string) => void;
 }) {
-  const visible = nodeMatches(node, search) && nodeHasFilter(node, rules, statusFilter);
+  const checked = states.get(node.relativePath) ?? "unchecked";
+  const visible =
+    nodeMatches(node, search) &&
+    (statusFilter === "all" ||
+      checked === "mixed" ||
+      (statusFilter === "selected") === (checked === "checked"));
   if (!visible) return null;
-  const state = states.get(node.relativePath)!;
+  const state = checked;
   const isFiltered =
     Boolean(search) && !node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const isCollapsed = node.kind === "directory" && !search && collapsed.has(node.relativePath);
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.target !== event.currentTarget) return;
-    if (event.key === " " || event.key === "Enter") {
+    if (event.key === "Enter" && node.kind === "directory") {
+      event.preventDefault();
+      onToggleCollapsed(node.relativePath);
+    } else if (!disabled && (event.key === " " || event.key === "Enter")) {
       event.preventDefault();
       onToggle(
         node.relativePath,
@@ -225,6 +223,7 @@ function TreeRow({
           </span>
         )}
         <TreeCheckbox
+          disabled={disabled}
           state={state}
           label={`${state === "checked" ? "Deselect" : "Select"} ${node.relativePath}`}
           onChange={() =>
@@ -253,7 +252,7 @@ function TreeRow({
               entries,
               states,
               presence,
-              rules,
+              disabled,
               search: node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())
                 ? ""
                 : search,
@@ -283,7 +282,7 @@ export default function FolderTree({
   states,
   presence,
   entries,
-  rules,
+  disabled,
   search,
   onToggle,
   sort,
@@ -315,7 +314,7 @@ export default function FolderTree({
               entries,
               states,
               presence,
-              rules,
+              disabled,
               search,
               onToggle,
               node,

@@ -184,7 +184,6 @@ contextBridge.exposeInMainWorld("rocksync", {
     activeProfileId: profile.id,
     writePolicy: "review-required",
     recoveryJobs: pending ? [job] : [],
-    cachedDeviceScans: { [profile.id]: deviceScan },
   }),
   chooseLibrary: async () => ({
     library: { id: "primary-library", rootPath: scan.root },

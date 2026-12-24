@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScanEntry, SelectionRule } from "../../shared/types";
 import { TreeCheckbox } from "./FolderTree";
-import { isSelected, type TriState } from "../../domain/selection";
+import { selectionLookup, type TriState } from "../../domain/selection";
 
 type DeviceSyncState = "in-library" | "not-selected" | "not-in-library" | "mixed" | "unknown";
 
@@ -17,12 +17,12 @@ interface TreeNode {
 function getFileState(
   relativePath: string,
   libraryFiles: Set<string>,
-  rules: SelectionRule[],
+  selected: (path: string) => boolean,
   hasLibraryScan: boolean,
 ): DeviceSyncState {
   if (!hasLibraryScan) return "unknown";
   if (!libraryFiles.has(relativePath)) return "not-in-library";
-  return isSelected(relativePath, rules) ? "in-library" : "not-selected";
+  return selected(relativePath) ? "in-library" : "not-selected";
 }
 
 function buildTree(
@@ -45,6 +45,7 @@ function buildTree(
       .filter((entry) => entry.kind === "file")
       .map((entry) => entry.relativePath),
   );
+  const selected = selectionLookup(rules);
   const hasLibraryScan = libraryEntries !== undefined;
 
   for (const entry of entries) {
@@ -62,7 +63,7 @@ function buildTree(
           children: [],
           syncState:
             index === parts.length - 1 && entry.kind === "file"
-              ? getFileState(relativePath, libraryFiles, rules, hasLibraryScan)
+              ? getFileState(relativePath, libraryFiles, selected, hasLibraryScan)
               : "unknown",
         };
         parent.children.push(child);

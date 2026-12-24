@@ -27,6 +27,9 @@ it("tracks actual files at every level independent of selection and updates only
   );
   const folders = new FolderPresence(library, device);
   expect(folders.status("Other")).toBeUndefined();
+  expect(
+    folders.missingBytes(new Map(library.entries.map((e) => [e.relativePath, "checked"]))),
+  ).toBe(30n);
   expect(folders.status("Artist/Café")).toBe("Partially on device");
   expect(folders.status("Artist/B")).toBe("Partially on device");
   let changed = 0;
