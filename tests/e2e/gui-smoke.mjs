@@ -3,123 +3,153 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow } from "electron";
-import { createServer } from "vite";
+import { setTimeout as delay } from "node:timers/promises";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const preload = path.join(root, "tests/e2e/preload.cjs");
-console.log(
-  `Electron e2e bootstrap: type=${process.type ?? "unknown"} version=${process.versions.electron ?? "none"} platform=${process.platform}`,
-);
-const server = await createServer({
-  root,
-  configFile: path.join(root, "vite.renderer.config.mts"),
-  server: { host: "127.0.0.1", port: 0, strictPort: false },
-});
-await server.listen();
-const address = server.httpServer.address();
-const port = typeof address === "object" && address ? address.port : 5173;
-console.log(`GUI e2e Vite server listening on ${port}`);
-
 app.disableHardwareAcceleration();
-app.commandLine.appendSwitch("disable-gpu");
-if (process.platform === "linux") app.commandLine.appendSwitch("no-sandbox");
+const timeout = setTimeout(() => {
+  console.error("GUI test timed out");
+  app.exit(1);
+}, 60000);
 
-function withTimeout(promise, label, milliseconds = 15_000) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(
-        () => reject(new Error(`${label} timed out after ${milliseconds} ms`)),
-        milliseconds,
-      ),
-    ),
-  ]);
-}
-
-let window;
-try {
-  await withTimeout(app.whenReady(), "Electron ready");
-  console.log("GUI e2e Electron ready");
-  window = new BrowserWindow({
+async function run() {
+  await app.whenReady();
+  const { build } = await import("vite");
+  const outDir = path.join(app.getPath("userData"), "renderer");
+  await build({
+    configFile: path.join(root, "vite.renderer.config.mts"),
+    base: "./",
+    build: { outDir, emptyOutDir: true },
+    logLevel: "warn",
+  });
+  const window = new BrowserWindow({
     show: false,
     width: 1180,
     height: 760,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, preload },
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+      preload,
+    },
   });
-  console.log("GUI e2e loading renderer");
-  await withTimeout(window.loadURL(`http://127.0.0.1:${port}/index.html`), "Renderer load");
-  console.log("GUI e2e renderer loaded");
-  const initial = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(initial, /Master library/);
-  assert.match(initial, /Synthetic Clip Zip/);
-  assert.doesNotMatch(initial, /Read-only image/);
-
-  await window.webContents.executeJavaScript(
-    "document.querySelector('.readOnlyToggle input')?.click();",
+  const errors = [];
+  window.webContents.on("render-process-gone", (_event, details) => errors.push(details.reason));
+  window.webContents.on("preload-error", (_event, _file, error) => errors.push(error.message));
+  window.webContents.on("console-message", (details) => {
+    if (details.level === "error") errors.push(details.message);
+  });
+  const evaluate = (source) => window.webContents.executeJavaScript(source);
+  async function waitFor(expression) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await evaluate("Boolean(" + expression + ")")) return;
+      await delay(50);
+    }
+    throw new Error(
+      "Missing " +
+        expression +
+        " " +
+        errors.join(" ") +
+        " " +
+        (await evaluate("document.body.innerText.slice(-500)")),
+    );
+  }
+  async function click(selector, text = "") {
+    const el = `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b=>!b.disabled && b.textContent.includes(${JSON.stringify(text)}))`;
+    await waitFor(el);
+    await evaluate(el + ".click()");
+  }
+  async function visible(selector) {
+    await waitFor(`document.querySelector('${selector}')`);
+    const rect = await evaluate(`(() => {
+      const el = document.querySelector('${selector}');
+      const {top, bottom, left, right, width, height} = el.getBoundingClientRect();
+      return {top, bottom, left, right, vw: innerWidth, vh: innerHeight,
+        hit: el.contains(document.elementFromPoint(left+width/2,top+height/2))};
+    })()`);
+    console.log(selector, rect);
+    assert.ok(
+      rect.top >= 0 &&
+        rect.bottom <= rect.vh &&
+        rect.left >= 0 &&
+        rect.right <= rect.vw &&
+        rect.hit,
+      selector + " must be visible and hit-testable",
+    );
+  }
+  await window.loadFile(path.join(outDir, "index.html"));
+  await waitFor("document.body.textContent.includes('Synthetic Clip Zip')");
+  await evaluate("window.confirm = () => true; true");
+  const body = () => evaluate("document.body.textContent");
+  assert.match(await body(), /Master library/);
+  assert.doesNotMatch(await body(), /Read-only image/);
+  await click("button.volumeRow", "Synthetic Clip Zip");
+  await click(".statusBar button", "Resolve sync issue");
+  await waitFor("document.querySelector('.recoveryOperation')");
+  await click(".recoveryHint button", "Show technical details");
+  await waitFor("document.querySelectorAll('.recoveryOperation').length === 88");
+  await waitFor(
+    "document.querySelector('.recoveryList').scrollHeight > document.querySelector('.recoveryList').clientHeight",
   );
-  const withReadOnly = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(withReadOnly, /Read-only image/);
-  await window.webContents.executeJavaScript(
-    "document.querySelector('.readOnlyToggle input')?.click();",
+  await visible(".recoveryPanel .reviewHeader button");
+  await visible(".recoveryCleanupAll");
+  await click(".recoveryPanel button", "Close");
+  await click(".statusBar .reviewButton");
+  await visible(".recoveryCleanupAll");
+  await evaluate("document.querySelector('dialog').requestClose()");
+  await waitFor("!document.querySelector('.reviewOverlay')");
+  await click(".statusBar .syncButton");
+  await waitFor("document.body.textContent.includes('Test journal unavailable')");
+  await click("button", "Try again");
+  await visible(".recoveryCleanupAll");
+  await click(".recoveryCleanupAll");
+  await waitFor("!document.querySelector('.reviewOverlay')");
+  await click(".statusBar .syncButton");
+  await visible(".syncSummaryPanel .syncButton");
+  await click(".syncSummaryPanel button", "Review details");
+  await visible(".reviewPanel .reviewHeader button");
+  await click(".reviewPanel button", "Close");
+  await click(".statusBar .syncButton");
+  await click(".syncSummaryPanel .syncButton");
+  await waitFor("document.body.textContent.includes('Synchronised 1 item')");
+  await click(".readOnlyToggle input");
+  assert.match(await body(), /Read-only image/);
+  await click(".readOnlyToggle input");
+  await click(".toolbarActions button", "Change library");
+  await click(".toolbarActions button", "Scan");
+  await waitFor("document.body.textContent.includes('1 song')");
+  assert.doesNotMatch(await body(), /track\.mp3/);
+  await click('.libraryPane [aria-label="Expand Artist"]');
+  await click('.libraryPane [aria-label="Expand Artist/Album"]');
+  assert.match(await body(), /track\.mp3/);
+  await click('.libraryPane [aria-label="Collapse Artist"]');
+  assert.doesNotMatch(await body(), /track\.mp3/);
+  await click(".volumeRow", "Unregistered Clip Zip");
+  await click("button", "Set up selected device");
+  await waitFor("document.body.textContent.includes('Set up Unregistered Clip Zip')");
+  await click("button", "Choose music folder");
+  await waitFor(
+    "document.body.textContent.includes('Unregistered Clip Zip registered and scanned')",
   );
-
-  await window.webContents.executeJavaScript(
-    "document.querySelector('button')?.click(); document.querySelectorAll('button')[1]?.click();",
+  assert.match(await body(), /Not in library/);
+  const theme = await evaluate("document.documentElement.dataset.theme");
+  await click('[aria-label="Toggle light and dark theme"]');
+  await waitFor(`document.documentElement.dataset.theme !== "${theme}"`);
+  await click(".statusBar .reviewButton");
+  await waitFor("document.querySelectorAll('.reviewOperation').length === 1763");
+  await visible(".planBlock");
+  assert.match(await body(), /Add or update on device/);
+  window.setSize(900, 600);
+  await waitFor("innerWidth<=900");
+  await visible(".reviewPanel .reviewHeader button");
+  await visible(".reviewPanel .reviewFooter .syncButton");
+  assert.ok(await evaluate("document.querySelector('.reviewPanel .syncButton').disabled"));
+  await evaluate(
+    "document.querySelector('.reviewOperation:last-child').scrollIntoView({block:'end'})",
   );
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const afterLibrary = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(afterLibrary, /1 song/);
-  assert.match(afterLibrary, /Artist/);
-  assert.doesNotMatch(afterLibrary, /track\.mp3/);
-
-  await window.webContents.executeJavaScript(
-    "document.querySelector('[aria-label=\"Expand Artist\"]')?.click();",
-  );
-  const expandedLibrary = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(expandedLibrary, /track\.mp3/);
-  await window.webContents.executeJavaScript(
-    "document.querySelector('[aria-label=\"Collapse Artist\"]')?.click();",
-  );
-  const collapsedLibrary = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.doesNotMatch(collapsedLibrary, /track\.mp3/);
-
-  await window.webContents.executeJavaScript(`
-    [...document.querySelectorAll('button.volumeRow')]
-      .find((button) => button.textContent.includes('Unregistered Clip Zip'))?.click();
-  `);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  await window.webContents.executeJavaScript(
-    "[...document.querySelectorAll('button')].find((button) => button.textContent.includes('Set up selected device'))?.click();",
-  );
-  const setupDialog = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(setupDialog, /Set up Unregistered Clip Zip/);
-
-  await window.webContents.executeJavaScript(`
-    window.confirm = () => true;
-    [...document.querySelectorAll('button')]
-      .find((button) => button.textContent.includes('Choose music folder'))?.click();
-  `);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const afterSetup = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(afterSetup, /Unregistered Clip Zip registered and scanned/);
-  assert.match(afterSetup, /Not in library/);
-
-  await window.webContents.executeJavaScript(
-    "document.querySelector('[aria-label=\"Toggle light and dark theme\"]')?.click();",
-  );
-  const theme = await window.webContents.executeJavaScript(
-    "document.documentElement.dataset.theme",
-  );
-  assert.equal(theme, "dark");
-
-  await window.webContents.executeJavaScript(
-    "[...document.querySelectorAll('button')].find((button) => button.textContent.includes('Review details'))?.click();",
-  );
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const review = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(review, /Review sync details/);
-  assert.match(review, /Add or update on device/);
-
+  await visible(".reviewOperation:last-child");
+  await visible(".reviewPanel .reviewHeader button");
   if (process.env.ROCKSYNC_CAPTURE_SCREENSHOTS === "1") {
     const screenshots = path.join(root, "docs", "screenshots");
     await mkdir(screenshots, { recursive: true });
@@ -127,15 +157,18 @@ try {
     await writeFile(path.join(screenshots, "workbench-review.png"), image.toPNG());
   }
 
-  window.setSize(900, 600);
-  const size = window.getSize();
-  assert.deepEqual(size, [900, 600]);
-  console.log(
-    "RockSync Electron GUI smoke: first launch, synthetic scan, theme, plan review and resize passed.",
-  );
-} finally {
-  window?.destroy();
-  await server.close();
-  if (app.isReady()) app.quit();
-  else app.exit(1);
+  assert.deepEqual(errors, []);
+  console.log("RockSync GUI tests passed");
+  window.destroy();
 }
+
+// Electron emits ready after the entry module has finished evaluating.
+void run()
+  .then(() => {
+    clearTimeout(timeout);
+    app.quit();
+  })
+  .catch((error) => {
+    console.error(error);
+    app.exit(1);
+  });

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatBytes } from "../../domain/capacity";
+import Modal from "./Modal";
 import type { RecoveryDetail } from "../../shared/types";
 
 interface RecoveryCenterProps {
@@ -7,6 +7,8 @@ interface RecoveryCenterProps {
   busy: boolean;
   loading: boolean;
   statusMessage?: string;
+  loadError?: string;
+  onRetry: () => void;
   onClose: () => void;
   onRestore: (jobId: string, operationId: string) => void;
   onCleanup: (jobId: string, operationId: string) => void;
@@ -19,6 +21,8 @@ export default function RecoveryCenter({
   busy,
   loading,
   statusMessage,
+  loadError,
+  onRetry,
   onClose,
   onRestore,
   onCleanup,
@@ -26,126 +30,133 @@ export default function RecoveryCenter({
   onExport,
 }: RecoveryCenterProps) {
   const [showTechnical, setShowTechnical] = useState(false);
+  const ready = !loading && !loadError && details.length > 0;
   return (
-    <div className="reviewOverlay" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+    <Modal titleId="recovery-title" onDismiss={busy ? undefined : onClose}>
       <section className="recoveryPanel">
         <header className="reviewHeader">
           <div>
             <h2 id="recovery-title">Sync paused</h2>
-            <span>RockSync paused a previous sync. Your library was not changed.</span>
+            <span>Check the interrupted sync before starting another transfer.</span>
           </div>
           <button type="button" onClick={onClose} disabled={busy}>
             Close
           </button>
         </header>
-        <div className="recoveryList">
+        <div className="recoveryList" aria-busy={loading || busy}>
           {loading ? (
-            <div className="emptyState compact">
-              <strong>Loading recovery details…</strong>
-              <span>RockSync is checking the interrupted journal and device state.</span>
+            <div className="emptyState compact" role="status">
+              Reading the local sync journal…
             </div>
-          ) : details.length === 0 ? (
+          ) : loadError ? (
+            <div className="emptyState compact" role="alert">
+              <strong>Couldn’t load the interrupted sync</strong>
+              <span>{loadError}</span>
+              <button type="button" onClick={onRetry}>
+                Try again
+              </button>
+            </div>
+          ) : !ready ? (
             <div className="emptyState compact">
-              <strong>No recovery jobs</strong>
-              <span>
-                Interrupted and failed jobs will appear here without being resumed automatically.
-              </span>
+              <strong>No interrupted syncs</strong>
+              <span>Close this window to continue.</span>
             </div>
           ) : (
-            details.map((detail) => (
-              <section className="recoveryJob" key={detail.job.jobId}>
-                <div className="recoveryJobHeader">
-                  <div>
-                    <strong>Finish the interrupted sync</strong>
-                    <span>
-                      {detail.files.length} file{detail.files.length === 1 ? "" : "s"} checked ·
-                      recovery data {formatBytes(detail.job.storageBytes ?? 0n)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onExport(detail.job.jobId)}
-                    disabled={busy}
-                    title="Export technical information for troubleshooting"
-                  >
-                    Export technical log
-                  </button>
-                </div>
-                {detail.files.map((file) => (
-                  <div className="recoveryOperation" key={file.operationId}>
-                    <div className="recoveryOperationMain">
-                      <strong title={file.relativePath}>{file.relativePath}</strong>
+            details.map(({ job, files }) => {
+              const pending = files.filter((file) => file.state !== "cleaned");
+              const completed = pending.filter((file) => file.state === "committed").length;
+              const visible = showTechnical
+                ? pending
+                : pending.filter(
+                    (file) =>
+                      file.backupPath || (file.state !== "committed" && file.state !== "skipped"),
+                  );
+              return (
+                <section className="recoveryJob" key={job.jobId}>
+                  <div className="recoveryJobHeader">
+                    <div>
+                      <strong>{new Date(job.createdAtMs).toLocaleString()}</strong>
                       <span>
-                        {file.destinationState === "missing"
-                          ? "Not copied"
-                          : file.destinationState === "matches-backup" || file.state === "committed"
-                            ? "Copied safely"
-                            : "Needs checking"}
+                        {completed} completed · {pending.length} records left to clear
                       </span>
-                      {showTechnical && (
-                        <small>
-                          State: {file.state} · destination: {file.destinationState} · backup:{" "}
-                          {file.backupVerified ? "verified" : "not verified"}
-                          {file.message ? ` · ${file.message}` : ""}
-                        </small>
+                      {job.deviceAvailable === false && pending.length > 0 && (
+                        <span>Reconnect the registered device to clean up these files.</span>
                       )}
                     </div>
-                    <span className="operationBytes">{formatBytes(file.backupBytes)}</span>
-                    <div className="recoveryActions">
-                      <button
-                        type="button"
-                        onClick={() => onRestore(detail.job.jobId, file.operationId)}
-                        disabled={
-                          busy || !file.backupVerified || file.destinationState === "different"
-                        }
-                        title={
-                          file.destinationState === "different"
-                            ? "The destination differs; it will not be overwritten."
-                            : undefined
-                        }
-                      >
-                        {busy ? "Working…" : "Restore file"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onCleanup(detail.job.jobId, file.operationId)}
-                        disabled={busy || Boolean(file.backupPath && !file.backupVerified)}
-                      >
-                        {busy ? "Working…" : "Clean up"}
-                      </button>
-                    </div>
+                    <button type="button" onClick={() => onExport(job.jobId)} disabled={busy}>
+                      Export technical log
+                    </button>
                   </div>
-                ))}
-              </section>
-            ))
+                  {visible.length === 0 && (
+                    <p className="recoverySummary">
+                      Use Clean up all to clear the remaining sync record.
+                    </p>
+                  )}
+                  {visible.map((file) => (
+                    <div className="recoveryOperation" key={file.operationId}>
+                      <div className="recoveryOperationMain">
+                        <strong title={file.relativePath}>{file.relativePath}</strong>
+                        <span>
+                          {file.state === "committed"
+                            ? "Completed in the previous sync"
+                            : file.state === "restored"
+                              ? "Restored"
+                              : file.state === "skipped"
+                                ? "Skipped"
+                                : file.message || "Transfer interrupted"}
+                        </span>
+                        {showTechnical && (
+                          <small>
+                            Journal state {file.state} ·{" "}
+                            {file.backupPath ? "Backup recorded" : "No backup recorded"}
+                          </small>
+                        )}
+                      </div>
+                      <div className="recoveryActions">
+                        {file.backupPath && file.state !== "restored" && (
+                          <button
+                            type="button"
+                            onClick={() => onRestore(job.jobId, file.operationId)}
+                            disabled={busy || job.deviceAvailable === false}
+                          >
+                            Verify and restore
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onCleanup(job.jobId, file.operationId)}
+                          disabled={busy || job.deviceAvailable === false}
+                        >
+                          Clean up
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </section>
+              );
+            })
           )}
         </div>
-        {details.length > 0 && (
+        {ready && (
           <footer className="recoveryHint">
-            {statusMessage && (
-              <span className="recoveryStatus" role="status">
-                {statusMessage}
-              </span>
-            )}
-            <span>
-              Clean up removes only RockSync recovery data. Restore is available only when a
-              verified backup exists.
+            <span className="recoveryStatus" role="status">
+              {statusMessage ||
+                "Clean up clears sync records and temporary files. Music stays in place. Restore any backups you need first."}
             </span>
-            <button
-              type="button"
-              className="recoveryCleanupAll"
-              onClick={onCleanupAll}
-              disabled={busy}
-              title="Remove all verified RockSync temporary and recovery files"
-            >
-              Clean up all
-            </button>
             <button type="button" onClick={() => setShowTechnical((current) => !current)}>
               {showTechnical ? "Hide technical details" : "Show technical details"}
+            </button>
+            <button
+              type="button"
+              className="recoveryCleanupAll syncButton"
+              onClick={onCleanupAll}
+              disabled={busy}
+            >
+              {busy ? "Working…" : "Clean up all"}
             </button>
           </footer>
         )}
       </section>
-    </div>
+    </Modal>
   );
 }

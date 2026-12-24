@@ -166,7 +166,6 @@
 .setupPanel {
   width: min(560px, 100%);
   display: grid;
-  grid-template-rows: 62px minmax(0, 1fr) 56px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 28px #0005;
@@ -174,7 +173,6 @@
 .syncSummaryPanel {
   width: min(560px, 100%);
   display: grid;
-  grid-template-rows: 62px minmax(0, 1fr) 56px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 28px #0005;
@@ -252,20 +250,46 @@
   display: flex;
   gap: 6px;
 }
-.reviewOverlay {
+.reviewOverlay[open] {
   position: fixed;
   inset: 0;
-  z-index: 5;
+  margin: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  color: inherit;
+  background: transparent;
   display: grid;
+  /* An implicit auto track can grow to the full height of a long operation list. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  padding: 28px;
-  background: color-mix(in srgb, var(--app-background) 72%, #000 28%);
+  padding: min(28px, 4vmin);
+}
+.reviewOverlay::backdrop {
+  background: #0006;
+}
+.reviewOverlay > section {
+  min-height: 0;
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.reviewOverlay > :is(.reviewPanel, .recoveryPanel, .setupPanel, .syncSummaryPanel) {
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+.setupBody,
+.syncSummaryBody,
+.aboutBody {
+  min-height: 0;
+  overflow: auto;
 }
 .reviewPanel {
   width: min(900px, 100%);
-  max-height: min(680px, 100%);
+  height: min(680px, 100%);
   display: grid;
-  grid-template-rows: 62px minmax(0, 1fr) 56px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 28px #0005;
@@ -374,9 +398,8 @@
 }
 .recoveryPanel {
   width: min(980px, 100%);
-  max-height: min(720px, 100%);
+  height: min(720px, 100%);
   display: grid;
-  grid-template-rows: 62px minmax(0, 1fr) auto;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 28px #0005;
@@ -431,7 +454,13 @@
 }
 .recoveryStatus {
   color: var(--cool);
+  max-height: 16vh;
+  overflow: auto;
   font-weight: 650;
+}
+.recoverySummary {
+  margin: 12px;
+  color: var(--muted);
 }
 .recoveryCleanupAll {
   white-space: nowrap;
@@ -493,7 +522,7 @@
   font-size: 11px;
 }
 .recoveryOperation {
-  grid-template-columns: minmax(0, 1fr) 76px auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
 }
 .recoveryOperation:last-child {

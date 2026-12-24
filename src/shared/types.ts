@@ -219,6 +219,7 @@ export interface RecoveryOperation {
 }
 
 export interface RecoveryJob {
+  deviceAvailable?: boolean;
   jobId: string;
   profileId: string;
   state: SyncJobState;

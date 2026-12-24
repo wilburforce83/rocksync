@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import FolderTree from "../components/FolderTree";
 import DevicePane from "../components/DevicePane";
 import CapacityStrip from "../components/CapacityStrip";
+import Modal from "../components/Modal";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
 import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
@@ -79,6 +80,8 @@ export default function App() {
   >([]);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryLoading, setRecoveryLoading] = useState(false);
+  const [recoveryError, setRecoveryError] = useState("");
+  const recoveryRequest = useRef(0);
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -89,10 +92,6 @@ export default function App() {
       .getSnapshot()
       .then((next) => {
         setSnapshot(next);
-        void window.rocksync
-          .getRecoveryDetails()
-          .then(setRecoveryDetails)
-          .catch(() => undefined);
         if (next.recoveryJobs.length > 0) {
           setMessage(
             `${next.recoveryJobs.length} previous sync job${next.recoveryJobs.length === 1 ? "" : "s"} need recovery review before another sync.`,
@@ -141,11 +140,21 @@ export default function App() {
     window.addEventListener("mouseup", up);
   }
 
-  async function refreshRecovery(): Promise<
-    import("../../shared/types").RecoveryDetail[] | undefined
-  > {
+  const refreshRecovery = useCallback(async () => {
+    const request = ++recoveryRequest.current;
+    let timer: number | undefined;
+    setRecoveryError("");
     try {
-      const details = await window.rocksync.getRecoveryDetails();
+      const details = await Promise.race([
+        window.rocksync.getRecoveryDetails(),
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(
+            () => reject(new Error("The local sync journal did not respond. Try again.")),
+            10000,
+          );
+        }),
+      ]);
+      if (request !== recoveryRequest.current) return;
       setRecoveryDetails(details);
       setSnapshot((current) => ({
         ...current,
@@ -153,19 +162,19 @@ export default function App() {
       }));
       return details;
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Unable to inspect recovery jobs.";
-      setRecoveryMessage(message);
-      return undefined;
+      if (request === recoveryRequest.current)
+        setRecoveryError(displayError(error, "Unable to inspect recovery jobs."));
+    } finally {
+      window.clearTimeout(timer);
+      if (request === recoveryRequest.current) setRecoveryLoading(false);
     }
-  }
+  }, []);
 
   async function openRecovery() {
     setRecoveryOpen(true);
     setRecoveryLoading(true);
-    setRecoveryMessage("Loading recovery details…");
-    const details = await refreshRecovery();
-    setRecoveryLoading(false);
-    if (!details) setRecoveryMessage("RockSync could not load the recovery details.");
+    setRecoveryMessage("");
+    await refreshRecovery();
   }
 
   async function restoreRecovery(jobId: string, operationId: string) {
@@ -186,7 +195,7 @@ export default function App() {
   async function cleanupRecovery(jobId: string, operationId: string) {
     if (
       !window.confirm(
-        "Remove only RockSync recovery data for this file? Your music will not be deleted.",
+        "Clear this sync record and remove its temporary files and verified backup? This cannot be undone.",
       )
     )
       return;
@@ -200,7 +209,7 @@ export default function App() {
         setRecoveryMessage("");
         setMessage("Recovery complete. You can synchronise now.");
       } else if (remaining) {
-        setRecoveryMessage("Recovery item cleaned up. Finish the remaining item to continue.");
+        setRecoveryMessage("Item cleared. Use Clean up all to finish the remaining records.");
       }
     } catch (error: unknown) {
       setRecoveryMessage(error instanceof Error ? error.message : "Recovery cleanup was blocked.");
@@ -212,7 +221,7 @@ export default function App() {
   async function cleanupAllRecovery() {
     if (
       !window.confirm(
-        "Clean up all RockSync recovery data? This removes only RockSync temporary and recovery files; your music will not be deleted.",
+        "Clear all interrupted sync records, temporary files and verified backups? This cannot be undone. Copied music stays in place.",
       )
     )
       return;
@@ -221,7 +230,7 @@ export default function App() {
     try {
       const result = await window.rocksync.cleanupAllRecovery();
       const remaining = await refreshRecovery();
-      if (result.remainingJobs === 0 || remaining?.length === 0) {
+      if (remaining?.length === 0) {
         setRecoveryOpen(false);
         setRecoveryMessage("");
         setMessage(
@@ -231,7 +240,7 @@ export default function App() {
         );
       } else {
         setRecoveryMessage(
-          `Cleaned up ${result.cleanedOperations} item${result.cleanedOperations === 1 ? "" : "s"}; ${result.failedOperations} still need attention.`,
+          `Cleared ${result.cleanedOperations} items. ${result.errors[0] ?? "Some records need attention."}`,
         );
       }
     } catch (error: unknown) {
@@ -244,9 +253,9 @@ export default function App() {
   async function exportRecoveryLog(jobId: string) {
     try {
       const result = await window.rocksync.exportRecoveryLog(jobId);
-      setMessage(`Redacted recovery log exported to ${result.path}.`);
+      setRecoveryMessage(`Redacted recovery log exported to ${result.path}.`);
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Recovery log export was cancelled.");
+      setRecoveryMessage(displayError(error, "Recovery log export was cancelled."));
     }
   }
 
@@ -266,6 +275,7 @@ export default function App() {
       window.rocksync.onAutomaticSyncStatus((status) => {
         setMessage(status.message);
         setAutomaticSyncing(status.state === "checking" || status.state === "syncing");
+        if (status.state === "failed") void refreshRecovery();
         if (
           status.state === "completed" ||
           status.state === "failed" ||
@@ -275,7 +285,7 @@ export default function App() {
           setProgress(undefined);
         }
       }),
-    [],
+    [refreshRecovery],
   );
 
   useEffect(() => {
@@ -473,6 +483,7 @@ export default function App() {
   }
 
   async function selectVolume(volume: MountedVolume) {
+    setPlan(undefined);
     setSelectedVolume(volume);
     const profile = snapshot.deviceProfiles.find((item) => item.volumeId === volume.volumeIdentity);
     if (!profile) {
@@ -561,6 +572,7 @@ export default function App() {
   }
 
   async function openReview() {
+    if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a registered device volume before reviewing changes.");
       return;
@@ -618,6 +630,7 @@ export default function App() {
     )
       return;
     setBusy(true);
+    setReviewOpen(false);
     setProgress({
       planId: executablePlan.id,
       completed: 0,
@@ -651,13 +664,16 @@ export default function App() {
       }
     } catch (error: unknown) {
       setMessage(displayError(error, "Synchronisation could not start."));
+      await refreshRecovery();
     } finally {
+      setPlan(undefined);
       setBusy(false);
       setProgress(undefined);
     }
   }
 
   async function beginSynchronise() {
+    if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a device before synchronising.");
       return;
@@ -665,11 +681,6 @@ export default function App() {
     const profile = profileForSelectedVolume();
     if (!profile) {
       setMessage("Set up this device before synchronising.");
-      return;
-    }
-    if (snapshot.recoveryJobs.length > 0) {
-      await openRecovery();
-      setMessage("Finish the interrupted synchronisation before starting another one.");
       return;
     }
     setBusy(true);
@@ -683,7 +694,7 @@ export default function App() {
         return;
       }
       preparePlan(nextPlan);
-      if (nextPlan.operations.length === 0) {
+      if (!nextPlan.blocked && nextPlan.operations.length === 0) {
         setMessage("Already up to date. Nothing needs to be copied.");
         return;
       }
@@ -748,7 +759,9 @@ export default function App() {
             : operation.action === "remove"
               ? "Remove from device"
               : "Adopt existing device files";
-      groups.set(label, [...(groups.get(label) ?? []), operation]);
+      const group = groups.get(label);
+      if (group) group.push(operation);
+      else groups.set(label, [operation]);
     }
     return groups;
   }, [plan]);
@@ -992,7 +1005,7 @@ export default function App() {
           type="button"
           className="reviewButton"
           disabled={transferBusy}
-          onClick={() => void (plan ? setReviewOpen(true) : openReview())}
+          onClick={() => void openReview()}
           title="See exactly what will happen before synchronising"
         >
           Review details
@@ -1012,12 +1025,7 @@ export default function App() {
         </button>
       </footer>
       {planning && (
-        <div
-          className="reviewOverlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="planning-title"
-        >
+        <Modal titleId="planning-title">
           <section className="planningPanel">
             <h2 id="planning-title">Preparing synchronisation review</h2>
             <p>{message}</p>
@@ -1039,15 +1047,10 @@ export default function App() {
               appear as soon as these checks finish.
             </small>
           </section>
-        </div>
+        </Modal>
       )}
       {setupOpen && selectedVolume && (
-        <div
-          className="reviewOverlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="setup-title"
-        >
+        <Modal titleId="setup-title" onDismiss={busy ? undefined : () => setSetupOpen(false)}>
           <section className="setupPanel">
             <header className="reviewHeader">
               <div>
@@ -1096,14 +1099,12 @@ export default function App() {
               </div>
             </footer>
           </section>
-        </div>
+        </Modal>
       )}
       {syncSummaryOpen && plan && (
-        <div
-          className="reviewOverlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="sync-summary-title"
+        <Modal
+          titleId="sync-summary-title"
+          onDismiss={busy ? undefined : () => setSyncSummaryOpen(false)}
         >
           <section className="syncSummaryPanel">
             <header className="reviewHeader">
@@ -1167,15 +1168,10 @@ export default function App() {
               </button>
             </footer>
           </section>
-        </div>
+        </Modal>
       )}
       {reviewOpen && plan && (
-        <div
-          className="reviewOverlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="review-title"
-        >
+        <Modal titleId="review-title" onDismiss={() => setReviewOpen(false)}>
           <section className="reviewPanel">
             <header className="reviewHeader">
               <div>
@@ -1189,15 +1185,15 @@ export default function App() {
                 Close
               </button>
             </header>
-            {plan.blocked && (
-              <div className="planBlock">
-                <strong>RockSync needs attention</strong>
-                {plan.blockReasons.map((reason) => (
-                  <span key={reason}>{reason}</span>
-                ))}
-              </div>
-            )}
             <div className="reviewList">
+              {plan.blocked && (
+                <div className="planBlock">
+                  <strong>RockSync needs attention</strong>
+                  {plan.blockReasons.map((reason) => (
+                    <span key={reason}>{reason}</span>
+                  ))}
+                </div>
+              )}
               {plan.operations.length === 0 ? (
                 <div className="emptyState compact">
                   <strong>No changes proposed</strong>
@@ -1268,13 +1264,15 @@ export default function App() {
               </button>
             </footer>
           </section>
-        </div>
+        </Modal>
       )}
       {recoveryOpen && (
         <RecoveryCenter
           details={recoveryDetails}
           busy={busy}
           loading={recoveryLoading}
+          loadError={recoveryError}
+          onRetry={() => void openRecovery()}
           statusMessage={recoveryMessage}
           onClose={() => {
             setRecoveryMessage("");
@@ -1287,12 +1285,7 @@ export default function App() {
         />
       )}
       {aboutOpen && (
-        <div
-          className="reviewOverlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="about-title"
-        >
+        <Modal titleId="about-title" onDismiss={() => setAboutOpen(false)}>
           <section className="aboutPanel">
             <header className="reviewHeader">
               <div>
@@ -1316,7 +1309,7 @@ export default function App() {
               </p>
             </div>
           </section>
-        </div>
+        </Modal>
       )}
     </main>
   );

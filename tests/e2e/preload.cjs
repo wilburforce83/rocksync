@@ -134,6 +134,30 @@ const plan = {
   immutableHash: "e2e-plan-hash",
 };
 
+const files = Array.from({ length: 88 }, (_, index) => ({
+  jobId: "interrupted",
+  operationId: String(index),
+  relativePath: "Album/Test track " + index + ".flac",
+  state: index === 87 ? "failed" : "committed",
+  temporaryPath: "/synthetic/device/Music/.rocksync-tmp-" + index,
+  backupBytes: 0n,
+  backupVerified: false,
+  destinationState: "unavailable",
+}));
+const job = {
+  jobId: "interrupted",
+  state: "interrupted",
+  profileId: profile.id,
+  createdAtMs: Date.now(),
+  operations: files,
+};
+let pending = true;
+let attempts = 0;
+const manyOperations = Array.from({ length: 1763 }, (_, index) => ({
+  ...plan.operations[0],
+  id: "add:" + index,
+  relativePath: "Album/Track " + index + ".mp3",
+}));
 contextBridge.exposeInMainWorld("rocksync", {
   getSnapshot: async () => ({
     library: {
@@ -149,7 +173,7 @@ contextBridge.exposeInMainWorld("rocksync", {
     deviceProfiles: [profile],
     activeProfileId: profile.id,
     writePolicy: "review-required",
-    recoveryJobs: [],
+    recoveryJobs: pending ? [job] : [],
     automaticSyncPaused: false,
     cachedDeviceScans: { [profile.id]: deviceScan },
   }),
@@ -168,7 +192,18 @@ contextBridge.exposeInMainWorld("rocksync", {
   setAutomaticSyncPaused: async (paused) => paused,
   setSelectionRules: async (rules) => rules,
   getSelectionRules: async () => [],
-  buildPlan: async () => plan,
+  buildPlan: async (profileId) => {
+    if (pending) throw new Error("Unexpected plan during recovery");
+    return profileId === profile.id
+      ? plan
+      : {
+          ...plan,
+          profileId,
+          operations: manyOperations,
+          blocked: true,
+          blockReasons: ["Not enough space"],
+        };
+  },
   reviewPlan: async (_id, operationIds) => ({
     ...plan,
     operations: plan.operations.map((operation) => ({
@@ -182,7 +217,15 @@ contextBridge.exposeInMainWorld("rocksync", {
   onPlanProgress: () => () => undefined,
   onAutomaticSyncStatus: () => () => undefined,
   setTheme: async () => undefined,
-  getRecoveryDetails: async () => [],
+  getRecoveryDetails: async () => {
+    attempts++;
+    if (attempts === 3) throw new Error("Test journal unavailable");
+    return pending ? [{ job, files }] : [];
+  },
+  cleanupAllRecovery: async () => {
+    pending = false;
+    return { cleanedOperations: files.length, failedOperations: 0, remainingJobs: 0, errors: [] };
+  },
   restoreRecovery: async () => {
     throw new Error("No recovery fixture");
   },
