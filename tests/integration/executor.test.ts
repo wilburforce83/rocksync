@@ -77,8 +77,18 @@ describe("verified sync executor on synthetic roots", () => {
     };
     const journal = new MemoryJournal();
     const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [operation]);
-    const result = await executePlan({ plan, profile, reserveBytes: 1n, journal });
+    let progressSha256: string | undefined;
+    const result = await executePlan({
+      plan,
+      profile,
+      reserveBytes: 1n,
+      journal,
+      onProgress: (progress) => {
+        progressSha256 = progress.sha256;
+      },
+    });
     expect(result.state).toBe("completed");
+    expect(progressSha256).toBe(hash);
     expect(await fs.readFile(path.join(deviceMusicRoot, operation.relativePath), "utf8")).toBe(
       "synthetic-track-v1",
     );

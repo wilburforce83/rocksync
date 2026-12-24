@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isSafeAutomaticAddPlan } from "../../src/domain/autosync";
 import { createImmutablePlan } from "../../src/domain/plan";
 
-function plan(action: "add" | "update", blocked = false) {
+function plan(action: "add" | "update", blocked = false, sourceSha256?: string) {
   return createImmutablePlan({
     id: `plan-${action}-${blocked}`,
     profileId: "profile",
@@ -19,7 +19,7 @@ function plan(action: "add" | "update", blocked = false) {
         reason: "test",
         bytes: 1n,
         requiresApproval: true,
-        sourceSha256: "source",
+        sourceSha256,
       },
     ],
     blocked,
@@ -32,5 +32,6 @@ describe("safe automatic synchronisation", () => {
     expect(isSafeAutomaticAddPlan(plan("add"))).toBe(true);
     expect(isSafeAutomaticAddPlan(plan("update"))).toBe(false);
     expect(isSafeAutomaticAddPlan(plan("add", true))).toBe(false);
+    expect(isSafeAutomaticAddPlan(plan("add", false))).toBe(true);
   });
 });

@@ -49,6 +49,7 @@ import {
   type RecoveryDetail,
   type RecoveryJob,
   type RecoveryCleanupSummary,
+  type PlanProgressPhase,
 } from "../shared/types";
 
 if (started) app.quit();
@@ -59,6 +60,7 @@ let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
 const activeControllers = new Map<string, AbortController>();
 const activeSyncProfiles = new Set<string>();
+const planLibraryHashPaths = new Map<string, Set<string>>();
 const fileHashCache = new Map<
   string,
   { bytes: bigint; modifiedAtMs: number; changedAtMs?: number; sha256: string }
@@ -81,6 +83,15 @@ function reportAutomaticSync(state: AutomaticSyncState, message: string, profile
     updatedAtMs: Date.now(),
   };
   mainWindow?.webContents.send("sync:auto-status", status);
+}
+
+function reportPlanProgress(
+  phase: PlanProgressPhase,
+  completed: number,
+  total: number,
+  relativePath?: string,
+): void {
+  mainWindow?.webContents.send("plan:progress", { phase, completed, total, relativePath });
 }
 
 async function listVolumesSafely(): Promise<MountedVolume[] | undefined> {
@@ -362,11 +373,25 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
   return result;
 }
 
-async function hashScanFiles(root: string, scan: ScanResult): Promise<Map<string, FileEvidence>> {
+async function hashScanFiles(
+  root: string,
+  scan: ScanResult,
+  pathsToHash?: ReadonlySet<string>,
+  onProgress?: (progress: { completed: number; total: number; relativePath: string }) => void,
+): Promise<Map<string, FileEvidence>> {
   if (!scan.complete) throw new Error("A complete scan is required before a plan can be built.");
   const files = new Map<string, FileEvidence>();
+  const hashableEntries = scan.entries.filter(
+    (entry) => entry.kind === "file" && (!pathsToHash || pathsToHash.has(entry.relativePath)),
+  );
+  const total = hashableEntries.length;
+  let completed = 0;
   for (const entry of scan.entries) {
     if (entry.kind !== "file") continue;
+    if (pathsToHash && !pathsToHash.has(entry.relativePath)) {
+      files.set(entry.relativePath, { ...entry });
+      continue;
+    }
     const filePath = path.resolve(root, ...entry.relativePath.split("/"));
     const cacheKey = `${path.resolve(root)}\0${entry.relativePath}`;
     const cached = fileHashCache.get(cacheKey);
@@ -377,6 +402,8 @@ async function hashScanFiles(root: string, scan: ScanResult): Promise<Map<string
       cached.changedAtMs === entry.changedAtMs
     ) {
       files.set(entry.relativePath, { ...entry, sha256: cached.sha256 });
+      completed += 1;
+      onProgress?.({ completed, total, relativePath: entry.relativePath });
       continue;
     }
     const sha256 = await sha256File(filePath);
@@ -387,6 +414,8 @@ async function hashScanFiles(root: string, scan: ScanResult): Promise<Map<string
       sha256,
     });
     files.set(entry.relativePath, { ...entry, sha256 });
+    completed += 1;
+    onProgress?.({ completed, total, relativePath: entry.relativePath });
   }
   return files;
 }
@@ -396,8 +425,21 @@ async function assertFreshPlanEvidence(plan: SyncPlan): Promise<void> {
     throw new Error("The plan has no complete evidence fingerprint; build a fresh plan.");
   const libraryScan = await scanDirectory(plan.libraryRoot, { rootKind: "library" });
   const deviceScan = await scanDirectory(plan.deviceMusicRoot, { rootKind: "device" });
-  const libraryFiles = await hashScanFiles(plan.libraryRoot, libraryScan);
-  const deviceFiles = await hashScanFiles(plan.deviceMusicRoot, deviceScan);
+  const deviceFiles = await hashScanFiles(plan.deviceMusicRoot, deviceScan, undefined, (progress) =>
+    reportPlanProgress("hashing-device", progress.completed, progress.total, progress.relativePath),
+  );
+  const libraryFiles = await hashScanFiles(
+    plan.libraryRoot,
+    libraryScan,
+    planLibraryHashPaths.get(plan.id),
+    (progress) =>
+      reportPlanProgress(
+        "hashing-library",
+        progress.completed,
+        progress.total,
+        progress.relativePath,
+      ),
+  );
   if (hashEvidence(libraryFiles) !== plan.libraryEvidenceHash)
     throw new Error("The library changed after review; build a fresh plan.");
   if (hashEvidence(deviceFiles) !== plan.deviceEvidenceHash)
@@ -438,9 +480,31 @@ async function buildPlanForDevice(
     throw new Error("The mounted device marker is missing or does not match this profile.");
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; writes are disabled.");
+  reportPlanProgress("scanning-device", 0, 1);
   const deviceScan = await scanDirectory(musicRoot, { rootKind: "device" });
-  const libraryFiles = await hashScanFiles(library.rootPath, currentScan);
-  const deviceFiles = await hashScanFiles(musicRoot, deviceScan);
+  reportPlanProgress("scanning-device", 1, 1);
+  const deviceFiles = await hashScanFiles(musicRoot, deviceScan, undefined, (progress) =>
+    reportPlanProgress("hashing-device", progress.completed, progress.total, progress.relativePath),
+  );
+  const libraryPaths = new Set(
+    currentScan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.relativePath),
+  );
+  const libraryHashPaths = new Set(
+    [...deviceFiles.keys()].filter((relativePath) => libraryPaths.has(relativePath)),
+  );
+  reportPlanProgress("hashing-library", 0, libraryHashPaths.size);
+  const libraryFiles = await hashScanFiles(
+    library.rootPath,
+    currentScan,
+    libraryHashPaths,
+    (progress) =>
+      reportPlanProgress(
+        "hashing-library",
+        progress.completed,
+        progress.total,
+        progress.relativePath,
+      ),
+  );
   const managedEntries = database.getManagedEntries(profileId);
   const managed = new Set(managedEntries.map((entry) => entry.relativePath));
   const baseline = new Map<string, FileEvidence>(
@@ -553,6 +617,7 @@ async function buildPlanForDevice(
     deviceEvidenceHash: hashEvidence(deviceFiles),
   });
   plans.set(plan.id, plan);
+  planLibraryHashPaths.set(plan.id, libraryHashPaths);
   return plan;
 }
 
@@ -621,26 +686,28 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
             throw new Error("The registered device was disconnected or remounted; sync stopped.");
           await assertNoLinkComponents(currentMatches[0].mountPath, musicRoot, false);
         },
-        onProgress: ({ completed, total, relativePath, bytes }) => {
+        onProgress: ({ completed, total, relativePath, bytes, sha256 }) => {
           const progress: SyncProgress = {
             planId: plan.id,
             completed,
             total,
             relativePath,
             bytes,
+            sha256,
           };
           mainWindow?.webContents.send("sync:progress", progress);
           const operation = plan.operations.find((item) => item.relativePath === relativePath);
           if (!operation) return;
+          const verifiedSourceSha256 = operation.sourceSha256 ?? sha256;
           if (
             (operation.direction === "outbound" || operation.action === "adopt") &&
-            operation.sourceSha256
+            verifiedSourceSha256
           ) {
             database.upsertManagedEntry({
               profileId: plan.profileId,
               relativePath,
-              sourceSha256: operation.sourceSha256,
-              deviceSha256: operation.expectedDestinationSha256 ?? operation.sourceSha256,
+              sourceSha256: verifiedSourceSha256,
+              deviceSha256: operation.expectedDestinationSha256 ?? verifiedSourceSha256,
               bytes: bytes || operation.bytes,
               verifiedAtMs: Date.now(),
             });

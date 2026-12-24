@@ -8,8 +8,7 @@ export function isSafeAutomaticAddPlan(plan: SyncPlan): boolean {
       (operation) =>
         operation.direction === "outbound" &&
         operation.action === "add" &&
-        operation.requiresApproval &&
-        operation.sourceSha256 !== undefined,
+        operation.requiresApproval,
     )
   );
 }

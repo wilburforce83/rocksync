@@ -35,6 +35,14 @@ const api: RockSyncApi = {
     ipcRenderer.on("sync:progress", listener);
     return () => ipcRenderer.removeListener("sync:progress", listener);
   },
+  onPlanProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: unknown) => {
+      if (progress && typeof progress === "object")
+        callback(progress as Parameters<typeof callback>[0]);
+    };
+    ipcRenderer.on("plan:progress", listener);
+    return () => ipcRenderer.removeListener("plan:progress", listener);
+  },
   onAutomaticSyncStatus: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => {
       if (status && typeof status === "object") callback(status as Parameters<typeof callback>[0]);

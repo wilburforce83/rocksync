@@ -5,6 +5,7 @@ import type { RecoveryDetail } from "../../shared/types";
 interface RecoveryCenterProps {
   details: RecoveryDetail[];
   busy: boolean;
+  loading: boolean;
   statusMessage?: string;
   onClose: () => void;
   onRestore: (jobId: string, operationId: string) => void;
@@ -16,6 +17,7 @@ interface RecoveryCenterProps {
 export default function RecoveryCenter({
   details,
   busy,
+  loading,
   statusMessage,
   onClose,
   onRestore,
@@ -37,7 +39,12 @@ export default function RecoveryCenter({
           </button>
         </header>
         <div className="recoveryList">
-          {details.length === 0 ? (
+          {loading ? (
+            <div className="emptyState compact">
+              <strong>Loading recovery details…</strong>
+              <span>RockSync is checking the interrupted journal and device state.</span>
+            </div>
+          ) : details.length === 0 ? (
             <div className="emptyState compact">
               <strong>No recovery jobs</strong>
               <span>

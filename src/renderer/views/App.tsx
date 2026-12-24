@@ -11,6 +11,7 @@ import { getVisibleVolumes } from "../device-view";
 import type {
   AppSnapshot,
   MountedVolume,
+  PlanProgress,
   SelectionRule,
   SyncPlan,
   SyncProgress,
@@ -38,6 +39,16 @@ function displayError(error: unknown, fallback: string): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*Error:\s*/, "").trim() || fallback;
 }
 
+function describePlanProgress(progress: PlanProgress): string {
+  const phase =
+    progress.phase === "scanning-device"
+      ? "Scanning device files"
+      : progress.phase === "hashing-device"
+        ? "Checking device contents"
+        : "Checking library files that need comparison";
+  return `${phase} · ${progress.completed}/${progress.total}${progress.relativePath ? ` · ${progress.relativePath}` : ""}`;
+}
+
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [search, setSearch] = useState("");
@@ -56,6 +67,8 @@ export default function App() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [busy, setBusy] = useState(false);
   const [automaticSyncing, setAutomaticSyncing] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [planProgress, setPlanProgress] = useState<PlanProgress>();
   const [plan, setPlan] = useState<SyncPlan>();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [syncSummaryOpen, setSyncSummaryOpen] = useState(false);
@@ -65,6 +78,7 @@ export default function App() {
     import("../../shared/types").RecoveryDetail[]
   >([]);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -143,6 +157,15 @@ export default function App() {
       setRecoveryMessage(message);
       return undefined;
     }
+  }
+
+  async function openRecovery() {
+    setRecoveryOpen(true);
+    setRecoveryLoading(true);
+    setRecoveryMessage("Loading recovery details…");
+    const details = await refreshRecovery();
+    setRecoveryLoading(false);
+    if (!details) setRecoveryMessage("RockSync could not load the recovery details.");
   }
 
   async function restoreRecovery(jobId: string, operationId: string) {
@@ -228,6 +251,15 @@ export default function App() {
   }
 
   useEffect(() => window.rocksync.onSyncProgress(setProgress), []);
+
+  useEffect(
+    () =>
+      window.rocksync.onPlanProgress((nextProgress) => {
+        setPlanProgress(nextProgress);
+        setMessage(describePlanProgress(nextProgress));
+      }),
+    [],
+  );
 
   useEffect(
     () =>
@@ -539,6 +571,8 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setPlanning(true);
+    setPlanProgress(undefined);
     setMessage("Preparing review details… checking files and free space.");
     try {
       const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id);
@@ -554,9 +588,10 @@ export default function App() {
           : `Plan ready: ${nextPlan.operations.length} proposed operation${nextPlan.operations.length === 1 ? "" : "s"}.`,
       );
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Unable to build a plan.");
+      setMessage(displayError(error, "Unable to build a plan."));
     } finally {
       setBusy(false);
+      setPlanning(false);
     }
   }
 
@@ -633,12 +668,13 @@ export default function App() {
       return;
     }
     if (snapshot.recoveryJobs.length > 0) {
-      await refreshRecovery();
-      setRecoveryOpen(true);
+      await openRecovery();
       setMessage("Finish the interrupted synchronisation before starting another one.");
       return;
     }
     setBusy(true);
+    setPlanning(true);
+    setPlanProgress(undefined);
     setMessage("Preparing synchronisation… checking files and free space.");
     try {
       const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id);
@@ -666,6 +702,7 @@ export default function App() {
       setMessage(displayError(error, "Synchronisation could not start."));
     } finally {
       setBusy(false);
+      setPlanning(false);
     }
   }
 
@@ -942,14 +979,7 @@ export default function App() {
         )}
         <span className="statusPolicy">Library changes always ask first</span>
         {snapshot.recoveryJobs.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              void refreshRecovery();
-              setRecoveryOpen(true);
-            }}
-            disabled={busy}
-          >
+          <button type="button" onClick={() => void openRecovery()} disabled={busy}>
             Resolve sync issue ({snapshot.recoveryJobs.length})
           </button>
         )}
@@ -981,6 +1011,36 @@ export default function App() {
           {busy ? "Working…" : automaticSyncing ? "Syncing…" : "Synchronise"}
         </button>
       </footer>
+      {planning && (
+        <div
+          className="reviewOverlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="planning-title"
+        >
+          <section className="planningPanel">
+            <h2 id="planning-title">Preparing synchronisation review</h2>
+            <p>{message}</p>
+            <div className="planningProgress" role="status">
+              {planProgress ? describePlanProgress(planProgress) : "Starting the read-only checks…"}
+            </div>
+            <div className="planningTrack" aria-hidden="true">
+              <span
+                style={{
+                  width:
+                    planProgress && planProgress.total > 0
+                      ? `${Math.min(100, (planProgress.completed / planProgress.total) * 100)}%`
+                      : "8%",
+                }}
+              />
+            </div>
+            <small>
+              RockSync is reading the library and device without changing either. The review will
+              appear as soon as these checks finish.
+            </small>
+          </section>
+        </div>
+      )}
       {setupOpen && selectedVolume && (
         <div
           className="reviewOverlay"
@@ -1214,6 +1274,7 @@ export default function App() {
         <RecoveryCenter
           details={recoveryDetails}
           busy={busy}
+          loading={recoveryLoading}
           statusMessage={recoveryMessage}
           onClose={() => {
             setRecoveryMessage("");

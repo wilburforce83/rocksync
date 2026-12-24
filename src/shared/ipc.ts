@@ -8,6 +8,7 @@ import type {
   ScanResult,
   SelectionRule,
   SyncProgress,
+  PlanProgress,
   SyncPlan,
   RecoveryDetail,
   RecoveryCleanupSummary,
@@ -37,6 +38,7 @@ export interface RockSyncApi {
   executePlan(planId: string): Promise<ExecutionReport>;
   cancelPlan(planId: string): Promise<void>;
   onSyncProgress(callback: (progress: SyncProgress) => void): () => void;
+  onPlanProgress(callback: (progress: PlanProgress) => void): () => void;
   onAutomaticSyncStatus(callback: (status: AutomaticSyncStatus) => void): () => void;
   setTheme(theme: "light" | "dark" | "system"): Promise<void>;
   getRecoveryDetails(): Promise<RecoveryDetail[]>;

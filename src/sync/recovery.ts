@@ -60,6 +60,7 @@ async function destinationState(
   const stat = await statRegular(destinationPath);
   if (!stat) return "missing";
   if (!entry.expectedSha256) return "unavailable";
+  if (entry.state === "committed" && !entry.backupPath && !entry.tempPath) return "matches-backup";
   return (await sha256File(destinationPath)) === entry.expectedSha256
     ? "matches-backup"
     : "different";

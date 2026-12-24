@@ -381,6 +381,41 @@
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 28px #0005;
 }
+.planningPanel {
+  width: min(560px, 100%);
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 28px #0005;
+}
+.planningPanel h2,
+.planningPanel p,
+.planningPanel small {
+  margin: 0;
+}
+.planningPanel p,
+.planningPanel small {
+  color: var(--muted);
+}
+.planningProgress {
+  color: var(--cool);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.planningTrack {
+  height: 10px;
+  background: var(--app-background);
+  border: 1px solid var(--border);
+}
+.planningTrack span {
+  display: block;
+  height: 100%;
+  background: var(--accent-bright);
+  transition: width 0.15s ease-out;
+}
 .recoveryHint {
   display: flex;
   align-items: center;

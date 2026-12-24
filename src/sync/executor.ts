@@ -29,6 +29,7 @@ export interface ExecutePlanContext {
     total: number;
     relativePath: string;
     bytes: bigint;
+    sha256?: string;
   }) => void;
 }
 
@@ -72,7 +73,7 @@ async function assertCapacity(
 async function executeOperation(
   context: ExecutePlanContext,
   operation: PlanOperation,
-): Promise<bigint> {
+): Promise<{ bytes: bigint; sha256?: string }> {
   checkCancelled(context.signal);
   await assertDeviceIdentity(context);
   if (!operation.approved && operation.requiresApproval)
@@ -112,7 +113,7 @@ async function executeOperation(
         recoveryDirectory,
         copyOptions,
       );
-      return result.bytes;
+      return result;
     }
     const result = await copyVerifiedFile(
       sourceRoot,
@@ -120,7 +121,7 @@ async function executeOperation(
       operation.relativePath,
       copyOptions,
     );
-    return result.bytes;
+    return result;
   }
   if (operation.direction === "inbound") {
     if (!context.incomingDirectory) throw new Error("Incoming destination is not configured.");
@@ -148,7 +149,7 @@ async function executeOperation(
         beforeCommit: () => context.faultInjector?.beforeCommit?.(operation),
       },
     );
-    return result.bytes;
+    return result;
   }
   if (operation.action === "remove") {
     const devicePath = resolveAuthorisedPath(context.plan.deviceMusicRoot, operation.relativePath);
@@ -185,9 +186,9 @@ async function executeOperation(
       backupPath: path.join(recoveryDirectory, ...operation.relativePath.split("/")),
     });
     await fs.rm(devicePath);
-    return BigInt(stat.size);
+    return { bytes: BigInt(stat.size) };
   }
-  if (operation.action === "adopt") return 0n;
+  if (operation.action === "adopt") return { bytes: 0n };
   throw new Error(`Unsupported sync operation: ${operation.action}`);
 }
 
@@ -216,16 +217,17 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
       }
       await context.journal.update(plan.id, operation.id, { state: "copying" });
       try {
-        const bytes = await executeOperation(context, operation);
+        const result = await executeOperation(context, operation);
         await context.faultInjector?.afterFilesystemCommitBeforeJournal?.(operation);
-        verifiedBytes += bytes;
+        verifiedBytes += result.bytes;
         completedOperations += 1;
         await context.journal.update(plan.id, operation.id, { state: "committed" });
         context.onProgress?.({
           completed: completedOperations,
           total: plan.operations.length,
           relativePath: operation.relativePath,
-          bytes,
+          bytes: result.bytes,
+          sha256: result.sha256,
         });
       } catch (error) {
         const cancelled = error instanceof Error && error.message === "Sync cancelled.";

@@ -170,6 +170,16 @@ export interface SyncProgress {
   total: number;
   relativePath: string;
   bytes: bigint;
+  sha256?: string;
+}
+
+export type PlanProgressPhase = "scanning-device" | "hashing-device" | "hashing-library";
+
+export interface PlanProgress {
+  phase: PlanProgressPhase;
+  completed: number;
+  total: number;
+  relativePath?: string;
 }
 
 export type AutomaticSyncState =
