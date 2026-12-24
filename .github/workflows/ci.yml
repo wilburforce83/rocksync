@@ -27,7 +27,7 @@ jobs:
       - run: npm test
       - name: Run Electron GUI smoke suite
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum env ELECTRON_DISABLE_SANDBOX=1 npm run test:e2e:gui
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" env ELECTRON_DISABLE_SANDBOX=1 npm run test:e2e:gui
       - name: Run Electron GUI smoke suite
         if: runner.os != 'Linux'
         run: npm run test:e2e:gui
@@ -35,7 +35,7 @@ jobs:
       - run: npm run package
       - name: Test packaged recovery and shutdown
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum env ELECTRON_DISABLE_SANDBOX=1 npm run test:e2e:package
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" env ELECTRON_DISABLE_SANDBOX=1 npm run test:e2e:package
       - name: Test packaged recovery and shutdown
         if: runner.os != 'Linux'
         run: npm run test:e2e:package
