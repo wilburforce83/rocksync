@@ -193,6 +193,10 @@
   color: var(--muted);
   font-size: 12px;
 }
+.setupActions {
+  display: flex;
+  gap: 6px;
+}
 .reviewOverlay {
   position: fixed;
   inset: 0;

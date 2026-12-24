@@ -752,8 +752,8 @@ ipcMain.handle("device:choose-music-directory", async (event, volumeId: unknown)
   if (result.canceled || result.filePaths.length === 0) return { cancelled: true };
   const selected = path.resolve(result.filePaths[0]);
   const relative = path.relative(volume.mountPath, selected);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative))
-    throw new Error("Choose a directory below the selected volume, not the volume root.");
+  if (relative.startsWith("..") || path.isAbsolute(relative))
+    throw new Error("Choose a directory on or below the selected volume.");
   return { cancelled: false, relativePath: relative.split(path.sep).join("/") };
 });
 ipcMain.handle("device:register", async (event, input: unknown) => {
@@ -779,8 +779,10 @@ ipcMain.handle("device:register", async (event, input: unknown) => {
       "This volume has no confident OS-provided identity. Registration and writes are blocked.",
     );
   const relative = normaliseRelativePath(value.musicRelativePath);
-  const relativeCheck = validateRelativePath(relative);
-  if (!relativeCheck.ok) throw new Error(relativeCheck.reason);
+  if (relative) {
+    const relativeCheck = validateRelativePath(relative);
+    if (!relativeCheck.ok) throw new Error(relativeCheck.reason);
+  }
   const library = database.getLibrary();
   const selectedMusicRoot = path.resolve(volume.mountPath, ...relative.split("/"));
   if (library) assertRootsDoNotOverlap(library.rootPath, selectedMusicRoot);

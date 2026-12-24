@@ -49,10 +49,12 @@ export async function registerDevice(input: RegisterDeviceInput): Promise<Device
   const volumeRoot = path.resolve(input.volumeRoot);
   await assertRealDirectory(volumeRoot);
   const relative = normaliseRelativePath(input.musicRelativePath);
-  if (!relative || relative.split("/").some(isProtectedComponent))
-    throw new Error("Choose a non-protected music directory below the volume root.");
-  const check = validateRelativePath(relative);
-  if (!check.ok) throw new Error(check.reason);
+  if (relative && relative.split("/").some(isProtectedComponent))
+    throw new Error("Choose a non-protected music directory on or below the volume root.");
+  if (relative) {
+    const check = validateRelativePath(relative);
+    if (!check.ok) throw new Error(check.reason);
+  }
   const musicRoot = path.resolve(volumeRoot, ...relative.split("/"));
   assertContained(volumeRoot, musicRoot);
   await assertNoLinkComponents(volumeRoot, musicRoot, false);

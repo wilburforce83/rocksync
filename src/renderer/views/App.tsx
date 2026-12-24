@@ -265,19 +265,24 @@ export default function App() {
     setSetupOpen(true);
   }
 
-  async function registerSelectedDevice() {
+  async function registerSelectedDevice(chosenRelativePath?: string) {
     const volume = selectedVolume;
     const label = setupLabel.trim();
     if (!volume || !label) return;
     setBusy(true);
     try {
-      const picked = await window.rocksync.chooseDeviceMusicDirectory(volume.id);
-      if (picked.cancelled || !picked.relativePath) {
+      const picked =
+        chosenRelativePath === undefined
+          ? await window.rocksync.chooseDeviceMusicDirectory(volume.id)
+          : { cancelled: false, relativePath: chosenRelativePath };
+      if (picked.cancelled || picked.relativePath === undefined) {
         setMessage("Device setup cancelled; no marker was written.");
         setSetupOpen(false);
         return;
       }
-      const selectedPath = `${volume.mountPath.replace(/[\\/]$/, "")}/${picked.relativePath}`;
+      const selectedPath = picked.relativePath
+        ? `${volume.mountPath.replace(/[\\/]$/, "")}/${picked.relativePath}`
+        : volume.mountPath;
       if (
         !window.confirm(
           `Register “${label}” and create one RockSync marker only inside this directory?\n\n${selectedPath}`,
@@ -783,21 +788,30 @@ export default function App() {
                 />
               </label>
               <p>
-                RockSync will ask you to choose a directory below {selectedVolume.mountPath}. It
-                will create only one hidden marker inside that authorised music directory; it will
-                not scan or change other folders during setup.
+                RockSync will ask you to choose a directory on or below {selectedVolume.mountPath}.
+                You can also use the device root. It will create only one hidden marker inside the
+                authorised music directory; it will not scan or change other folders during setup.
               </p>
             </div>
             <footer className="reviewFooter">
               <span>Setup is explicit and can be cancelled before the marker is written.</span>
-              <button
-                type="button"
-                className="syncButton"
-                onClick={() => void registerSelectedDevice()}
-                disabled={busy || !setupLabel.trim()}
-              >
-                Choose music folder…
-              </button>
+              <div className="setupActions">
+                <button
+                  type="button"
+                  onClick={() => void registerSelectedDevice("")}
+                  disabled={busy || !setupLabel.trim()}
+                >
+                  Use device root
+                </button>
+                <button
+                  type="button"
+                  className="syncButton"
+                  onClick={() => void registerSelectedDevice()}
+                  disabled={busy || !setupLabel.trim()}
+                >
+                  Choose music folder…
+                </button>
+              </div>
             </footer>
           </section>
         </div>
