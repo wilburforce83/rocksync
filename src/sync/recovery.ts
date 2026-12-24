@@ -17,6 +17,11 @@ export interface RecoveryContext {
   assertCurrentDevice?: () => Promise<void>;
 }
 
+export interface CleanupRecoveryBatchResult {
+  cleaned: number;
+  errors: Array<{ operationId: string; message: string }>;
+}
+
 async function statRegular(filePath: string): Promise<import("node:fs").Stats | undefined> {
   try {
     const stat = await fs.lstat(filePath);
@@ -184,7 +189,11 @@ export async function cleanupRecoveryOperation(
   context: RecoveryContext,
   operationId: string,
 ): Promise<void> {
-  await assertRecoveryDevice(context);
+  const result = await cleanupRecoveryOperations(context, [operationId]);
+  if (result.errors.length > 0) throw new Error(result.errors[0].message);
+}
+
+async function cleanupRecoveryEntry(context: RecoveryContext, operationId: string): Promise<void> {
   const entry = await getEntry(context, operationId);
   const backup = await backupInfo(entry, context.recoveryRoot);
   if (entry.backupPath && !backup.verified)
@@ -204,4 +213,24 @@ export async function cleanupRecoveryOperation(
     backupPath: undefined,
     message: "Verified RockSync recovery files were explicitly cleaned up.",
   });
+}
+
+export async function cleanupRecoveryOperations(
+  context: RecoveryContext,
+  operationIds: string[],
+): Promise<CleanupRecoveryBatchResult> {
+  await assertRecoveryDevice(context);
+  const result: CleanupRecoveryBatchResult = { cleaned: 0, errors: [] };
+  for (const operationId of operationIds) {
+    try {
+      await cleanupRecoveryEntry(context, operationId);
+      result.cleaned += 1;
+    } catch (error) {
+      result.errors.push({
+        operationId,
+        message: error instanceof Error ? error.message : "Recovery cleanup failed.",
+      });
+    }
+  }
+  return result;
 }

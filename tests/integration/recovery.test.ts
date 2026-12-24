@@ -7,6 +7,7 @@ import { registerDevice } from "../../src/devices/registration";
 import { MemoryJournal } from "../../src/sync/journal";
 import {
   cleanupRecoveryOperation,
+  cleanupRecoveryOperations,
   inspectRecoveryJob,
   restoreRecoveryOperation,
 } from "../../src/sync/recovery";
@@ -193,5 +194,63 @@ describe("explicit recovery management", () => {
     const [entry] = await journal.list("job-4");
     expect(entry.state).toBe("cleaned");
     expect(entry.tempPath).toBeUndefined();
+  });
+
+  it("cleans all safe recovery files while retaining an ambiguous item", async () => {
+    const { deviceRoot, profile } = await fixture();
+    const firstTemp = path.join(deviceRoot, "Artist", ".rocksync-tmp-first");
+    const secondBackup = path.join(deviceRoot, ".rocksync-recovery", "job-5", "second.mp3");
+    await fs.mkdir(path.dirname(firstTemp), { recursive: true });
+    await fs.mkdir(path.dirname(secondBackup), { recursive: true });
+    await fs.writeFile(firstTemp, "temporary");
+    await fs.writeFile(secondBackup, "tampered");
+    const journal = new MemoryJournal();
+    await journal.append({
+      jobId: "job-5",
+      operationId: "op-5a",
+      relativePath: "Artist/first.mp3",
+      state: "failed",
+      tempPath: firstTemp,
+      updatedAtMs: Date.now(),
+    });
+    await journal.append({
+      jobId: "job-5",
+      operationId: "op-5b",
+      relativePath: "Artist/second.mp3",
+      state: "failed",
+      backupPath: secondBackup,
+      expectedSha256: createHash("sha256").update("original").digest("hex"),
+      updatedAtMs: Date.now(),
+    });
+    const current = job("job-5", profile.id, "op-5a", "Artist/first.mp3");
+    current.operations[0].tempPath = firstTemp;
+    current.operations.push({
+      jobId: "job-5",
+      operationId: "op-5b",
+      relativePath: "Artist/second.mp3",
+      state: "failed",
+      backupPath: secondBackup,
+      expectedSha256: createHash("sha256").update("original").digest("hex"),
+      updatedAtMs: Date.now(),
+    });
+
+    const result = await cleanupRecoveryOperations(
+      {
+        job: current,
+        deviceRoot,
+        recoveryRoot: path.join(deviceRoot, ".rocksync-recovery", "job-5"),
+        reserveBytes: 1n,
+        journal,
+      },
+      ["op-5a", "op-5b"],
+    );
+
+    expect(result.cleaned).toBe(1);
+    expect(result.errors).toHaveLength(1);
+    await expect(fs.stat(firstTemp)).rejects.toThrow();
+    expect(await fs.readFile(secondBackup, "utf8")).toBe("tampered");
+    expect(
+      (await journal.list("job-5")).find((entry) => entry.operationId === "op-5a")?.state,
+    ).toBe("cleaned");
   });
 });

@@ -10,6 +10,7 @@ import type {
   SyncProgress,
   SyncPlan,
   RecoveryDetail,
+  RecoveryCleanupSummary,
 } from "./types";
 
 export interface RockSyncApi {
@@ -41,6 +42,7 @@ export interface RockSyncApi {
   getRecoveryDetails(): Promise<RecoveryDetail[]>;
   restoreRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;
   cleanupRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;
+  cleanupAllRecovery(): Promise<RecoveryCleanupSummary>;
   exportRecoveryLog(jobId: string): Promise<{ path: string; contents: string }>;
 }
 

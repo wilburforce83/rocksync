@@ -186,6 +186,38 @@ export default function App() {
     }
   }
 
+  async function cleanupAllRecovery() {
+    if (
+      !window.confirm(
+        "Clean up all RockSync recovery data? This removes only RockSync temporary and recovery files; your music will not be deleted.",
+      )
+    )
+      return;
+    setBusy(true);
+    setRecoveryMessage("Cleaning up all recovery data…");
+    try {
+      const result = await window.rocksync.cleanupAllRecovery();
+      const remaining = await refreshRecovery();
+      if (result.remainingJobs === 0 || remaining?.length === 0) {
+        setRecoveryOpen(false);
+        setRecoveryMessage("");
+        setMessage(
+          result.cleanedOperations === 0
+            ? "Recovery is already clean. You can synchronise now."
+            : `Cleaned up ${result.cleanedOperations} recovery item${result.cleanedOperations === 1 ? "" : "s"}. You can synchronise now.`,
+        );
+      } else {
+        setRecoveryMessage(
+          `Cleaned up ${result.cleanedOperations} item${result.cleanedOperations === 1 ? "" : "s"}; ${result.failedOperations} still need attention.`,
+        );
+      }
+    } catch (error: unknown) {
+      setRecoveryMessage(displayError(error, "Recovery cleanup was blocked."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function exportRecoveryLog(jobId: string) {
     try {
       const result = await window.rocksync.exportRecoveryLog(jobId);
@@ -1189,6 +1221,7 @@ export default function App() {
           }}
           onRestore={(jobId, operationId) => void restoreRecovery(jobId, operationId)}
           onCleanup={(jobId, operationId) => void cleanupRecovery(jobId, operationId)}
+          onCleanupAll={() => void cleanupAllRecovery()}
           onExport={(jobId) => void exportRecoveryLog(jobId)}
         />
       )}

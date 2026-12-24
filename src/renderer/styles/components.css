@@ -398,6 +398,10 @@
   color: var(--cool);
   font-weight: 650;
 }
+.recoveryCleanupAll {
+  white-space: nowrap;
+  font-weight: 700;
+}
 .aboutPanel {
   width: min(520px, 100%);
   display: grid;

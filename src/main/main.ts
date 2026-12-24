@@ -26,6 +26,7 @@ import { calculateCapacity } from "../domain/capacity";
 import { executePlan as executeSyncPlan } from "../sync/executor";
 import {
   cleanupRecoveryOperation,
+  cleanupRecoveryOperations,
   inspectRecoveryJob,
   restoreRecoveryOperation,
 } from "../sync/recovery";
@@ -47,6 +48,7 @@ import {
   type SyncPlan,
   type RecoveryDetail,
   type RecoveryJob,
+  type RecoveryCleanupSummary,
 } from "../shared/types";
 
 if (started) app.quit();
@@ -236,11 +238,7 @@ async function getRecoveryDetails(): Promise<RecoveryDetail[]> {
   return details;
 }
 
-async function withRecoveryContext(
-  jobId: string,
-  operationId: string,
-  action: "restore" | "cleanup",
-): Promise<RecoveryDetail> {
+async function createRecoveryContext(jobId: string) {
   const stored = database.getRecoveryJob(jobId);
   if (!stored) throw new Error("The recovery job no longer exists.");
   const profile = database.getDeviceProfiles().find((item) => item.id === stored.profileId);
@@ -279,6 +277,15 @@ async function withRecoveryContext(
         throw new Error("The registered device was disconnected or remounted; recovery stopped.");
     },
   };
+  return { job, context };
+}
+
+async function withRecoveryContext(
+  jobId: string,
+  operationId: string,
+  action: "restore" | "cleanup",
+): Promise<RecoveryDetail> {
+  const { context } = await createRecoveryContext(jobId);
   if (action === "restore") await restoreRecoveryOperation(context, operationId);
   else await cleanupRecoveryOperation(context, operationId);
   const updated = await getRecoveryDetails();
@@ -287,6 +294,44 @@ async function withRecoveryContext(
   if (action === "cleanup" && detail.files.every((file) => !file.backupPath && !file.temporaryPath))
     database.setRecoveryJobState(jobId, "resolved");
   return detail;
+}
+
+async function cleanupAllRecovery(): Promise<RecoveryCleanupSummary> {
+  const jobs = database.getRecoveryJobs();
+  let cleanedOperations = 0;
+  let failedOperations = 0;
+  const errors: string[] = [];
+
+  for (const stored of jobs) {
+    try {
+      const { job, context } = await createRecoveryContext(stored.jobId);
+      const result = await cleanupRecoveryOperations(
+        context,
+        job.operations.map((operation) => operation.operationId),
+      );
+      cleanedOperations += result.cleaned;
+      failedOperations += result.errors.length;
+      errors.push(
+        ...result.errors.map(
+          (error) => `${job.jobId.slice(0, 8)} / ${error.operationId}: ${error.message}`,
+        ),
+      );
+      const detail = (await getRecoveryDetails()).find((item) => item.job.jobId === job.jobId);
+      if (detail && detail.files.every((file) => !file.backupPath && !file.temporaryPath))
+        database.setRecoveryJobState(job.jobId, "resolved");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Recovery cleanup failed.";
+      failedOperations += stored.operations.length;
+      errors.push(`${stored.jobId.slice(0, 8)}: ${message}`);
+    }
+  }
+
+  return {
+    cleanedOperations,
+    failedOperations,
+    remainingJobs: database.getRecoveryJobs().length,
+    errors,
+  };
 }
 
 function assertTrustedSender(event: IpcMainInvokeEvent): void {
@@ -1051,6 +1096,10 @@ ipcMain.handle("recovery:cleanup", async (event, jobId: unknown, operationId: un
   if (typeof jobId !== "string" || typeof operationId !== "string")
     throw new Error("Invalid recovery operation.");
   return withRecoveryContext(jobId, operationId, "cleanup");
+});
+ipcMain.handle("recovery:cleanup-all", async (event) => {
+  assertTrustedSender(event);
+  return cleanupAllRecovery();
 });
 ipcMain.handle("recovery:export-log", async (event, jobId: unknown) => {
   assertTrustedSender(event);

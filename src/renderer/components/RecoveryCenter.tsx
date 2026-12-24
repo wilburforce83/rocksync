@@ -9,6 +9,7 @@ interface RecoveryCenterProps {
   onClose: () => void;
   onRestore: (jobId: string, operationId: string) => void;
   onCleanup: (jobId: string, operationId: string) => void;
+  onCleanupAll: () => void;
   onExport: (jobId: string) => void;
 }
 
@@ -19,6 +20,7 @@ export default function RecoveryCenter({
   onClose,
   onRestore,
   onCleanup,
+  onCleanupAll,
   onExport,
 }: RecoveryCenterProps) {
   const [showTechnical, setShowTechnical] = useState(false);
@@ -122,6 +124,15 @@ export default function RecoveryCenter({
               Clean up removes only RockSync recovery data. Restore is available only when a
               verified backup exists.
             </span>
+            <button
+              type="button"
+              className="recoveryCleanupAll"
+              onClick={onCleanupAll}
+              disabled={busy}
+              title="Remove all verified RockSync temporary and recovery files"
+            >
+              Clean up all
+            </button>
             <button type="button" onClick={() => setShowTechnical((current) => !current)}>
               {showTechnical ? "Hide technical details" : "Show technical details"}
             </button>

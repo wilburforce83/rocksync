@@ -288,6 +288,13 @@ export interface AppSnapshot {
   cachedDeviceScans: Record<string, ScanResult>;
 }
 
+export interface RecoveryCleanupSummary {
+  cleanedOperations: number;
+  failedOperations: number;
+  remainingJobs: number;
+  errors: string[];
+}
+
 export function serialiseScan(scan: ScanResult): SerializedScanResult {
   return {
     ...scan,

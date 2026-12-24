@@ -48,6 +48,7 @@ const api: RockSyncApi = {
     ipcRenderer.invoke("recovery:restore", jobId, operationId),
   cleanupRecovery: (jobId: string, operationId: string) =>
     ipcRenderer.invoke("recovery:cleanup", jobId, operationId),
+  cleanupAllRecovery: () => ipcRenderer.invoke("recovery:cleanup-all"),
   exportRecoveryLog: (jobId: string) => ipcRenderer.invoke("recovery:export-log", jobId),
 };
 
