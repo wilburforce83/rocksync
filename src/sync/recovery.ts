@@ -80,9 +80,9 @@ async function backupInfo(
   if (!entry.backupPath) return { bytes: 0n, verified: false };
   const backupPath = path.resolve(entry.backupPath);
   assertContained(recoveryRoot, backupPath);
-  await assertNoLinkComponents(recoveryRoot, backupPath, false);
+  await assertNoLinkComponents(recoveryRoot, backupPath);
   const stat = await statRegular(backupPath);
-  if (!stat) return { path: backupPath, bytes: 0n, verified: false };
+  if (!stat) return { bytes: 0n, verified: false };
   if (!verifyContent) return { path: backupPath, bytes: BigInt(stat.size), verified: false };
   const sha256 = await sha256File(backupPath);
   return {
@@ -254,7 +254,11 @@ async function cleanupRecoveryEntry(
       );
   }
   const backup = await backupInfo(entry, context.recoveryRoot);
-  if (entry.backupPath && !backup.verified)
+  if (
+    entry.backupPath &&
+    !backup.verified &&
+    (backup.path || (await destinationState(entry, context.deviceRoot)) !== "matches-backup")
+  )
     throw new Error("The recovery backup is ambiguous or unverifiable; it was not deleted.");
   if (
     backup.path &&

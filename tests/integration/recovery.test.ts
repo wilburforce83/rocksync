@@ -396,3 +396,21 @@ it("never bulk deletes a legacy temporary file based on its name alone", async (
   await cleanupRecoveryOperation(context, "add:one");
   expect(await fs.readFile(tempPath, "utf8")).toBe("keep");
 });
+it("clears an interrupted backup intent only if the verified original is still present", async () => {
+  const { deviceRoot, profile } = await fixture();
+  const current = job("intent", profile.id, "remove:one", "song.mp3");
+  const recoveryRoot = path.join(deviceRoot, ".rocksync-recovery", "intent");
+  const journal = new MemoryJournal();
+  await journal.append({
+    ...current.operations[0],
+    state: "failed",
+    backupPath: path.join(recoveryRoot, "song.mp3"),
+    expectedSha256: createHash("sha256").update("original").digest("hex"),
+  });
+  const context = { job: current, deviceRoot, recoveryRoot, reserveBytes: 1n, journal };
+  await expect(cleanupRecoveryOperation(context, "remove:one")).rejects.toThrow();
+  const file = path.join(deviceRoot, "song.mp3");
+  await fs.writeFile(file, "original");
+  await cleanupRecoveryOperation(context, "remove:one");
+  expect(await fs.readFile(file, "utf8")).toBe("original");
+});

@@ -20,11 +20,18 @@ const scan = {
       modifiedAtMs: 1,
       status: "complete",
     },
+    {
+      relativePath: "Artist/Second/Disc 1/song.flac",
+      kind: "file",
+      bytes: 2048n,
+      modifiedAtMs: 1,
+      status: "complete",
+    },
   ],
   errors: [],
-  fileCount: 2,
-  folderCount: 2,
-  totalBytes: 5120n,
+  fileCount: 3,
+  folderCount: 4,
+  totalBytes: 7168n,
   scannedAtMs: Date.now(),
 };
 const volume = {
@@ -81,6 +88,7 @@ const deviceScan = {
   rootKind: "device",
   entries: [
     scan.entries[0],
+    scan.entries[2],
     {
       relativePath: "Unlisted/bonus.mp3",
       kind: "file",
@@ -89,9 +97,9 @@ const deviceScan = {
       status: "complete",
     },
   ],
-  fileCount: 2,
-  folderCount: 3,
-  totalBytes: 6144n,
+  fileCount: 3,
+  folderCount: 5,
+  totalBytes: 8192n,
 };
 const capacity = {
   additionsBytes: 4096n,

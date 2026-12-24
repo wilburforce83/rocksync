@@ -83,6 +83,19 @@ async function exercise(window) {
       target = path.join(directory, "target");
     fs.writeFileSync(source, "synthetic");
     fs.writeFileSync(target, "keep");
+    const from = fs.openSync(source, "r");
+    const to = fs.openSync(target + "-copy", "wx+");
+    try {
+      const cancel = new Int32Array(new SharedArrayBuffer(4));
+      const copied = await task({ kind: "stream", source: from, target: to, cancel });
+      fs.fsyncSync(to);
+      assert.deepEqual(await task({ kind: "stream", source: to, cancel }), copied);
+      assert.equal(copied.bytes, 9n);
+      assert.equal(fs.readFileSync(target + "-copy", "utf8"), "synthetic");
+    } finally {
+      fs.closeSync(to);
+      fs.closeSync(from);
+    }
     assert.equal(await task({ kind: "move", source, target }), "exists");
     assert.equal(fs.readFileSync(target, "utf8"), "keep");
     assert.equal(await task({ kind: "move", source, target: target + "2" }), "ok");

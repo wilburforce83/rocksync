@@ -154,19 +154,29 @@ async function run() {
   await click(".readOnlyToggle input");
   await click(".toolbarActions button", "Change library");
   await click(".toolbarActions button", "Scan");
-  await waitFor("document.body.textContent.includes('1 song')");
+  await waitFor("document.body.textContent.includes('2 songs')");
   assert.doesNotMatch(await body(), /track\.mp3/);
   await click('.libraryPane [aria-label="Expand Artist"]');
   await click('.libraryPane [aria-label="Expand Artist/Album"]');
   assert.match(await body(), /track\.mp3/);
   await click('.libraryPane [aria-label="Select Artist"]');
   await click('.libraryPane [aria-label="Deselect Artist/Album"]');
+  await click('.libraryPane [aria-label="Expand Artist/Second"]');
+  await click('.libraryPane [aria-label="Expand Artist/Second/Disc 1"]');
+  await waitFor(
+    "document.querySelector('.libraryPane [aria-label=\"Deselect Artist/Second/Disc 1/song.flac\"]').checked",
+  );
   await click('.libraryPane [aria-label="Select Artist/Album/track.mp3"]');
   await waitFor(
     "document.querySelector('.libraryPane [aria-label=\"Select Artist\"]').indeterminate",
   );
   await click('.deviceTree [aria-label="Expand Artist"]');
   await click('.deviceTree [aria-label="Expand Artist/Album"]');
+  await click('.deviceTree [aria-label="Expand Artist/Second"]');
+  await click('.deviceTree [aria-label="Expand Artist/Second/Disc 1"]');
+  await waitFor(
+    "document.querySelector('.deviceTree [aria-label=\"Deselect Artist/Second/Disc 1/song.flac for sync\"]').checked",
+  );
   await click('.deviceTree [aria-label="Deselect Artist/Album/track.mp3 for sync"]');
   await waitFor(
     "document.querySelector('.libraryPane [aria-label=\"Select Artist/Album/track.mp3\"]')",

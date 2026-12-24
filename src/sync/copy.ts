@@ -167,6 +167,9 @@ async function copyVerifiedFileInternal(
       throw new Error("Source hash or size does not match the reviewed plan.");
     await output.utimes(initial.atime, initial.mtime).catch(() => undefined);
     await output.sync();
+    // Some filesystems adjust birth time when preserving an older mtime.
+    // Refresh from the owned handle, never by looking up the path.
+    created = await output.stat();
     await checkSource();
     await checkpoint("flushed", copied.sha256);
     if (!direct) {
