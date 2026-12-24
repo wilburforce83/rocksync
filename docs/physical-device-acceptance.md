@@ -9,6 +9,7 @@ This procedure is a gate for the owner's explicit approval. It must not be run a
 3. Create a synthetic test library in a temporary directory containing small generated FLAC/MP3/OGG/WAV files, artwork and a `.cue` file. Do not use album art, personal filenames or real music.
 4. Confirm the device volume is writable, mounted as ordinary storage and not the computer's system volume. Do not grant administrator/root privileges.
 5. Record pre-test hashes and directory listings for `.rockbox`, boot/config/theme/database files and unrelated fixture content. RockSync must never select those paths.
+6. Confirm the owner has explicitly authorised this exact physical run. M4a development has not opened or written either named device; stop here if approval, backup or synthetic fixtures are missing.
 
 ## Test sequence
 
@@ -27,6 +28,7 @@ This procedure is a gate for the owner's explicit approval. It must not be run a
 13. Mount a different volume at the same path. Confirm marker/volume identity mismatch blocks execution. Restore the original volume and verify a fresh plan is required.
 14. Repeat the small sync on FAT32 and exFAT sacrificial media. Record filename, Unicode/case collision, reserved-name, timestamp and free-space outcomes. Do not infer support from a synthetic POSIX directory.
 15. After each test, compare protected and unrelated pre/post hashes. Use the operating system's eject action; RockSync must not claim safe eject unless a tested adapter is added.
+16. Open Recovery centre after any interrupted or failed operation. Export the redacted log, verify the destination/backup status, and approve restore or exact-file cleanup only after comparing hashes. Never use a recovery action to overwrite a destination reported as different.
 
 ## Stop conditions
 

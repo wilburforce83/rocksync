@@ -1,69 +1,65 @@
-# RockSync implementation audit
+# RockSync independent implementation audit
 
-Audit date: 24 December 2026
+Audit date: 24 December 2026. This is a source and fixture audit against the product/technical specification and implementation prompt. “Implemented” means the requirement is exercised by automated tests or a directly inspected application path; it does not mean that native filesystem or physical-device support is proven.
 
-This assessment compares the implementation with the private product specification and Codex prompt. It is based on source inspection, the automated fixture suite and local macOS Apple Silicon packaging. No physical player, real music library, FAT32 volume or exFAT volume has been written by this project.
+No physical player and no real music library were accessed or written. All write tests use generated temporary roots.
 
-## Requirement assessment
+## Requirement-by-requirement assessment
 
-“Implemented” below means implemented and covered by automated tests or a directly exercised local application path. It does not mean cross-platform or physical-device support has been proven.
-
-| ID | Status | Assessment and evidence | Remaining limitation |
+| ID | Status | Current evidence | Remaining limitation or risk |
 |---|---|---|---|
-| LIB-01 | Implemented | Native folder selection, read-only recursive scan, supported audio/sidecar policy and byte totals. | No streaming progress events for scans yet. |
-| LIB-02 | Partial | Incomplete scans are blocked and startup failures do not become deletion evidence. | The last complete tree is not persisted for a rich offline view; inaccessible-root recovery needs UI work. |
-| DEV-01 | Partial | `drivelist` enumerates mounted volumes, filters system volumes and reads capacity/`.rockbox` read-only. | Native enumeration has only been run on this macOS host; Windows/Linux and filesystem identification remain CI/manual validation work. |
-| DEV-02 | Implemented | Explicit registration writes one UUID marker only below the approved music directory and persists a local profile. | Marker creation is fixture-tested, not physical-media tested. |
-| DEV-03 | Partial | Marker, reported volume identity, duplicate-marker detection, polling and per-operation identity callbacks block remount ambiguity. | `drivelist` identifiers are best-effort; no OS-specific volume UUID adapter or reconnect recovery UI exists. |
-| DEV-04 | Partial | Profiles and independent rules persist in SQLite. | There is no complete profile-management/settings screen; the active profile is currently inferred from the selected volume/first profile. |
-| DEV-05 | Partial | Volume/profile records do not span implicitly and fixed volumes are excluded from auto-sync. | Multiple physical volume behaviour is not verified on all OS families. |
-| SEL-01 | Implemented | Hierarchical include/exclude rules, tri-state calculation, future-child inheritance and persistence are unit/integration tested. |
-| SEL-02 | Implemented | File-level rules and parent/child overrides work in the domain model and GUI. | Re-selecting a parent does not yet offer a dedicated retain/clear exclusions prompt. |
-| SEL-03 | Partial | Search preserves rules and selected totals; tree rows have labels, focus and keyboard Space/Enter/arrow handling. | Sort/status filtering is still a visible placeholder and there is no large-tree virtualisation. |
-| CMP-01 | Implemented | Relative-path/content comparison covers add, update, restore, device-only, retain, adoption, removal, collision, conflict and unknown states. | Rename/move detection is not implemented. |
-| CMP-02 | Implemented | Verified managed baselines drive conservative three-way comparison; both-side changes are conflicts. | Baselines are updated after execution but not yet exposed in a user-facing manifest view. |
-| CMP-03 | Missing | No verified rename/move suggestion exists. | Deliberately deferred; copying to a new path remains safe. |
-| CAP-01 | Partial | BigInt capacity arithmetic and selected-byte updates work; current free space is read before plans and writes. | The GUI capacity strip is a library-selection estimate, not a complete live plan breakdown. |
-| CAP-02 | Partial | Reserve, additions, update rollback peak and removal-backup peak are modelled; unknown capacity blocks. | Allocation-unit rounding, host-side import capacity and detailed retained/unmanaged breakdown are not implemented. |
-| CAP-03 | Implemented in executor | Free space is re-read before each outbound, inbound and removal write; disk-full failures stop and journal the operation. | No platform-specific disk-full fault injection or physical filesystem evidence yet. |
-| PLAN-01 | Implemented | Plans carry path, direction, reason, bytes, preconditions, approval state, evidence fingerprints and capacity. | Review grouping and folder roll-ups are basic. |
-| PLAN-02 | Implemented in fixture scope | Root overlap, traversal, hidden/protected paths, symlink components, reserved names, alternate streams, case/Unicode collisions and no-clobber races are guarded. | Windows junction/reparse-point and native path-length behaviour still require a Windows run. |
-| PLAN-03 | Implemented in fixture scope | Immutable hashes, fresh library/device evidence fingerprints, marker checks and current-volume callbacks invalidate stale or remounted plans. | A user-facing stale-plan explanation/rebuild workflow is still minimal. |
-| SYNC-01 | Implemented in fixture scope | Managed baselines cause zero-diff plans to contain no transfer; additions are incremental. | No hardware throughput or filesystem allocation evidence. |
-| SYNC-02 | Implemented and tested | Bounded streaming copy, temporary file, flush/read-back hash, source precondition, exclusive destination creation and journal state are present. | Power-loss durability cannot be claimed on all filesystems. |
-| SYNC-03 | Partial | Removal requires explicit approval, managed hash precondition, exact-file deletion and a verified recovery backup. | No restore/cleanup recovery UI and no directory-pruning policy is exposed. |
-| SYNC-04 | Implemented in fixture scope | Updates require managed destination hash, retain a verified rollback copy and restore on copy failure. | Process-crash recovery of a replacement is journaled but requires an explicit recovery tool/UI. |
-| SYNC-05 | Implemented in fixture scope | Imports require current-plan approval, copy into `Incoming/device-...`, never remove the source and never overwrite a master path. | All imports use the labelled Incoming subtree; the “clear exact relative path” destination option is not implemented. |
-| SYNC-06 | Partial | Cancellation, unplug/remount callbacks, persistent operation journal and startup interruption marking are implemented. | Recovery inspection is exposed in local snapshot state but restore/cleanup/retry controls are not yet a complete GUI workflow. |
-| SYNC-07 | Implemented in code, unverified cross-platform | Per-profile opt-in auto-sync runs only fresh, unblocked, removable-volume outbound additions to vacant paths; imports/removals/updates/adoption/conflicts suppress auto-sync. | No physical or native-OS auto-sync test has been run. |
-| LOG-01 | Partial | SQLite journal records operation state, paths, hashes indirectly through plan and recovery paths. | No redacted export or complete job summary/audit view. |
-| RB-01 | Implemented in fixture scope | `.rockbox`, hidden/system data, marker and app-owned recovery paths are excluded from music selection and protected by path policy. | Firmware preservation has not been checked on a real player. |
-| RB-02 | Missing | The application does not yet show database-refresh guidance after a successful sync. | Add target-neutral guidance before alpha hardware trials. |
-| UI-01 | Partial | Bespoke authored CSS, system fonts, light/dark tokens, dense two-pane layout, focus states, tree keyboard actions, device tree and progress/cancel status are present. | No automated GUI/e2e test, screenshots, measured WCAG contrast, high-contrast mode, resizable splitter or full keyboard tree navigation evidence. |
-| CI-01 | Partial | GitHub Actions run audit, typecheck, tests, lint and Electron packaging on macOS, Windows and Linux. Run `51591442023` passed on Ubuntu and Windows; the macOS job remained queued for a hosted runner at audit time. | Hosted macOS execution remains unverified; local macOS Apple Silicon checks pass. |
-| REL-01 | Partial | GPL-3.0-or-later source metadata, docs, lockfile and build scripts are present; public source publication is now authorised. | No executable release, signing, checksums or release tag is being published. |
+| LIB-01 | Fully implemented | Native directory selection, read-only recursive scan, supported music/sidecar policy, Unicode paths, hierarchy and byte totals. | Scan progress is not streamed to the renderer. |
+| LIB-02 | Implemented with limitation | Incomplete scans and inaccessible paths are retained as unknown and cannot become deletion evidence; complete scans are cached in SQLite. | Offline cache is not a full conflict-resolution history. |
+| DEV-01 | Partially implemented | `drivelist`, system-volume filtering, read-only `.rockbox` inspection, capacity and allocation-unit capture. | Native enumeration has not been exercised on Windows or Linux hardware. |
+| DEV-02 | Fully implemented in fixtures | Explicit registration writes one marker only below the approved music directory and persists a profile. | Physical marker placement remains unverified. |
+| DEV-03 | Partially implemented | macOS `diskutil`, Linux `findmnt`/`lsblk` and Windows PowerShell volume identity adapters; high-confidence identity is required for registration and writes; remount checks run per operation. | Native adapters have unit coverage but no mounted-volume runner evidence; medium-confidence fallback is intentionally read-only. |
+| DEV-04 | Partially implemented | Profiles, selection rules, scan caches, rename and global automatic-sync pause persist in SQLite. | There is no dedicated profile/settings screen; profile management remains embedded in the device pane. |
+| DEV-05 | Partially implemented | Profiles are bound to identities; fixed volumes are excluded from automatic outbound sync; multiple profiles are isolated in storage. | Multiple physical devices have not been exercised on each OS family. |
+| SEL-01 | Fully implemented | Hierarchical include/exclude rules, tri-state folders, future-child inheritance and persistence are tested. | No bulk “clear descendant overrides” prompt yet. |
+| SEL-02 | Fully implemented | File-level rules and parent/child overrides are represented and applied in the GUI and domain model. | The override explanation is compact rather than a separate wizard. |
+| SEL-03 | Partially implemented | Search, name/size sort, selected/unselected filtering, keyboard focus and live selected totals are present. | No virtualised 50k-row renderer; the 50k benchmark covers scanning, not DOM rendering. |
+| CMP-01 | Fully implemented | Add, update, restore, unchanged, adopt, device-only, conflict, collision, remove, retain and unknown states are represented and tested. | Rename/move detection is not implemented. |
+| CMP-02 | Fully implemented | Verified managed baselines and conservative three-way comparison prevent silent overwrite of both-side changes. | Baselines are not exposed as a separate user-facing manifest. |
+| CMP-03 | Missing | No rename/move suggestion engine. | Deliberately deferred; safe copy semantics remain available. |
+| CAP-01 | Fully implemented in plan arithmetic | BigInt arithmetic, current capacity reads, allocation-unit rounding and projected free space are used by plan generation and execution. | Filesystem allocation semantics still need FAT32/exFAT native evidence. |
+| CAP-02 | Partially implemented | Device reserve, managed/unmanaged/other breakdown, additions/releases, temporary rollback peak, incoming bytes and separate master-library capacity are calculated and displayed. | Allocation overhead for every filesystem operation is estimated from `statfs`; rollback retention policy is conservative and not configurable. |
+| CAP-03 | Fully implemented in fixtures | Capacity is re-read before each operation and disk-full/reserve failures stop the job without claiming success. | Native disk-full fault injection has not run on FAT32 or exFAT. |
+| PLAN-01 | Fully implemented | Plans contain direction, path, reason, bytes, approval state, evidence hashes, capacity and an immutable hash; the GUI groups operations by transfer type. | Folder roll-ups are basic. |
+| PLAN-02 | Fully implemented in fixtures | Traversal, symlinks, hidden/protected roots, reserved names, case/Unicode collisions, overlap and no-clobber races are guarded. | Windows junction/reparse-point and native path-length behaviour need hosted/native evidence. |
+| PLAN-03 | Fully implemented in fixtures | Fresh library/device evidence fingerprints, marker checks, volume identity and immutable plan verification invalidate stale plans. | The GUI asks the user to rebuild but does not preserve a detailed stale-plan diff. |
+| SYNC-01 | Fully implemented in fixtures | Managed baselines produce zero-diff plans and incremental additions. | No hardware throughput claim. |
+| SYNC-02 | Fully implemented in fixtures | Temporary bounded copy, flush/read-back hash, source precondition, exclusive destination creation and journal transitions are used. | Power-loss durability cannot be claimed for every filesystem. |
+| SYNC-03 | Fully implemented in fixtures/UI | Destructive removal requires approval, managed hash precondition and a verified recovery backup; Recovery centre exposes explicit restore/cleanup. | No automatic directory pruning and no physical-media evidence. |
+| SYNC-04 | Fully implemented in fixtures | Managed updates require the expected destination hash, retain rollback content and refuse unexpected targets. | A power-loss event still requires explicit recovery review. |
+| SYNC-05 | Fully implemented in fixtures/UI | Imports require current-plan approval, copy to `Incoming/device-...`, never delete the source and never target a master path directly. Master capacity is checked with the master filesystem reserve. | No optional user-selected import destination yet. |
+| SYNC-06 | Partially implemented | Disconnect/remount checks, cancellation, persistent journals, startup interruption marking, verified recovery, redacted log export and cleanup ambiguity checks are present. | Process kill/power-loss recovery is fixture-injected, not physically validated; retry remains a fresh-plan operation. |
+| SYNC-07 | Partially implemented | Persistent per-profile opt-in automatic outbound additions run only for a fresh, unblocked, removable, high-confidence profile and never import, remove, update, adopt or resolve conflicts. Global pause is persistent. | Native mount-event and reconnect behaviour remain unverified. |
+| LOG-01 | Partially implemented | SQLite stores job/operation states, preconditions, temporary/backup paths and expected hashes; Recovery centre exports redacted path-hash logs. | There is no general human-readable job history screen. |
+| RB-01 | Fully implemented in fixtures | `.rockbox`, hidden/system data, marker files and RockSync-owned recovery paths are protected from selection and writes are confined to the registered music root. | Firmware preservation has not been checked on a physical player. |
+| RB-02 | Fully implemented | Successful sync status includes target-neutral guidance to use the device’s documented Rockbox database update command. | No device-specific database command is assumed or automated. |
+| UI-01 | Partially implemented | Bespoke authored desktop CSS, light/dark themes, branded mark/wordmark, dense two-pane workbench, keyboard focus, tree actions, resizable splitter, review groups, Recovery centre and About dialog are present. | Local macOS Electron is unavailable in this automation host because the host stalls Electron startup; the hosted GUI smoke workflow is the execution gate. Contrast measurement and high-contrast mode are not yet formalised. |
+| CI-01 | Partially verified | GitHub Actions matrix covers macOS, Windows and Linux with runtime audit, typecheck, tests, GUI smoke and packaging. | The latest hosted run must be checked after the final push; previous macOS leg was queued while Windows/Linux passed. |
+| REL-01 | Partially implemented | GPL metadata, source-only publication policy, original branding assets, packaging icons, local checksum tooling/documentation and unsigned-build limitations are prepared. | No signed or public executable release, release tag or supported-device claim. |
 | EXT-01 | Missing | No playlist generation. | Deferred P2. |
 | EXT-02 | Missing | No playback-log import. | Deferred P2. |
 
-## High-priority defects corrected in M3
+## Critical and high-priority findings addressed in this audit
 
-- Fixed a no-clobber race where an `EEXIST` at the exclusive destination open could have removed the unrelated file that won the race.
-- Added full library/device content fingerprints and preflight revalidation before the first write, rather than relying only on operation-local checks.
-- Added per-operation mounted-volume identity callbacks and duplicate marker detection to stop same-path remount continuation.
-- Added verified recovery copies before managed removals and journaled temporary/backup paths.
-- Added startup marking of running jobs as interrupted, persistent job records and recovery evidence in the application snapshot.
-- Added safe-add-only automatic synchronisation with a removable-volume requirement and a recovery-job backoff.
-- Added library/device root-overlap checks, case-fold/Unicode collision blocking and hidden-path rejection.
-- Added trusted-renderer origin checks and stronger IPC profile, path, operation and input validation.
-- Added progress/cancellation IPC and a basic GUI cancellation status.
-- Added regression coverage for no-clobber races, removals, insufficient capacity, remount failure, interrupted journals, case/Unicode collisions and safe auto-sync policy.
+- A no-clobber race cannot remove a foreign file that appears between planning and exclusive destination creation.
+- Library/device evidence hashes, marker identity and current-volume identity are checked before the first write and before each operation.
+- Removal and update operations retain verified rollback content; ambiguous or unrelated recovery content is never overwritten or deleted by Recovery centre actions.
+- Startup only marks operations belonging to running jobs as interrupted; unrelated pending records are not globally corrupted.
+- Recovery restore verifies the backup hash, destination state, device identity, marker and current capacity. Cleanup is exact-file, explicit and refuses ambiguous backups.
+- Capacity now includes filesystem allocation rounding, existing managed/unmanaged/other occupancy, temporary/rollback peaks and master-library capacity for incoming copies. Inbound execution re-reads the master filesystem reserve instead of reusing the device reserve.
+- Automatic synchronisation is restricted to safe vacant outbound additions and can be paused globally or per profile.
 
-## Remaining data-loss and architectural risks
+## Remaining data-safety and architectural risks
 
-1. A process crash after a device replacement/removal and before the final job state or managed-entry transaction is committed can leave a recoverable backup and an incomplete job, but there is not yet an in-app restore/resolve workflow. The journal is deliberately marked ambiguous rather than claiming success.
-2. A removal backup is retained on the device, so capacity is conservative; there is no user-facing cleanup policy for verified recovery media.
-3. Volume identity is based on the identifier exposed by `drivelist` (`devicePath` where available, otherwise `device`) plus the marker. A platform-specific UUID/serial adapter is still needed for stronger remount identity.
-4. Windows junction/reparse-point, FAT32, exFAT, allocation rounding, timestamp granularity and case/Unicode normalisation need native runner and sacrificial-fixture evidence.
-5. The application has no GUI end-to-end harness yet, so keyboard focus, theme contrast and resizing claims remain code-reviewed rather than measured.
+1. A process crash after a filesystem commit and before its journal commit leaves an intentionally ambiguous job. The recovery centre can restore or clean only verified, unambiguous files; it does not silently resume.
+2. Recovery copies consume device space and remain until explicit cleanup. This is safe but conservative.
+3. FAT32/exFAT timestamp, allocation, case-folding, reserved-name and path-limit behaviour remains a native validation gate.
+4. Native volume identity adapters and mounted-volume discovery are source-reviewed and unit-tested, but not hardware-verified on all three OS families.
+5. Renderer performance at 50k rows has not been claimed. The measured 50k scan benchmark is recorded in `docs/testing.md`.
+6. Full development dependency audit still reports an Electron Forge development-chain `tar` advisory; runtime audit is clean. It is documented as a release dependency-review item rather than overridden blindly.
 
-These risks are release blockers for physical support and M4, not reasons to write to a real device during this milestone.
+These are pre-alpha evidence gates. They do not justify writing to a real player or real library without the owner-gated procedure and explicit authorisation.

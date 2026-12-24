@@ -20,4 +20,6 @@ Runtime and development dependencies are installed from npm and are pinned in `p
 
 This table is a project-level summary, not a substitute for the exact notices distributed by dependencies. Before a release, run the dependency licence audit and update this file with any transitive notices required by the chosen packaging process.
 
+The RockSync branding under `assets/branding/` is original project work and is not a third-party asset. No public executable or generated package is included in this source repository.
+
 The production dependency audit run on 24 December 2026 found only GPL-3.0-or-later for this project and permissive MIT, Apache-2.0, BSD, ISC and MIT/WTFPL alternatives in the runtime dependency tree. These are compatible with this GPL-3.0-or-later application; no Rockbox code, GPL-2.0-only code or unlicensed asset is bundled. Regenerate the exact transitive result whenever the lockfile changes.

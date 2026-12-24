@@ -8,7 +8,7 @@ The application is deliberately file-first: the master library remains authorita
 
 ## Development status
 
-This repository has completed the core M0–M3 implementation work. The current build has a functional Electron shell, read-only library/device scanning, persistent device profiles and selection rules, a bespoke two-pane workbench, immutable evidence-bound plans, guarded execution with verified copies and recovery backups, interruption journals, cancellation and safe-add-only automatic synchronisation. Cross-platform CI and physical-device validation remain evidence gates rather than support claims.
+This repository has completed the core M0–M3 work and the M4a pre-alpha hardening pass. The current build has a functional Electron shell, read-only library/device scanning, persistent device profiles and selection rules, a bespoke RockSync-branded two-pane workbench, immutable evidence-bound plans, guarded execution with verified copies and recovery backups, interruption journals, cancellation, recovery review, and safe-add-only automatic synchronisation. Cross-platform CI and physical-device validation remain evidence gates rather than support claims.
 
 Hardware support is not claimed until the documented physical-device matrix has been run on backed-up sacrificial media.
 
@@ -30,6 +30,8 @@ npm run typecheck     # strict TypeScript check
 npm run lint          # Oxlint and formatting check
 npm run package      # package a local unsigned development build
 npm run make         # build platform makers available on this host
+npm run test:e2e:gui # Electron GUI smoke suite with synthetic fixtures
+npm run checksums -- <package-directory> # SHA-256 checksums for a local package only
 ```
 
 All automated tests use generated temporary directories. Physical-device support is not claimed, and any device trial requires owner approval, a verified backup and sacrificial media. The UI requires a reviewed plan and explicit approval for writes; unknown, conflicting and destructive operations remain blocked by default.
@@ -48,3 +50,4 @@ RockSync source is released under GNU GPL version 3 or later. See [LICENSE](LICE
 - [Implementation audit](docs/implementation-audit.md)
 - [Physical-device acceptance procedure](docs/physical-device-acceptance.md)
 - [Branding and licences](docs/branding-and-licenses.md)
+- [Pre-alpha release preparation](docs/release-preparation.md)

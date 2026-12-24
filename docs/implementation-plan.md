@@ -46,6 +46,18 @@ Status: implementation complete locally; Linux and Windows hosted CI passed, whi
 
 Gate: GitHub Actions must pass on all three OS families; the current run has passed Linux and Windows but has not yet executed macOS. Physical tests require owner approval, backed-up sacrificial media and an explicit recorded matrix result.
 
+## M4a — pre-alpha hardening and identity
+
+Status: implementation complete in source and fixtures; hosted CI and local packaging must be rechecked after the final push. Physical-device testing remains explicitly stopped.
+
+- Recovery centre, verified restore/cleanup and redacted log export: `SYNC-03`, `SYNC-04`, `SYNC-06`, `LOG-01`.
+- Native macOS/Linux/Windows volume identity adapters and persistent scan/profile settings: `DEV-03`, `DEV-04`, `DEV-05`.
+- Allocation-unit-aware device/master capacity, temporary/rollback peak accounting and approval boundaries: `CAP-01`–`CAP-03`, `SYNC-05`.
+- RockSync visual identity, bespoke desktop CSS, About dialog, themes, keyboard/focus affordances, review grouping and resizable panes: `UI-01`.
+- Electron GUI smoke workflow, 50k synthetic scan benchmark, packaging icon/checksum preparation and audit documentation: `CI-01`, `REL-01`.
+
+Gate: all final source checks pass; all three hosted CI jobs must be inspected after the final push. No physical player or real library may be written without explicit owner approval.
+
 ## M4/M5 — release gates
 
 Status: planned.
