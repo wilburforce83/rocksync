@@ -137,9 +137,10 @@ export default function DevicePane({
               onChange={(event) => onSetAutoSync(event.target.checked)}
             />
             <span>
-              <strong>Automatically add new selections</strong>
+              <strong>Automatically sync eligible outbound additions</strong>
               <small>
-                Only fresh, vacant outbound additions are allowed; imports and removals still need
+                Selected library files are hash-checked before copying; unchanged files are skipped.
+                Device-only files are retained, while imports, updates and removals still need
                 review.
               </small>
             </span>

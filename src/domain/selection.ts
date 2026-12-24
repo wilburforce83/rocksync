@@ -15,7 +15,7 @@ export function normaliseRelativePath(relativePath: string): string {
 }
 
 export function isSameOrDescendant(path: string, ancestor: string): boolean {
-  return path === ancestor || path.startsWith(`${ancestor}/`);
+  return ancestor === "" || path === ancestor || path.startsWith(`${ancestor}/`);
 }
 
 export function getSelectionRule(

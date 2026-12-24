@@ -27,6 +27,13 @@ const entries: ScanEntry[] = [
 ];
 
 describe("hierarchical selection rules", () => {
+  it("allows a root folder rule to select every library file", () => {
+    const rootRule: SelectionRule[] = [{ relativePath: "", state: "include", scope: "folder" }];
+    expect(isSelected("Artist/Album/track.flac", rootRule)).toBe(true);
+    expect(getTriState("Artist", entries, rootRule)).toBe("checked");
+    expect(selectedBytes(entries, rootRule)).toBe(60n);
+  });
+
   it("inherits a folder include and honours a more-specific file exclusion", () => {
     const rules: SelectionRule[] = [
       { relativePath: "Artist", state: "include", scope: "folder" },

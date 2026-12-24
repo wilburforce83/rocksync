@@ -26,6 +26,18 @@ describe("sync comparison contract", () => {
     expect(result.requiresApproval).toBe(false);
   });
 
+  it("does not create outbound work when the device hash already matches", () => {
+    const result = buildPlan({
+      library: new Map([["a.mp3", file("a.mp3", "same")]]),
+      device: new Map([["a.mp3", file("a.mp3", "same")]]),
+      baseline: new Map(),
+      managed: new Set(),
+      rules: [{ relativePath: "", state: "include", scope: "folder" }],
+    });
+    expect(result.operations).toHaveLength(0);
+    expect(result.comparisons[0].status).toBe("adopt");
+  });
+
   it("distinguishes a library-only update from independent conflict", () => {
     const update = comparePath("a.mp3", {
       library: file("a.mp3", "new"),

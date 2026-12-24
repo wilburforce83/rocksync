@@ -45,6 +45,11 @@
 .deviceNotice p {
   margin: 0;
 }
+.librarySelectionButton {
+  min-width: 68px;
+  padding-inline: 7px;
+  font-size: 11px;
+}
 .noticeMark {
   width: 16px;
   height: 16px;

@@ -851,8 +851,12 @@ ipcMain.handle("selection:set-rules", (event, rules: unknown, profileId: unknown
     typeof profileId === "string" && profileId.length > 0 ? profileId : "development-device";
   assertKnownProfile(safeProfileId);
   safeRules.forEach((rule) => {
-    const validation = validateRelativePath(rule.relativePath);
-    if (!validation.ok) throw new Error(validation.reason);
+    if (!rule.relativePath && rule.scope !== "folder")
+      throw new Error("The library root can only be used as a folder selection.");
+    if (rule.relativePath) {
+      const validation = validateRelativePath(rule.relativePath);
+      if (!validation.ok) throw new Error(validation.reason);
+    }
   });
   database.replaceSelectionRules(safeRules, safeProfileId);
   return database.getSelectionRules(safeProfileId);

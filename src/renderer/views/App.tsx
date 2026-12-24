@@ -252,6 +252,14 @@ export default function App() {
     }
   }
 
+  function selectEntireLibrary() {
+    void updateRules([{ relativePath: "", state: "include", scope: "folder" }]);
+  }
+
+  function clearLibrarySelection() {
+    void updateRules([]);
+  }
+
   function beginDeviceSetup() {
     if (!selectedVolume) {
       setMessage("Select a writable volume before setting up a device.");
@@ -620,6 +628,24 @@ export default function App() {
                 <option value="unselected">Unselected</option>
               </select>
             </label>
+            <button
+              type="button"
+              className="librarySelectionButton"
+              onClick={selectEntireLibrary}
+              disabled={busy || !snapshot.scan}
+              title="Select every supported file in the scanned library"
+            >
+              Select all
+            </button>
+            <button
+              type="button"
+              className="librarySelectionButton"
+              onClick={clearLibrarySelection}
+              disabled={busy || !snapshot.scan}
+              title="Clear the library selection"
+            >
+              Clear
+            </button>
           </div>
           {snapshot.scan ? (
             <FolderTree
