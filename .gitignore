@@ -23,6 +23,7 @@ tests/fixtures/device-marker.json
 # Private requirement attachments supplied to the development workspace
 /RockSync_Product_and_Technical_Specification.md
 /RockSync_Codex_Implementation_Prompt.md
+/RockSync_Data_Transfer.png
 
 # Native build output
 release/
