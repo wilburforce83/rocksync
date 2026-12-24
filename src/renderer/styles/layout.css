@@ -220,6 +220,19 @@
   color: var(--cool);
   font-size: 16px;
 }
+.treeCollapseButton {
+  width: 15px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  color: var(--cool);
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+}
+.treeCollapseButton:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-selected) 70%, transparent);
+}
 .treeName {
   flex: 1;
   min-width: 0;

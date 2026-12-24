@@ -42,6 +42,23 @@ const volume = {
   freeBytes: 96n * 1024n * 1024n,
   rockboxIndicator: "possible",
 };
+const setupVolume = {
+  ...volume,
+  id: "uuid:e2e-setup-volume:/synthetic/setup-device",
+  volumeIdentity: "uuid:e2e-setup-volume",
+  label: "Unregistered Clip Zip",
+  mountPath: "/synthetic/setup-device",
+  rockboxIndicator: "not-found",
+};
+const readOnlyVolume = {
+  ...volume,
+  id: "uuid:e2e-read-only:/synthetic/image",
+  volumeIdentity: "uuid:e2e-read-only",
+  label: "Read-only image",
+  mountPath: "/synthetic/image",
+  isReadOnly: true,
+  rockboxIndicator: "not-found",
+};
 const profile = {
   id: "e2e-profile",
   label: "Synthetic Clip Zip",
@@ -50,15 +67,31 @@ const profile = {
   authorisedMusicPath: "Music",
   autoSyncEnabled: false,
 };
+const setupProfile = {
+  ...profile,
+  id: "e2e-setup-profile",
+  label: "Unregistered Clip Zip",
+  markerId: "00000000-0000-4000-8000-000000000002",
+  volumeId: setupVolume.volumeIdentity,
+};
 const deviceScan = {
   ...scan,
   generationId: "e2e-device-scan",
   root: "/synthetic/device/Music",
   rootKind: "device",
-  entries: [],
-  fileCount: 0,
-  folderCount: 0,
-  totalBytes: 0n,
+  entries: [
+    scan.entries[0],
+    {
+      relativePath: "Unlisted/bonus.mp3",
+      kind: "file",
+      bytes: 2048n,
+      modifiedAtMs: 1,
+      status: "complete",
+    },
+  ],
+  fileCount: 2,
+  folderCount: 3,
+  totalBytes: 6144n,
 };
 const capacity = {
   additionsBytes: 4096n,
@@ -112,7 +145,7 @@ contextBridge.exposeInMainWorld("rocksync", {
     },
     scan,
     rules: [],
-    volumes: [volume],
+    volumes: [volume, setupVolume, readOnlyVolume],
     deviceProfiles: [profile],
     activeProfileId: profile.id,
     writePolicy: "review-required",
@@ -126,10 +159,10 @@ contextBridge.exposeInMainWorld("rocksync", {
     cancelled: false,
   }),
   scanLibrary: async () => scan,
-  listVolumes: async () => [volume],
+  listVolumes: async () => [volume, setupVolume, readOnlyVolume],
   scanDevice: async () => deviceScan,
   chooseDeviceMusicDirectory: async () => ({ relativePath: "Music", cancelled: false }),
-  registerDevice: async () => profile,
+  registerDevice: async () => setupProfile,
   setAutoSync: async (_id, enabled) => ({ ...profile, autoSyncEnabled: enabled }),
   renameDeviceProfile: async (_id, label) => ({ ...profile, label }),
   setAutomaticSyncPaused: async (paused) => paused,

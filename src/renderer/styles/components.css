@@ -56,6 +56,19 @@
   font-weight: 700;
   flex: 0 0 auto;
 }
+.readOnlyToggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.readOnlyToggle input {
+  flex: 0 0 auto;
+}
 .volumeList {
   padding: 4px 0;
 }
@@ -144,6 +157,41 @@
 .deviceTreeRow:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+}
+.setupPanel {
+  width: min(560px, 100%);
+  display: grid;
+  grid-template-rows: 62px minmax(0, 1fr) 56px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 28px #0005;
+}
+.setupBody {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 18px;
+}
+.setupBody label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.setupBody input {
+  min-height: 34px;
+  border: 1px solid var(--border);
+  background: var(--app-background);
+  color: var(--text);
+  padding: 6px 8px;
+}
+.setupBody p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 .reviewOverlay {
   position: fixed;

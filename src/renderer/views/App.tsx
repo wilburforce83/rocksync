@@ -5,6 +5,7 @@ import CapacityStrip from "../components/CapacityStrip";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { selectedBytes, toggleRule } from "../../domain/selection";
 import { formatBytes } from "../../domain/capacity";
+import { getVisibleVolumes } from "../device-view";
 import type {
   AppSnapshot,
   MountedVolume,
@@ -30,6 +31,7 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [search, setSearch] = useState("");
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
+  const [showReadOnlyVolumes, setShowReadOnlyVolumes] = useState(false);
   const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
   const [deviceSearch, setDeviceSearch] = useState("");
   const [librarySort, setLibrarySort] = useState<"name" | "size">("name");
@@ -51,6 +53,8 @@ export default function App() {
   >([]);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupLabel, setSetupLabel] = useState("");
 
   useEffect(() => {
     void window.rocksync
@@ -170,11 +174,29 @@ export default function App() {
     [snapshot.scan, snapshot.rules],
   );
 
+  const visibleVolumes = useMemo(
+    () => getVisibleVolumes(snapshot.volumes, snapshot.library?.rootPath, showReadOnlyVolumes),
+    [snapshot.volumes, snapshot.library?.rootPath, showReadOnlyVolumes],
+  );
+
+  useEffect(() => {
+    if (selectedVolume && !visibleVolumes.some((volume) => volume.id === selectedVolume.id)) {
+      setSelectedVolume(undefined);
+      setDeviceScan(undefined);
+      setMessage("The selected volume is no longer visible under the current device filters.");
+    }
+  }, [selectedVolume, visibleVolumes]);
+
   async function refreshVolumes() {
     try {
       const volumes = await window.rocksync.listVolumes();
       setSnapshot((current) => ({ ...current, volumes }));
-      setSelectedVolume((current) => current && volumes.find((volume) => volume.id === current.id));
+      setSelectedVolume((current) => {
+        if (!current) return undefined;
+        return getVisibleVolumes(volumes, snapshot.library?.rootPath, showReadOnlyVolumes).find(
+          (volume) => volume.id === current.id,
+        );
+      });
     } catch {
       setMessage("Mounted-volume discovery is unavailable on this host.");
     }
@@ -230,34 +252,64 @@ export default function App() {
     }
   }
 
+  function beginDeviceSetup() {
+    if (!selectedVolume) {
+      setMessage("Select a writable volume before setting up a device.");
+      return;
+    }
+    if (selectedVolume.isReadOnly) {
+      setMessage("Read-only volumes cannot be set up for synchronisation.");
+      return;
+    }
+    setSetupLabel(selectedVolume.label);
+    setSetupOpen(true);
+  }
+
   async function registerSelectedDevice() {
-    if (!selectedVolume) return;
-    const label = window.prompt("Device name", selectedVolume.label)?.trim();
-    if (!label) return;
+    const volume = selectedVolume;
+    const label = setupLabel.trim();
+    if (!volume || !label) return;
     setBusy(true);
     try {
-      const picked = await window.rocksync.chooseDeviceMusicDirectory(selectedVolume.id);
-      if (picked.cancelled || !picked.relativePath) return;
-      const selectedPath = `${selectedVolume.mountPath}/${picked.relativePath}`;
+      const picked = await window.rocksync.chooseDeviceMusicDirectory(volume.id);
+      if (picked.cancelled || !picked.relativePath) {
+        setMessage("Device setup cancelled; no marker was written.");
+        setSetupOpen(false);
+        return;
+      }
+      const selectedPath = `${volume.mountPath.replace(/[\\/]$/, "")}/${picked.relativePath}`;
       if (
         !window.confirm(
           `Register “${label}” and create one RockSync marker only inside this directory?\n\n${selectedPath}`,
         )
-      )
+      ) {
+        setMessage("Device setup cancelled; no marker was written.");
+        setSetupOpen(false);
         return;
+      }
       const profile = await window.rocksync.registerDevice({
-        volumeId: selectedVolume.id,
+        volumeId: volume.id,
         label,
         musicRelativePath: picked.relativePath,
       });
+      let scan: import("../../shared/types").ScanResult | undefined;
+      try {
+        scan = await window.rocksync.scanDevice(profile.id, volume.id);
+      } catch {
+        setDeviceScan(undefined);
+      }
       setSnapshot((current) => ({
         ...current,
         deviceProfiles: [...current.deviceProfiles, profile],
         activeProfileId: profile.id,
         rules: [],
       }));
+      if (scan) setDeviceScan(scan);
+      setSetupOpen(false);
       setMessage(
-        `${profile.label} registered. Its marker was written only inside the authorised music directory.`,
+        scan
+          ? `${profile.label} registered and scanned. Its marker was written only inside the authorised music directory.`
+          : `${profile.label} registered. Its marker was written only inside the authorised music directory; scan it again when the device is ready.`,
       );
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to register that device.");
@@ -288,6 +340,11 @@ export default function App() {
     const profile = snapshot.deviceProfiles.find((item) => item.volumeId === volume.volumeIdentity);
     if (!profile) {
       setDeviceScan(undefined);
+      setSnapshot((current) => ({
+        ...current,
+        activeProfileId: "development-device",
+        rules: [],
+      }));
       return;
     }
     setDeviceScan(snapshot.cachedDeviceScans[profile.id]);
@@ -632,15 +689,19 @@ export default function App() {
             </button>
           </div>
           <DevicePane
-            volumes={snapshot.volumes}
+            volumes={visibleVolumes}
             selectedId={selectedVolume?.id}
             profiles={snapshot.deviceProfiles}
             selectedProfile={profileForSelectedVolume()}
             scan={deviceScan}
+            libraryEntries={snapshot.scan?.entries}
+            rules={snapshot.rules}
             search={deviceSearch}
             sort={deviceSort}
+            showReadOnly={showReadOnlyVolumes}
+            onShowReadOnlyChange={setShowReadOnlyVolumes}
             onSelect={(volume) => void selectVolume(volume)}
-            onRegister={() => void registerSelectedDevice()}
+            onRegister={beginDeviceSetup}
             onSetAutoSync={(enabled) => void setAutoSync(enabled)}
             onRenameProfile={() => void renameSelectedProfile()}
           />
@@ -693,6 +754,54 @@ export default function App() {
           Synchronise
         </button>
       </footer>
+      {setupOpen && selectedVolume && (
+        <div
+          className="reviewOverlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="setup-title"
+        >
+          <section className="setupPanel">
+            <header className="reviewHeader">
+              <div>
+                <h2 id="setup-title">Set up {selectedVolume.label}</h2>
+                <span>Choose the device music folder before RockSync writes its marker.</span>
+              </div>
+              <button type="button" onClick={() => setSetupOpen(false)} disabled={busy}>
+                Cancel
+              </button>
+            </header>
+            <div className="setupBody">
+              <label>
+                Device name
+                <input
+                  autoFocus
+                  value={setupLabel}
+                  onChange={(event) => setSetupLabel(event.target.value)}
+                  maxLength={100}
+                  placeholder="e.g. Sansa Clip Zip"
+                />
+              </label>
+              <p>
+                RockSync will ask you to choose a directory below {selectedVolume.mountPath}. It
+                will create only one hidden marker inside that authorised music directory; it will
+                not scan or change other folders during setup.
+              </p>
+            </div>
+            <footer className="reviewFooter">
+              <span>Setup is explicit and can be cancelled before the marker is written.</span>
+              <button
+                type="button"
+                className="syncButton"
+                onClick={() => void registerSelectedDevice()}
+                disabled={busy || !setupLabel.trim()}
+              >
+                Choose music folder…
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
       {reviewOpen && plan && (
         <div
           className="reviewOverlay"

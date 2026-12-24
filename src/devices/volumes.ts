@@ -5,6 +5,24 @@ import type { MountedVolume } from "../shared/types";
 import { readCapacity } from "../filesystem/space";
 import { identifyMountedVolume } from "./identity";
 
+function volumeQuality(volume: MountedVolume): number {
+  const identityScore =
+    volume.identityConfidence === "high" ? 3 : volume.identityConfidence === "medium" ? 2 : 1;
+  return (
+    Number(!volume.isReadOnly) * 4 + identityScore + Number(volume.rockboxIndicator === "possible")
+  );
+}
+
+export function deduplicateMountedVolumes(volumes: MountedVolume[]): MountedVolume[] {
+  const unique = new Map<string, MountedVolume>();
+  for (const volume of volumes) {
+    const key = volume.mountPath.replaceAll("\\", "/").replace(/\/+$/, "").toLocaleLowerCase();
+    const current = unique.get(key);
+    if (!current || volumeQuality(volume) > volumeQuality(current)) unique.set(key, volume);
+  }
+  return [...unique.values()];
+}
+
 export async function listMountedVolumes(): Promise<MountedVolume[]> {
   const drives = await list();
   const volumes: MountedVolume[] = [];
@@ -42,5 +60,5 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
       });
     }
   }
-  return volumes.filter((volume) => !volume.isSystem);
+  return deduplicateMountedVolumes(volumes.filter((volume) => !volume.isSystem));
 }

@@ -47,14 +47,21 @@ try {
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload },
   });
   console.log("GUI e2e loading renderer");
-  await withTimeout(
-    window.loadURL(`http://127.0.0.1:${port}/src/renderer/index.html`),
-    "Renderer load",
-  );
+  await withTimeout(window.loadURL(`http://127.0.0.1:${port}/index.html`), "Renderer load");
   console.log("GUI e2e renderer loaded");
   const initial = await window.webContents.executeJavaScript("document.body.innerText");
   assert.match(initial, /Master library/);
   assert.match(initial, /Synthetic Clip Zip/);
+  assert.doesNotMatch(initial, /Read-only image/);
+
+  await window.webContents.executeJavaScript(
+    "document.querySelector('.readOnlyToggle input')?.click();",
+  );
+  const withReadOnly = await window.webContents.executeJavaScript("document.body.innerText");
+  assert.match(withReadOnly, /Read-only image/);
+  await window.webContents.executeJavaScript(
+    "document.querySelector('.readOnlyToggle input')?.click();",
+  );
 
   await window.webContents.executeJavaScript(
     "document.querySelector('button')?.click(); document.querySelectorAll('button')[1]?.click();",
@@ -62,7 +69,40 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 100));
   const afterLibrary = await window.webContents.executeJavaScript("document.body.innerText");
   assert.match(afterLibrary, /2 tracks/);
-  assert.match(afterLibrary, /track\.mp3/);
+  assert.match(afterLibrary, /Artist/);
+  assert.doesNotMatch(afterLibrary, /track\.mp3/);
+
+  await window.webContents.executeJavaScript(
+    "document.querySelector('[aria-label=\"Expand Artist\"]')?.click();",
+  );
+  const expandedLibrary = await window.webContents.executeJavaScript("document.body.innerText");
+  assert.match(expandedLibrary, /track\.mp3/);
+  await window.webContents.executeJavaScript(
+    "document.querySelector('[aria-label=\"Collapse Artist\"]')?.click();",
+  );
+  const collapsedLibrary = await window.webContents.executeJavaScript("document.body.innerText");
+  assert.doesNotMatch(collapsedLibrary, /track\.mp3/);
+
+  await window.webContents.executeJavaScript(`
+    [...document.querySelectorAll('button.volumeRow')]
+      .find((button) => button.textContent.includes('Unregistered Clip Zip'))?.click();
+  `);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await window.webContents.executeJavaScript(
+    "[...document.querySelectorAll('button')].find((button) => button.textContent.includes('Set up selected device'))?.click();",
+  );
+  const setupDialog = await window.webContents.executeJavaScript("document.body.innerText");
+  assert.match(setupDialog, /Set up Unregistered Clip Zip/);
+
+  await window.webContents.executeJavaScript(`
+    window.confirm = () => true;
+    [...document.querySelectorAll('button')]
+      .find((button) => button.textContent.includes('Choose music folder'))?.click();
+  `);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const afterSetup = await window.webContents.executeJavaScript("document.body.innerText");
+  assert.match(afterSetup, /Unregistered Clip Zip registered and scanned/);
+  assert.match(afterSetup, /Not in library/);
 
   await window.webContents.executeJavaScript(
     "document.querySelector('[aria-label=\"Toggle light and dark theme\"]')?.click();",

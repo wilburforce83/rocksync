@@ -101,6 +101,14 @@ function nodeHasFilter(
   return node.children.some((child) => nodeHasFilter(child, rules, filter));
 }
 
+function directoryPaths(nodes: TreeNode[]): string[] {
+  return nodes.flatMap((node) =>
+    node.kind === "directory"
+      ? [node.relativePath, ...directoryPaths(node.children)]
+      : directoryPaths(node.children),
+  );
+}
+
 function TreeCheckbox({
   state,
   label,
@@ -154,6 +162,7 @@ function TreeRow({
     Boolean(search) && !node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const isCollapsed = node.kind === "directory" && collapsed.has(node.relativePath);
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
     if (event.key === " " || event.key === "Enter") {
       event.preventDefault();
       onToggle(
@@ -180,9 +189,21 @@ function TreeRow({
         onKeyDown={handleKeyDown}
       >
         <span className="treeIndent" style={{ width: `${depth * 18}px` }} aria-hidden="true" />
-        <span className="treeGlyph" aria-hidden="true">
-          {node.kind === "directory" ? (isCollapsed ? "▸" : "▾") : "·"}
-        </span>
+        {node.kind === "directory" ? (
+          <button
+            type="button"
+            className="treeCollapseButton"
+            aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${node.relativePath}`}
+            aria-expanded={!isCollapsed}
+            onClick={() => onToggleCollapsed(node.relativePath)}
+          >
+            {isCollapsed ? "▸" : "▾"}
+          </button>
+        ) : (
+          <span className="treeGlyph" aria-hidden="true">
+            ·
+          </span>
+        )}
         <TreeCheckbox
           state={state}
           label={`${state === "checked" ? "Deselect" : "Select"} ${node.relativePath}`}
@@ -245,7 +266,11 @@ export default function FolderTree({
   statusFilter,
 }: FolderTreeProps) {
   const tree = useMemo(() => buildTree(entries, sort), [entries, sort]);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const allDirectoryPaths = useMemo(() => directoryPaths(tree), [tree]);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(allDirectoryPaths));
+  useEffect(() => {
+    setCollapsed(new Set(allDirectoryPaths));
+  }, [allDirectoryPaths]);
   const onToggleCollapsed = (relativePath: string) => {
     setCollapsed((current) => {
       const next = new Set(current);
