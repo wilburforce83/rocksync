@@ -13,7 +13,7 @@ import type {
   SyncPlan,
   SyncProgress,
 } from "../../shared/types";
-import brandIconUrl from "../../../assets/branding/icon.svg";
+import brandIconUrl from "../../../assets/branding/app-icon.png";
 import brandWordmarkUrl from "../../../assets/branding/wordmark.svg";
 
 const EMPTY_SNAPSHOT: AppSnapshot = {

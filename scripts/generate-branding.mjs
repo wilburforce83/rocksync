@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const source = path.join(root, "assets", "branding", "app-icon.svg");
+const source = path.join(root, "assets", "branding", "app-icon.png");
 const output = path.join(root, "assets", "branding", "generated");
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 const execFileAsync = promisify(execFile);

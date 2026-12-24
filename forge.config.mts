@@ -21,6 +21,7 @@ const config: ForgeConfig = {
     asar: true,
     name: "RockSync",
     icon: path.join(brandingRoot, "generated", "rocksync"),
+    extraResource: path.join(brandingRoot, "generated", "rocksync-256.png"),
     // The Vite plugin intentionally ignores node_modules. Keep drivelist and
     // its small runtime dependency chain because drivelist loads a platform
     // native .node binding at runtime. AutoUnpackNativesPlugin moves the .node
@@ -49,7 +50,7 @@ const config: ForgeConfig = {
     new MakerRpm({}),
     new MakerDeb({
       options: {
-        icon: path.join(brandingRoot, "icon.svg"),
+        icon: path.join(brandingRoot, "app-icon.png"),
         categories: ["AudioVideo", "Audio"],
         homepage: "https://github.com/wilburforce83/rocksync",
       },

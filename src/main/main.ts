@@ -640,7 +640,9 @@ async function chooseLibrary(): Promise<{
 }
 
 function createWindow(): BrowserWindow {
-  const appIcon = path.join(__dirname, "../../assets/branding/generated/rocksync-256.png");
+  const appIcon = app.isPackaged
+    ? path.join(process.resourcesPath, "rocksync-256.png")
+    : path.join(__dirname, "../../assets/branding/generated/rocksync-256.png");
   const mainWindow = new BrowserWindow({
     width: 1180,
     height: 760,

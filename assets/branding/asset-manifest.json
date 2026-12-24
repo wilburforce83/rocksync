@@ -1,8 +1,8 @@
 {
   "name": "RockSync independent visual identity",
-  "source": "Owner-provided local concept RockSync_Data_Transfer.png, inspected 2026-12-24; public assets are an original vector refinement, not a bundled copy of the concept presentation.",
+  "source": "Owner-provided local concept RockSync_Data_Transfer.png, inspected 2026-12-24; app-icon.png is an exact crop of the top icon portion requested by the owner.",
   "conceptLicence": "Owner-provided concept; no third-party asset provenance was supplied. The concept PNG is retained locally and ignored by Git.",
   "publicLicence": "GPL-3.0-or-later for the project artwork, unless a future contributor records a different compatible licence here.",
   "officialRockboxAssets": false,
-  "files": ["icon.svg", "wordmark.svg", "logo.svg", "logo-dark.svg", "logo-light.svg", "app-icon.svg"]
+  "files": ["app-icon.png", "wordmark.svg", "logo.svg", "logo-dark.svg", "logo-light.svg"]
 }

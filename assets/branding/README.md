@@ -15,9 +15,10 @@ The geometry is intentionally square and compact so the mark remains legible at 
 
 ## Usage
 
-Use `app-icon.svg` for application icons and `icon.svg` for transparent mark placements. Use
-`logo-dark.svg` on dark surfaces and `logo-light.svg` on light surfaces. Preserve clear space
-equal to the width of one arrow shaft around the mark. Do not recolour it to resemble official
-Rockbox branding, use it as a firmware/theme asset, or imply endorsement.
+Use `app-icon.png` for application icons and the toolbar mark. It is a deterministic crop of the
+owner-provided top icon in `RockSync_Data_Transfer.png`; the source concept is kept private and
+ignored by Git. Use `logo-dark.svg` on dark surfaces and `logo-light.svg` on light surfaces.
+Preserve clear space equal to the width of one arrow shaft around the mark. Do not recolour it to
+resemble official Rockbox branding, use it as a firmware/theme asset, or imply endorsement.
 
-PNG and platform icon exports are generated from these SVG masters by `scripts/generate-branding.mjs`.
+PNG and platform icon exports are generated from `app-icon.png` by `scripts/generate-branding.mjs`.
