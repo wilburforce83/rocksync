@@ -1,0 +1,36 @@
+name: Synchronisation safety issue
+description: Report a reproducible planner, scan, recovery or safety problem.
+title: "[safety] "
+labels: [bug, safety]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach music, full paths, device markers, database files or credentials. Use synthetic fixtures and redact logs.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RockSync version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture and filesystem; do not include personal paths.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Synthetic reproduction
+      description: Minimal generated fixture layout and steps.
+    validations:
+      required: true

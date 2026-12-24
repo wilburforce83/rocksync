@@ -1,0 +1,121 @@
+import { comparePath } from "./compare";
+import { calculateCapacity } from "./capacity";
+import type {
+  CapacityResult,
+  CapacitySnapshot,
+  ComparisonResult,
+  FileEvidence,
+  PlanOperation,
+  SelectionRule,
+} from "../shared/types";
+import { isSelected } from "./selection";
+
+export interface PlannerInput {
+  library: Map<string, FileEvidence>;
+  device: Map<string, FileEvidence>;
+  baseline: Map<string, FileEvidence>;
+  managed: Set<string>;
+  rules: SelectionRule[];
+  capacity?: CapacitySnapshot;
+  importApproved?: Set<string>;
+  removalApproved?: Set<string>;
+}
+
+export interface PlanResult {
+  comparisons: ComparisonResult[];
+  operations: PlanOperation[];
+  capacity?: CapacityResult;
+  blocked: boolean;
+  blockReasons: string[];
+}
+
+export function buildPlan(input: PlannerInput): PlanResult {
+  const paths = new Set([
+    ...input.library.keys(),
+    ...input.device.keys(),
+    ...input.baseline.keys(),
+  ]);
+  const comparisons: ComparisonResult[] = [];
+  const operations: PlanOperation[] = [];
+  const blockReasons: string[] = [];
+  for (const relativePath of [...paths].sort()) {
+    const selected = isSelected(relativePath, input.rules);
+    const comparison = comparePath(relativePath, {
+      library: input.library.get(relativePath),
+      device: input.device.get(relativePath),
+      baseline: input.baseline.get(relativePath),
+      selected,
+      managed: input.managed.has(relativePath),
+      importApproved: input.importApproved?.has(relativePath),
+      removalApproved: input.removalApproved?.has(relativePath),
+    });
+    comparisons.push(comparison);
+    const bytes = comparison.bytes;
+    const id = `${comparison.status}:${relativePath}`;
+    if (comparison.status === "add" || comparison.status === "restore") {
+      operations.push({
+        id,
+        relativePath,
+        direction: "outbound",
+        action: comparison.status === "add" ? "add" : "update",
+        reason: comparison.reason,
+        bytes,
+        requiresApproval: true,
+      });
+    } else if (comparison.status === "update") {
+      operations.push({
+        id,
+        relativePath,
+        direction: "outbound",
+        action: "update",
+        reason: comparison.reason,
+        bytes,
+        requiresApproval: true,
+      });
+    } else if (comparison.status === "adopt" && input.importApproved?.has(relativePath)) {
+      operations.push({
+        id,
+        relativePath,
+        direction: "device",
+        action: "adopt",
+        reason: comparison.reason,
+        bytes,
+        requiresApproval: true,
+        approved: true,
+      });
+    } else if (comparison.status === "remove" && input.removalApproved?.has(relativePath)) {
+      operations.push({
+        id,
+        relativePath,
+        direction: "device",
+        action: "remove",
+        reason: comparison.reason,
+        bytes,
+        requiresApproval: true,
+        approved: true,
+      });
+    } else if (comparison.status === "device-only" && input.importApproved?.has(relativePath)) {
+      operations.push({
+        id,
+        relativePath,
+        direction: "inbound",
+        action: "import",
+        reason: "Explicitly approved device-only import.",
+        bytes,
+        requiresApproval: true,
+        approved: true,
+      });
+    }
+    if (
+      comparison.status === "unknown" ||
+      comparison.status === "conflict" ||
+      comparison.status === "collision" ||
+      comparison.status === "library-missing"
+    ) {
+      blockReasons.push(`${relativePath}: ${comparison.reason}`);
+    }
+  }
+  const capacity = input.capacity ? calculateCapacity(input.capacity, operations) : undefined;
+  if (capacity && !capacity.fits) blockReasons.push(capacity.reason ?? "Capacity check failed.");
+  return { comparisons, operations, capacity, blocked: blockReasons.length > 0, blockReasons };
+}

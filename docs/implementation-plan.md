@@ -1,0 +1,54 @@
+# Implementation plan mapped to the specification
+
+The implementation follows the specification milestones and keeps the sync engine independent from Electron UI code.
+
+## M0 — safe public scaffold
+
+Status: in progress.
+
+- Repository, GPL-3.0-or-later metadata, public documentation and CI: `REL-01`, `CI-01`.
+- Strict TypeScript, typed IPC boundary and Electron security defaults: `UI-01`, `PLAN-02`.
+- Pure domain contracts, selection inheritance, comparison and capacity foundations: `SEL-01`, `CMP-01`, `CAP-01`, `PLAN-01`.
+- Synthetic fixture policy and unit-test harness: section 10.1.
+
+Gate: no device or library write code is reachable from the initial renderer.
+
+## M1 — read-only desktop utility
+
+Status: in progress.
+
+- Library folder selection and incremental read-only scan: `LIB-01`, `LIB-02`.
+- Mounted-volume discovery and read-only Rockbox indicator: `DEV-01`.
+- Per-profile selection rules and persisted local state: `SEL-01`, `SEL-02`, `DEV-04`.
+- Two-pane tree, search, keyboard selection and live capacity estimate: `UI-01`, `CAP-01`.
+
+Gate: scan failures remain unknown and cannot be treated as deletion evidence.
+
+## M2 — planner and safety engine
+
+Status: next.
+
+- SQLite migrations, scan generations and verified baselines: `CMP-02`, `PLAN-03`.
+- Complete comparison matrix and immutable plans: `CMP-01`, `CMP-02`, `PLAN-01`.
+- Protected roots, collision checks, allocation-aware capacity and peak-space checks: `PLAN-02`, `CAP-02`.
+- Verified temporary copy, no-clobber commit, journal and explicit import/update/removal: `SYNC-01`–`SYNC-06`, `RB-01`.
+
+Gate: fixture integration tests pass for every normative matrix row before any physical-media trial is considered.
+
+## M3 — recovery and device integration
+
+Status: planned.
+
+- Remount/detach identity checks, cancellation and app-owned recovery: `DEV-02`, `DEV-03`, `SYNC-06`.
+- Safe-add-only auto-sync opt-in: `SYNC-07`.
+- Native packaging and OS-specific tests: `CI-01`, `REL-01`.
+
+Gate: physical tests require owner approval, backed-up sacrificial media and an explicit recorded matrix result.
+
+## M4/M5 — release gates
+
+Status: planned.
+
+- Alpha packaging, checksums, limitations and signing status: `REL-01`.
+- P0/P1 acceptance evidence, accessibility review, physical-device matrix and release documentation.
+- No stable v1 claim without the full matrix and recovery evidence.

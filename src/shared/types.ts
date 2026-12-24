@@ -1,0 +1,175 @@
+export type ScanRootKind = "library" | "device";
+export type EntryKind = "file" | "directory";
+export type EvidenceStatus = "complete" | "unreadable" | "inaccessible" | "unsupported";
+
+export interface FileEvidence {
+  relativePath: string;
+  kind: "file";
+  bytes: bigint;
+  modifiedAtMs: number;
+  sha256?: string;
+  status: EvidenceStatus;
+}
+
+export interface DirectoryEvidence {
+  relativePath: string;
+  kind: "directory";
+  bytes: bigint;
+  modifiedAtMs: number;
+  status: EvidenceStatus;
+}
+
+export type ScanEntry = FileEvidence | DirectoryEvidence;
+
+export interface ScanResult {
+  generationId: string;
+  root: string;
+  rootKind: ScanRootKind;
+  complete: boolean;
+  entries: ScanEntry[];
+  errors: Array<{ relativePath: string; message: string }>;
+  fileCount: number;
+  folderCount: number;
+  totalBytes: bigint;
+  scannedAtMs: number;
+}
+
+export type SelectionState = "include" | "exclude";
+export type SelectionScope = "folder" | "file";
+
+export interface SelectionRule {
+  relativePath: string;
+  state: SelectionState;
+  scope: SelectionScope;
+}
+
+export interface LibraryRecord {
+  id: string;
+  rootPath: string;
+  lastScanGeneration?: string;
+  lastScanComplete?: boolean;
+  lastScanAtMs?: number;
+}
+
+export interface DeviceProfile {
+  id: string;
+  label: string;
+  markerId: string;
+  volumeId?: string;
+  authorisedMusicPath: string;
+  autoSyncEnabled: boolean;
+}
+
+export interface MountedVolume {
+  id: string;
+  label: string;
+  mountPath: string;
+  isRemovable: boolean;
+  isSystem: boolean;
+  isReadOnly: boolean;
+  filesystem?: string;
+  totalBytes?: bigint;
+  freeBytes?: bigint;
+  rockboxIndicator: "possible" | "not-found" | "unreadable";
+}
+
+export type ComparisonStatus =
+  | "add"
+  | "update"
+  | "restore"
+  | "unchanged"
+  | "adopt"
+  | "device-only"
+  | "library-missing"
+  | "collision"
+  | "conflict"
+  | "remove"
+  | "retain"
+  | "unknown";
+
+export interface ComparisonInput {
+  library?: FileEvidence;
+  device?: FileEvidence;
+  baseline?: FileEvidence;
+  selected: boolean;
+  managed: boolean;
+  importApproved?: boolean;
+  removalApproved?: boolean;
+}
+
+export interface ComparisonResult {
+  relativePath: string;
+  status: ComparisonStatus;
+  reason: string;
+  bytes: bigint;
+  requiresApproval: boolean;
+}
+
+export type PlanDirection = "outbound" | "inbound" | "device";
+
+export interface PlanOperation {
+  id: string;
+  relativePath: string;
+  direction: PlanDirection;
+  action: "add" | "update" | "remove" | "import" | "adopt";
+  reason: string;
+  bytes: bigint;
+  requiresApproval: boolean;
+  approved?: boolean;
+}
+
+export interface CapacitySnapshot {
+  capacityBytes: bigint;
+  freeBytes: bigint;
+  reserveBytes: bigint;
+  temporaryPeakBytes: bigint;
+  measured: boolean;
+}
+
+export interface CapacityResult {
+  additionsBytes: bigint;
+  releasesBytes: bigint;
+  projectedFreeBytes: bigint;
+  peakFreeBytes: bigint;
+  fits: boolean;
+  reason?: string;
+}
+
+export interface AppSnapshot {
+  library?: LibraryRecord;
+  scan?: ScanResult;
+  rules: SelectionRule[];
+  volumes: MountedVolume[];
+  writePolicy: "read-only-development";
+}
+
+export function serialiseScan(scan: ScanResult): SerializedScanResult {
+  return {
+    ...scan,
+    totalBytes: scan.totalBytes.toString(),
+    entries: scan.entries.map((entry) => ({
+      ...entry,
+      bytes: entry.bytes.toString(),
+    })),
+  };
+}
+
+export interface SerializedScanResult extends Omit<ScanResult, "totalBytes" | "entries"> {
+  totalBytes: string;
+  entries: Array<
+    Omit<ScanEntry, "bytes"> & {
+      bytes: string;
+    }
+  >;
+}
+
+export function deserialiseScan(scan: SerializedScanResult): ScanResult {
+  return {
+    ...scan,
+    totalBytes: BigInt(scan.totalBytes),
+    entries: scan.entries.map((entry) => ({
+      ...entry,
+      bytes: BigInt(entry.bytes),
+    })) as ScanEntry[],
+  };
+}

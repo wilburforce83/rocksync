@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { getTriState, isSelected, selectedBytes, toggleRule } from "../../src/domain/selection";
+import type { ScanEntry, SelectionRule } from "../../src/shared/types";
+
+const entries: ScanEntry[] = [
+  {
+    relativePath: "Artist/Album/track.flac",
+    kind: "file",
+    bytes: 10n,
+    modifiedAtMs: 1,
+    status: "complete",
+  },
+  {
+    relativePath: "Artist/Album/second.flac",
+    kind: "file",
+    bytes: 20n,
+    modifiedAtMs: 1,
+    status: "complete",
+  },
+  {
+    relativePath: "Artist/Other/track.mp3",
+    kind: "file",
+    bytes: 30n,
+    modifiedAtMs: 1,
+    status: "complete",
+  },
+];
+
+describe("hierarchical selection rules", () => {
+  it("inherits a folder include and honours a more-specific file exclusion", () => {
+    const rules: SelectionRule[] = [
+      { relativePath: "Artist", state: "include", scope: "folder" },
+      { relativePath: "Artist/Album/second.flac", state: "exclude", scope: "file" },
+    ];
+    expect(isSelected("Artist/Album/track.flac", rules)).toBe(true);
+    expect(isSelected("Artist/Album/second.flac", rules)).toBe(false);
+    expect(getTriState("Artist", entries, rules)).toBe("mixed");
+    expect(selectedBytes(entries, rules)).toBe(40n);
+  });
+
+  it("replaces only the exact rule and retains child exclusions", () => {
+    const rules = toggleRule(
+      "Artist",
+      [{ relativePath: "Artist/Album", state: "exclude", scope: "folder" }],
+      "include",
+    );
+    expect(rules).toEqual([
+      { relativePath: "Artist", state: "include", scope: "folder" },
+      { relativePath: "Artist/Album", state: "exclude", scope: "folder" },
+    ]);
+  });
+});

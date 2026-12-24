@@ -1,0 +1,321 @@
+.appShell {
+  height: 100%;
+  display: grid;
+  grid-template-rows: 58px minmax(0, 1fr) 84px 42px;
+  background: var(--app-background);
+}
+.appToolbar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 18px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border-strong);
+}
+.brandLockup {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 248px;
+}
+.brandLockup > span:last-child {
+  display: grid;
+  gap: 1px;
+}
+.brandLockup strong {
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+.brandLockup small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.brandMark {
+  width: 27px;
+  height: 25px;
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  position: relative;
+}
+.brandMark::after {
+  content: "→";
+  position: absolute;
+  left: 8px;
+  top: 2px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 800;
+}
+.brandMark i {
+  display: block;
+  width: 10px;
+  height: 17px;
+  border: 2px solid var(--accent);
+  background: var(--surface);
+}
+.brandMark i:last-child {
+  height: 21px;
+  margin-top: -4px;
+  border-color: var(--cool);
+}
+.toolbarContext {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.toolbarLabel {
+  color: var(--muted);
+  font-size: 12px;
+}
+.toolbarValue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.toolbarActions {
+  display: flex;
+  gap: 6px;
+}
+.toolbarActions button:first-child {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+  padding: 12px 12px 0;
+  gap: 10px;
+}
+.pane {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 55px 42px minmax(0, 1fr);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.paneHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.paneHeader h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.paneHeader span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.paneBadge {
+  border-left: 2px solid var(--accent);
+  padding-left: 8px;
+  color: var(--accent) !important;
+  font-size: 11px !important;
+  font-weight: 700;
+}
+.paneBadge--cool {
+  border-color: var(--cool);
+  color: var(--cool) !important;
+}
+.paneTools {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.searchField {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--app-background);
+  padding: 3px 8px;
+  height: 30px;
+}
+.searchField span {
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+.searchField input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  min-width: 0;
+  width: 100%;
+  color: var(--text);
+}
+.sortButton {
+  min-width: 68px;
+  padding-inline: 7px;
+}
+.folderTree,
+.devicePane {
+  min-height: 0;
+  overflow: auto;
+}
+.folderTree {
+  padding: 4px 0 16px;
+}
+.treeRow {
+  min-height: var(--row-height);
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 35%, transparent);
+}
+.treeRow:hover {
+  background: color-mix(in srgb, var(--surface-selected) 55%, transparent);
+}
+.treeRow--context {
+  opacity: 0.72;
+}
+.treeIndent {
+  align-self: stretch;
+  flex: 0 0 auto;
+  border-right: 1px dotted color-mix(in srgb, var(--border) 60%, transparent);
+  margin-right: 4px;
+}
+.treeGlyph {
+  width: 15px;
+  color: var(--cool);
+  font-size: 16px;
+}
+.treeName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 7px;
+}
+.treeBytes,
+.treeStatus {
+  color: var(--muted);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding-left: 8px;
+}
+.treeStatus {
+  color: var(--accent);
+  font-family: inherit;
+  min-width: 65px;
+  text-align: right;
+}
+.capacityStrip {
+  padding: 10px 18px 8px;
+  border-top: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+.capacityHeading,
+.capacityDetails {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.capacityHeading {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.capacityLegend {
+  color: var(--muted);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.capacityLegend i {
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--border-strong);
+  display: inline-block;
+  margin-left: 6px;
+}
+.legendOther {
+  background: var(--border);
+}
+.legendSelected {
+  background: var(--accent-bright);
+}
+.legendFree {
+  background: var(--app-background);
+}
+.capacityBar {
+  height: 10px;
+  background: var(--app-background);
+  border: 1px solid var(--border);
+  margin: 8px 0 6px;
+}
+.capacityBar span {
+  display: block;
+  height: 100%;
+  background: var(--accent-bright);
+  transition: width 0.15s ease-out;
+}
+.capacityDetails {
+  color: var(--muted);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.capacityDelta {
+  color: var(--accent);
+}
+.statusBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 18px;
+  background: var(--surface-raised);
+  border-top: 1px solid var(--border-strong);
+  min-width: 0;
+}
+.statusBar > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.statusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  flex: 0 0 auto;
+}
+.statusPolicy {
+  margin-left: auto;
+  color: var(--warning);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.reviewButton {
+  margin-left: 8px;
+}
+.syncButton {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}

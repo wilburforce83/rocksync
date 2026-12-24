@@ -1,0 +1,133 @@
+.emptyState {
+  height: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 9px;
+  padding: 28px;
+  text-align: center;
+  color: var(--muted);
+}
+.emptyState strong {
+  color: var(--text);
+  font-size: 15px;
+}
+.emptyState span {
+  max-width: 350px;
+}
+.emptyState button {
+  margin-top: 5px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.emptyState.compact {
+  height: auto;
+  padding: 55px 20px;
+}
+.emptyState.compact span {
+  font-size: 12px;
+}
+.emptyTree {
+  padding: 28px;
+  text-align: center;
+  color: var(--muted);
+}
+.deviceNotice {
+  display: flex;
+  gap: 9px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--surface-selected) 38%, var(--surface));
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.deviceNotice p {
+  margin: 0;
+}
+.noticeMark {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--cool);
+  color: var(--cool);
+  border-radius: 50%;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.volumeList {
+  padding: 4px 0;
+}
+.volumeRow {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  border-radius: 0;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  min-height: 57px;
+  padding: 8px 12px;
+}
+.volumeRow--selected {
+  background: var(--surface-selected);
+}
+.volumeIcon {
+  color: var(--cool);
+  font-size: 18px;
+}
+.volumeMain,
+.volumeMeta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.volumeMain strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.volumeMain small,
+.volumeMeta small {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+}
+.volumeMeta {
+  text-align: right;
+  min-width: 135px;
+}
+.volumeMeta b {
+  color: var(--cool);
+  font-size: 11px;
+  font-weight: 600;
+}
+.deviceEmptyDetail {
+  display: flex;
+  gap: 8px;
+  padding: 14px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.deviceTreeMark {
+  color: var(--cool);
+}
+
+@media (max-width: 980px) {
+  .brandLockup {
+    min-width: 190px;
+  }
+  .toolbarContext {
+    display: none;
+  }
+  .statusPolicy {
+    display: none;
+  }
+}

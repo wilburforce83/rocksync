@@ -1,0 +1,29 @@
+node_modules/
+.vite/
+out/
+*.log
+coverage/
+dist/
+.DS_Store
+Thumbs.db
+
+# Local application state and development secrets
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.env
+.env.*
+!.env.example
+
+# Generated fixtures and personal data
+tests/fixtures/generated/
+tests/fixtures/device-marker.json
+*.rocksync-device.json
+
+# Private requirement attachments supplied to the development workspace
+/RockSync_Product_and_Technical_Specification.md
+/RockSync_Codex_Implementation_Prompt.md
+
+# Native build output
+release/
+artifacts/
