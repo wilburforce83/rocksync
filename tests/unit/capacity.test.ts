@@ -13,6 +13,30 @@ const operation = (bytes: bigint, action: PlanOperation["action"] = "add"): Plan
 });
 
 describe("capacity model", () => {
+  it("budgets the extra staging file for serial no-clobber transfers on both sides", () => {
+    const result = calculateCapacity(
+      {
+        capacityBytes: 10000n,
+        freeBytes: 3300n,
+        reserveBytes: 500n,
+        measured: true,
+        temporaryPeakBytes: 0n,
+        masterMeasured: true,
+        masterFreeBytes: 1800n,
+        masterReserveBytes: 500n,
+      },
+      [
+        operation(500n),
+        operation(1200n),
+        { ...operation(800n), direction: "inbound", action: "import" },
+      ],
+    );
+    expect(result.projectedFreeBytes).toBe(1600n);
+    expect(result.peakFreeBytes).toBe(400n);
+    expect(result.masterFits).toBe(false);
+    expect(result.fits).toBe(false);
+  });
+
   it("uses at least a 256 MiB reserve", () => {
     expect(defaultReserveBytes(1n * GIB)).toBe(256n * MIB);
     expect(defaultReserveBytes(100n * GIB)).toBe(512n * MIB);

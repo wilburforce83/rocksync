@@ -59,6 +59,72 @@ function makePlan(
 }
 
 describe("verified sync executor on synthetic roots", () => {
+  it.each(["update", "remove"] as const)(
+    "preserves an unexpected file appearing during %s",
+    async (action) => {
+      const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+      const relativePath = "file.mp3";
+      const target = path.join(deviceMusicRoot, relativePath);
+      await fs.writeFile(target, "old");
+      await fs.writeFile(path.join(libraryRoot, relativePath), "new");
+      const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+        {
+          id: action + ":file.mp3",
+          relativePath,
+          direction: action === "remove" ? "device" : "outbound",
+          action,
+          reason: "synthetic race",
+          bytes: 3n,
+          requiresApproval: true,
+          approved: true,
+          expectedDestinationSha256: await sha256File(target),
+        },
+      ]);
+      const journal = new MemoryJournal();
+      const result = await executePlan({
+        plan,
+        profile,
+        reserveBytes: 1n,
+        journal,
+        faultInjector: { beforeCommit: () => fs.writeFile(target, "independent change") },
+      });
+      expect(result.state).toBe("failed");
+      expect(await fs.readFile(target, "utf8")).toBe("independent change");
+      const [record] = await journal.list(plan.id);
+      expect(await fs.readFile(record.backupPath!, "utf8")).toBe("old");
+    },
+  );
+
+  it("checks the device again after copying to temporary storage", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const relativePath = "track.mp3";
+    await fs.writeFile(path.join(libraryRoot, relativePath), "new");
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: "add:track",
+        relativePath,
+        direction: "outbound",
+        action: "add",
+        reason: "synthetic disconnection",
+        bytes: 3n,
+        requiresApproval: true,
+        approved: true,
+      },
+    ]);
+    const result = await executePlan({
+      plan,
+      profile,
+      reserveBytes: 1n,
+      journal: new MemoryJournal(),
+      faultInjector: {
+        beforeCommit: () => fs.unlink(path.join(deviceMusicRoot, ".rocksync-device.json")),
+      },
+    });
+    expect(result.state).toBe("failed");
+    await expect(fs.stat(path.join(deviceMusicRoot, relativePath))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
   it("copies an approved addition and records a committed journal entry", async () => {
     const { libraryRoot, deviceMusicRoot, profile } = await fixture();
     const source = path.join(libraryRoot, "Artist/Album/track.mp3");

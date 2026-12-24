@@ -193,7 +193,7 @@ export async function restoreRecoveryOperation(
     const currentCapacity = await readCapacity(context.deviceRoot);
     if (
       !currentCapacity.measured ||
-      currentCapacity.freeBytes < backup.bytes + context.reserveBytes
+      currentCapacity.freeBytes < 2n * backup.bytes + context.reserveBytes
     )
       throw new Error(
         "The device does not have enough verified free space to restore this backup.",
@@ -210,6 +210,7 @@ export async function restoreRecoveryOperation(
       {
         expectedSourceSha256: entry.expectedSha256,
         beforeCommit: () => assertRecoveryDevice(context),
+        assertCurrentDevice: () => assertRecoveryDevice(context),
       },
     );
   } else if (state !== "matches-backup") {

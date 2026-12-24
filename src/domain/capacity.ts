@@ -43,7 +43,18 @@ export function calculateCapacity(
     .filter((operation) => operation.direction === "inbound")
     .reduce((total, operation) => total + allocate(operation.bytes), 0n);
   const projectedFreeBytes = snapshot.freeBytes - additionsBytes + releasesBytes;
-  const temporaryBytes = allocate(snapshot.temporaryPeakBytes);
+  // Exclusive creation needs space for the staged and final file at once.
+  // Copies are serial, so only one extra staging file is live.
+  const largestTransfer = (direction: PlanOperation["direction"]) =>
+    operations.reduce(
+      (largest, operation) =>
+        operation.direction === direction && operation.bytes > largest ? operation.bytes : largest,
+      0n,
+    );
+  const staged = largestTransfer("outbound");
+  const temporaryBytes = allocate(
+    staged > snapshot.temporaryPeakBytes ? staged : snapshot.temporaryPeakBytes,
+  );
   const peakFreeBytes = snapshot.freeBytes - additionsBytes - temporaryBytes;
   const deviceFits =
     projectedFreeBytes >= snapshot.reserveBytes && peakFreeBytes >= snapshot.reserveBytes;
@@ -54,7 +65,8 @@ export function calculateCapacity(
       ? true
       : snapshot.masterMeasured === true &&
         masterProjectedFreeBytes !== undefined &&
-        masterProjectedFreeBytes >= (snapshot.masterReserveBytes ?? 0n);
+        masterProjectedFreeBytes >=
+          (snapshot.masterReserveBytes ?? 0n) + allocate(largestTransfer("inbound"));
   const fits = deviceFits && masterFits;
   const reasons: string[] = [];
   if (!deviceFits)

@@ -37,7 +37,7 @@ export default function CapacityStrip({ selectedBytes, volume, capacity }: Capac
       <div className="capacityDetails">
         {volume && free !== undefined && total !== undefined ? (
           <span>
-            {formatBytes(total - free + selectedBytes)} of {formatBytes(total)} projected ·{" "}
+            {formatBytes(total - projected!)} of {formatBytes(total)} projected ·{" "}
             {hasCapacity ? `${formatBytes(projected!)} free` : "Over capacity or reserve breach"}
           </span>
         ) : capacity ? (

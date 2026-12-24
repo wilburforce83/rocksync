@@ -66,7 +66,7 @@ async function assertCapacity(
     requiredBytes === 0n
       ? 0n
       : ((requiredBytes + allocationUnit - 1n) / allocationUnit) * allocationUnit;
-  if (!capacity.measured || capacity.freeBytes < allocated + reserveBytes)
+  if (!capacity.measured || capacity.freeBytes < 2n * allocated + reserveBytes)
     throw new Error("Current device free space is below the required transfer and safety reserve.");
 }
 
@@ -76,6 +76,12 @@ async function executeOperation(
 ): Promise<{ bytes: bigint; sha256?: string }> {
   checkCancelled(context.signal);
   await assertDeviceIdentity(context);
+  const assertCurrentDevice = () => assertDeviceIdentity(context);
+  const beforeCommit = async () => {
+    await context.faultInjector?.beforeCommit?.(operation);
+    checkCancelled(context.signal);
+    await assertCurrentDevice();
+  };
   if (!operation.approved && operation.requiresApproval)
     throw new Error(`Operation ${operation.relativePath} has not been approved.`);
   if (operation.direction === "outbound") {
@@ -94,11 +100,12 @@ async function executeOperation(
         context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
       onBackupPath: (backupPath: string) =>
         context.journal.update(context.plan.id, operation.id, { backupPath }),
-      beforeCommit: () => context.faultInjector?.beforeCommit?.(operation),
+      beforeCommit,
+      assertCurrentDevice,
     };
     if (operation.action === "update") {
       const existingStat = await fs.lstat(destinationPath);
-      required += BigInt(existingStat.size);
+      if (BigInt(existingStat.size) > required) required = BigInt(existingStat.size);
     }
     await assertCapacity(destinationRoot, required, context.reserveBytes);
     if (operation.action === "update") {
@@ -146,13 +153,15 @@ async function executeOperation(
         expectedSourceSha256: operation.sourceSha256,
         onTemporaryPath: (temporaryPath: string) =>
           context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
-        beforeCommit: () => context.faultInjector?.beforeCommit?.(operation),
+        beforeCommit,
+        assertCurrentDevice,
       },
     );
     return result;
   }
   if (operation.action === "remove") {
     const devicePath = resolveAuthorisedPath(context.plan.deviceMusicRoot, operation.relativePath);
+    await assertNoLinkComponents(context.plan.deviceMusicRoot, devicePath, false);
     const stat = await fs.lstat(devicePath);
     if (!stat.isFile() || stat.isSymbolicLink())
       throw new Error("Managed removal target is not a regular file.");
@@ -170,6 +179,8 @@ async function executeOperation(
       "removed",
     );
     await assertNoLinkComponents(context.plan.deviceMusicRoot, recoveryDirectory, true);
+    await fs.mkdir(recoveryDirectory, { recursive: true });
+    await assertNoLinkComponents(context.plan.deviceMusicRoot, recoveryDirectory, false);
     await copyVerifiedFile(
       context.plan.deviceMusicRoot,
       recoveryDirectory,
@@ -179,13 +190,21 @@ async function executeOperation(
         expectedSourceSha256: operation.expectedDestinationSha256,
         onTemporaryPath: (temporaryPath: string) =>
           context.journal.update(context.plan.id, operation.id, { tempPath: temporaryPath }),
-        beforeCommit: () => context.faultInjector?.beforeCommit?.(operation),
+        beforeCommit,
+        assertCurrentDevice,
       },
     );
     await context.journal.update(context.plan.id, operation.id, {
       backupPath: path.join(recoveryDirectory, ...operation.relativePath.split("/")),
     });
-    await fs.rm(devicePath);
+    await assertNoLinkComponents(context.plan.deviceMusicRoot, devicePath, false);
+    if ((await sha256File(devicePath, context.signal)) !== operation.expectedDestinationSha256)
+      throw new Error(
+        "The removal target changed while it was being backed up. Both files have been kept.",
+      );
+    checkCancelled(context.signal);
+    await assertCurrentDevice();
+    await fs.unlink(devicePath);
     return { bytes: BigInt(stat.size) };
   }
   if (operation.action === "adopt") return { bytes: 0n };

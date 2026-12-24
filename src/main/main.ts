@@ -650,16 +650,15 @@ async function buildPlanForDevice(
   capacity.existingManagedBytes = existingManagedBytes;
   capacity.unmanagedMusicBytes = unmanagedMusicBytes > 0n ? unmanagedMusicBytes : 0n;
   capacity.otherBytes = otherBytes;
+  // The original remains until the staged and final backup are verified.
+  const unit = capacity.allocationUnitBytes || 1n;
   capacity.temporaryPeakBytes = operations
     .filter((operation) => operation.action === "update" || operation.action === "remove")
-    .reduce(
-      (total, operation) =>
-        total +
-        (operation.action === "remove"
-          ? operation.bytes
-          : (deviceFiles.get(operation.relativePath)?.bytes ?? 0n)),
-      0n,
-    );
+    .reduce((peak, operation) => {
+      const bytes = deviceFiles.get(operation.relativePath)?.bytes ?? 0n;
+      const pair = 2n * ((bytes + unit - 1n) / unit) * unit;
+      return pair > peak ? pair : peak;
+    }, 0n);
   const masterCapacity = await readCapacity(library.rootPath);
   capacity.masterFreeBytes = masterCapacity.freeBytes;
   capacity.masterReserveBytes = masterCapacity.reserveBytes;
