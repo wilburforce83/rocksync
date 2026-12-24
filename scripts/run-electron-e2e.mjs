@@ -10,7 +10,7 @@ delete environment.ELECTRON_RUN_AS_NODE;
 
 const flags =
   process.platform === "linux"
-    ? ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--ozone-platform=x11"]
+    ? ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--ozone-platform=headless"]
     : [];
 const userDataDirectory = await mkdtemp(path.join(os.tmpdir(), "rocksync-electron-e2e-"));
 const child = spawn(
