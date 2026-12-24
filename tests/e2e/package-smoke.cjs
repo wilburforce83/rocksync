@@ -2,6 +2,7 @@
 // Run via scripts/run-electron-e2e.mjs. Never start against an existing profile.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { createRequire } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -21,6 +22,13 @@ const resources = process.platform === "darwin" ? "RockSync.app/Contents/Resourc
 const archive = path.join(output, resources, "app.asar");
 const entry = path.join(archive, ".vite/build/main.cjs");
 assert.ok(fs.existsSync(entry), "Run npm run package first");
+const bundled = createRequire(entry);
+for (const dependency of ["drivelist", "node-addon-api", "bindings", "file-uri-to-path"]) {
+  assert.ok(
+    bundled.resolve(dependency).startsWith(archive + path.sep),
+    dependency + " must resolve inside app.asar",
+  );
+}
 const timer = setTimeout(() => {
   console.error("Packaged app smoke test timed out");
   app.exit(1);
@@ -77,6 +85,7 @@ async function exercise(window) {
     await evaluate("document.querySelector('.recoveryPanel .reviewHeader button').click()");
     await waitFor("!document.querySelector('dialog')");
   }
+  assert.ok(Array.isArray(await bundled("drivelist").list()));
   console.log(
     "Packaged main, native discovery, SQLite, preload and all three recovery entry points passed.",
   );

@@ -10,8 +10,10 @@ import { FuseV1Options, FuseVersion } from "@electron/fuses";
 import path from "node:path";
 
 const brandingRoot = path.resolve("assets/branding");
-const packagedRuntimeModules = [
+const packagedModules = [
   "/node_modules/drivelist",
+  // drivelist/binding.gyp resolves these headers from Forge's staging directory.
+  "/node_modules/node-addon-api",
   "/node_modules/bindings",
   "/node_modules/file-uri-to-path",
 ];
@@ -23,7 +25,7 @@ const config: ForgeConfig = {
     icon: path.join(brandingRoot, "generated", "rocksync"),
     extraResource: path.join(brandingRoot, "generated", "rocksync-256.png"),
     // The Vite plugin intentionally ignores node_modules. Keep drivelist and
-    // its small runtime dependency chain because drivelist loads a platform
+    // its build and runtime dependencies because drivelist loads a platform
     // native .node binding at runtime. AutoUnpackNativesPlugin moves the .node
     // file outside app.asar while preserving this module layout.
     ignore: (file: string) => {
@@ -37,7 +39,7 @@ const config: ForgeConfig = {
         normalizedFile.startsWith("/.vite/")
       )
         return false;
-      return !packagedRuntimeModules.some(
+      return !packagedModules.some(
         (modulePath) =>
           normalizedFile === modulePath || normalizedFile.startsWith(`${modulePath}/`),
       );
