@@ -137,11 +137,10 @@ export default function DevicePane({
               onChange={(event) => onSetAutoSync(event.target.checked)}
             />
             <span>
-              <strong>Automatically sync eligible outbound additions</strong>
+              <strong>Keep this device up to date automatically</strong>
               <small>
-                Selected library files are hash-checked before copying; unchanged files are skipped.
-                Device-only files are retained, while imports, updates and removals still need
-                review.
+                New selected songs are copied when the device is connected. Existing files are
+                hash-checked, and changes or removals are left for you to confirm.
               </small>
             </span>
           </label>

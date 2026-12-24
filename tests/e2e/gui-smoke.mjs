@@ -68,7 +68,7 @@ try {
   );
   await new Promise((resolve) => setTimeout(resolve, 100));
   const afterLibrary = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(afterLibrary, /2 tracks/);
+  assert.match(afterLibrary, /1 song/);
   assert.match(afterLibrary, /Artist/);
   assert.doesNotMatch(afterLibrary, /track\.mp3/);
 
@@ -113,11 +113,11 @@ try {
   assert.equal(theme, "dark");
 
   await window.webContents.executeJavaScript(
-    "[...document.querySelectorAll('button')].find((button) => button.textContent.includes('Review changes'))?.click();",
+    "[...document.querySelectorAll('button')].find((button) => button.textContent.includes('Review details'))?.click();",
   );
   await new Promise((resolve) => setTimeout(resolve, 100));
   const review = await window.webContents.executeJavaScript("document.body.innerText");
-  assert.match(review, /Review changes/);
+  assert.match(review, /Review sync details/);
   assert.match(review, /Add or update on device/);
 
   if (process.env.ROCKSYNC_CAPTURE_SCREENSHOTS === "1") {

@@ -171,6 +171,56 @@
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 28px #0005;
 }
+.syncSummaryPanel {
+  width: min(560px, 100%);
+  display: grid;
+  grid-template-rows: 62px minmax(0, 1fr) 56px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 28px #0005;
+}
+.syncSummaryBody {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  padding: 24px;
+}
+.syncSummaryHero {
+  display: grid;
+  gap: 3px;
+  text-align: center;
+}
+.syncSummaryHero strong {
+  color: var(--accent);
+  font-size: 28px;
+}
+.syncSummaryHero span,
+.syncSummaryBody p {
+  color: var(--muted);
+}
+.syncSummaryBody p {
+  margin: 0;
+  text-align: center;
+}
+.syncSummaryStats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.syncSummaryStats div {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+}
+.syncSummaryStats span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.syncSummaryStats strong {
+  font-size: 14px;
+}
 .setupBody {
   display: grid;
   align-content: start;
@@ -326,10 +376,23 @@
   width: min(980px, 100%);
   max-height: min(720px, 100%);
   display: grid;
-  grid-template-rows: 62px minmax(0, 1fr);
+  grid-template-rows: 62px minmax(0, 1fr) auto;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 28px #0005;
+}
+.recoveryHint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11px;
+}
+.recoveryHint span {
+  flex: 1;
 }
 .aboutPanel {
   width: min(520px, 100%);

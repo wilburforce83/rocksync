@@ -3,6 +3,8 @@ import FolderTree from "../components/FolderTree";
 import DevicePane from "../components/DevicePane";
 import CapacityStrip from "../components/CapacityStrip";
 import RecoveryCenter from "../components/RecoveryCenter";
+import { isSafeAutomaticAddPlan } from "../../domain/autosync";
+import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
 import { selectedBytes, toggleRule } from "../../domain/selection";
 import { formatBytes } from "../../domain/capacity";
 import { getVisibleVolumes } from "../device-view";
@@ -27,6 +29,10 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   cachedDeviceScans: {},
 };
 
+function countLabel(count: number, singular: string): string {
+  return `${count} ${count === 1 ? singular : `${singular}s`}`;
+}
+
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [search, setSearch] = useState("");
@@ -46,6 +52,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<SyncPlan>();
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [syncSummaryOpen, setSyncSummaryOpen] = useState(false);
   const [reviewedOperationIds, setReviewedOperationIds] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<SyncProgress>();
   const [recoveryDetails, setRecoveryDetails] = useState<
@@ -189,6 +196,11 @@ export default function App() {
     () => (snapshot.scan ? selectedBytes(snapshot.scan.entries, snapshot.rules) : 0n),
     [snapshot.scan, snapshot.rules],
   );
+  const libraryStats = useMemo(
+    () => getCollectionStats(snapshot.scan?.entries ?? []),
+    [snapshot.scan?.entries],
+  );
+  const deviceStats = useMemo(() => getCollectionStats(deviceScan?.entries ?? []), [deviceScan]);
 
   const visibleVolumes = useMemo(
     () => getVisibleVolumes(snapshot.volumes, snapshot.library?.rootPath, showReadOnlyVolumes),
@@ -447,6 +459,17 @@ export default function App() {
     }
   }
 
+  function preparePlan(nextPlan: SyncPlan) {
+    setPlan(nextPlan);
+    setReviewedOperationIds(
+      new Set(
+        nextPlan.operations
+          .filter((operation) => operation.direction === "outbound")
+          .map((operation) => operation.id),
+      ),
+    );
+  }
+
   async function openReview() {
     if (!selectedVolume) {
       setMessage("Select a registered device volume before reviewing changes.");
@@ -464,14 +487,7 @@ export default function App() {
         setMessage("Choose and scan a library before building a plan.");
         return;
       }
-      setPlan(nextPlan);
-      setReviewedOperationIds(
-        new Set(
-          nextPlan.operations
-            .filter((operation) => operation.direction === "outbound")
-            .map((operation) => operation.id),
-        ),
-      );
+      preparePlan(nextPlan);
       setReviewOpen(true);
       setMessage(
         nextPlan.blocked
@@ -491,7 +507,7 @@ export default function App() {
     try {
       const approved = await window.rocksync.reviewPlan(plan.id, [...reviewedOperationIds]);
       setPlan(approved);
-      setMessage("Plan approved. Synchronise remains a separate explicit action.");
+      setMessage("Selection approved. You can synchronise whenever you are ready.");
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to approve this plan.");
     } finally {
@@ -499,32 +515,114 @@ export default function App() {
     }
   }
 
-  async function executeApprovedPlan() {
-    if (!plan || plan.blocked || !plan.operations.some((operation) => operation.approved)) return;
+  async function executeApprovedPlan(planToExecute?: SyncPlan) {
+    const executablePlan = planToExecute ?? plan;
+    if (
+      !executablePlan ||
+      executablePlan.blocked ||
+      !executablePlan.operations.some((operation) => operation.approved)
+    )
+      return;
     setBusy(true);
     setProgress({
-      planId: plan.id,
+      planId: executablePlan.id,
       completed: 0,
-      total: plan.operations.length,
+      total: executablePlan.operations.length,
       relativePath: "",
       bytes: 0n,
     });
     try {
-      const result = await window.rocksync.executePlan(plan.id);
+      const result = await window.rocksync.executePlan(executablePlan.id);
       setMessage(
         result.state === "completed"
-          ? `Synchronised ${result.completedOperations} operation${result.completedOperations === 1 ? "" : "s"}; ${formatBytes(result.verifiedBytes)} verified. If you browse by tags, use the device's documented Rockbox Database update command.`
+          ? `Synchronised ${result.completedOperations} item${result.completedOperations === 1 ? "" : "s"}; ${formatBytes(result.verifiedBytes)} copied.`
           : (result.error ?? "Synchronisation stopped safely."),
       );
       if (result.state === "completed") {
         setPlan(undefined);
         setReviewOpen(false);
+        setSyncSummaryOpen(false);
+        if (selectedVolume) {
+          try {
+            setDeviceScan(
+              await window.rocksync.scanDevice(executablePlan.profileId, selectedVolume.id),
+            );
+          } catch {
+            setDeviceScan(undefined);
+          }
+        }
+      } else {
+        await refreshRecovery();
       }
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Synchronisation could not start.");
     } finally {
       setBusy(false);
       setProgress(undefined);
+    }
+  }
+
+  async function beginSynchronise() {
+    if (!selectedVolume) {
+      setMessage("Select a device before synchronising.");
+      return;
+    }
+    const profile = profileForSelectedVolume();
+    if (!profile) {
+      setMessage("Set up this device before synchronising.");
+      return;
+    }
+    if (snapshot.recoveryJobs.length > 0) {
+      await refreshRecovery();
+      setRecoveryOpen(true);
+      setMessage("Finish the interrupted synchronisation before starting another one.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id);
+      if (!nextPlan) {
+        setMessage("Choose and scan a music library first.");
+        return;
+      }
+      preparePlan(nextPlan);
+      if (nextPlan.operations.length === 0) {
+        setMessage("Already up to date. Nothing needs to be copied.");
+        return;
+      }
+      if (nextPlan.blocked || !isSafeAutomaticAddPlan(nextPlan)) {
+        setReviewOpen(true);
+        setMessage(
+          nextPlan.blocked
+            ? "RockSync needs your attention before it can synchronise."
+            : "Some changes need a closer look before they can be applied.",
+        );
+        return;
+      }
+      setSyncSummaryOpen(true);
+      setMessage("Ready to synchronise.");
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Synchronisation could not start.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmSimpleSynchronise() {
+    if (!plan || plan.blocked || !isSafeAutomaticAddPlan(plan)) return;
+    setBusy(true);
+    try {
+      const approvedPlan = await window.rocksync.reviewPlan(
+        plan.id,
+        plan.operations.map((operation) => operation.id),
+      );
+      setPlan(approvedPlan);
+      setSyncSummaryOpen(false);
+      setMessage("Synchronising…");
+      await executeApprovedPlan(approvedPlan);
+    } catch (error: unknown) {
+      setMessage(error instanceof Error ? error.message : "Synchronisation could not start.");
+      setBusy(false);
     }
   }
 
@@ -541,7 +639,6 @@ export default function App() {
   const approved = Boolean(
     plan && !plan.blocked && plan.operations.some((operation) => operation.approved),
   );
-  const planCount = plan?.operations.length ?? 0;
   const operationGroups = useMemo(() => {
     const groups = new Map<string, SyncPlan["operations"]>();
     for (const operation of plan?.operations ?? []) {
@@ -557,6 +654,15 @@ export default function App() {
     }
     return groups;
   }, [plan]);
+  const syncTransferBytes = useMemo(
+    () => (plan?.operations ?? []).reduce((total, operation) => total + operation.bytes, 0n),
+    [plan],
+  );
+  const syncTransferSongs = useMemo(
+    () =>
+      (plan?.operations ?? []).filter((operation) => isAudioPath(operation.relativePath)).length,
+    [plan],
+  );
 
   return (
     <main className="appShell">
@@ -613,7 +719,7 @@ export default function App() {
               <h1 id="library-heading">Master library</h1>
               <span>
                 {snapshot.scan
-                  ? `${snapshot.scan.fileCount} tracks · ${formatBytes(snapshot.scan.totalBytes)} · last scan ${new Date(snapshot.scan.scannedAtMs).toLocaleString()}`
+                  ? `${countLabel(libraryStats.songs, "song")} · ${countLabel(libraryStats.albums, "album")} · ${formatBytes(snapshot.scan.totalBytes)} · last scan ${new Date(snapshot.scan.scannedAtMs).toLocaleString()}`
                   : "Choose a folder to begin"}
               </span>
             </div>
@@ -711,7 +817,7 @@ export default function App() {
               <h1 id="device-heading">Device storage</h1>
               <span>
                 {selectedVolume
-                  ? `${selectedVolume.label}${deviceScan ? ` · last scan ${new Date(deviceScan.scannedAtMs).toLocaleString()}` : ""}`
+                  ? `${selectedVolume.label}${deviceScan ? ` · ${countLabel(deviceStats.songs, "song")} · ${countLabel(deviceStats.albums, "album")} · ${formatBytes(deviceScan.totalBytes)} · last scan ${new Date(deviceScan.scannedAtMs).toLocaleString()}` : ""}`
                   : "Mounted volumes · read-only discovery"}
               </span>
             </div>
@@ -769,7 +875,7 @@ export default function App() {
             {progress.completed}/{progress.total} · {progress.relativePath || "preparing"}
           </span>
         )}
-        <span className="statusPolicy">Writes require a reviewed, approved plan</span>
+        <span className="statusPolicy">Library changes always ask first</span>
         {snapshot.recoveryJobs.length > 0 && (
           <button
             type="button"
@@ -779,7 +885,7 @@ export default function App() {
             }}
             disabled={busy}
           >
-            Recovery ({snapshot.recoveryJobs.length})
+            Resolve sync issue ({snapshot.recoveryJobs.length})
           </button>
         )}
         {progress && (
@@ -792,20 +898,16 @@ export default function App() {
           className="reviewButton"
           disabled={busy}
           onClick={() => void (plan ? setReviewOpen(true) : openReview())}
-          title={plan ? "Open the current review plan" : "Build a fresh review plan"}
+          title="See exactly what will happen before synchronising"
         >
-          {plan ? `Review changes (${planCount})` : "Review changes (build plan)"}
+          Review details
         </button>
         <button
           type="button"
           className="syncButton"
-          disabled={busy || !approved}
-          onClick={() => void executeApprovedPlan()}
-          title={
-            approved
-              ? "Execute the explicitly approved plan"
-              : "Build and approve a review plan before synchronising"
-          }
+          disabled={busy}
+          onClick={() => void beginSynchronise()}
+          title="Show a short transfer summary and synchronise"
         >
           Synchronise
         </button>
@@ -867,6 +969,77 @@ export default function App() {
           </section>
         </div>
       )}
+      {syncSummaryOpen && plan && (
+        <div
+          className="reviewOverlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sync-summary-title"
+        >
+          <section className="syncSummaryPanel">
+            <header className="reviewHeader">
+              <div>
+                <h2 id="sync-summary-title">Ready to synchronise</h2>
+                <span>{selectedVolume?.label ?? "Device"}</span>
+              </div>
+              <button type="button" onClick={() => setSyncSummaryOpen(false)} disabled={busy}>
+                Cancel
+              </button>
+            </header>
+            <div className="syncSummaryBody">
+              <div className="syncSummaryHero">
+                <strong>{countLabel(syncTransferSongs, "song")}</strong>
+                <span>will be copied to the device</span>
+              </div>
+              <div className="syncSummaryStats">
+                <div>
+                  <span>Transfer</span>
+                  <strong>{formatBytes(syncTransferBytes)}</strong>
+                </div>
+                <div>
+                  <span>Free afterwards</span>
+                  <strong>
+                    {plan.capacity?.projectedFreeBytes === undefined
+                      ? "Unknown"
+                      : formatBytes(plan.capacity.projectedFreeBytes)}
+                  </strong>
+                </div>
+                <div>
+                  <span>On device now</span>
+                  <strong>
+                    {countLabel(deviceStats.songs, "song")} ·{" "}
+                    {countLabel(deviceStats.albums, "album")}
+                  </strong>
+                </div>
+              </div>
+              <p>
+                RockSync only copies files that are missing or have different contents. Your library
+                will not be changed.
+              </p>
+            </div>
+            <footer className="reviewFooter">
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncSummaryOpen(false);
+                  setReviewOpen(true);
+                }}
+                disabled={busy}
+              >
+                Review details
+              </button>
+              <button
+                type="button"
+                className="syncButton"
+                onClick={() => void confirmSimpleSynchronise()}
+                disabled={busy}
+              >
+                Synchronise now
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
       {reviewOpen && plan && (
         <div
           className="reviewOverlay"
@@ -877,10 +1050,10 @@ export default function App() {
           <section className="reviewPanel">
             <header className="reviewHeader">
               <div>
-                <h2 id="review-title">Review changes</h2>
+                <h2 id="review-title">Review sync details</h2>
                 <span>
-                  {plan.operations.length} operation{plan.operations.length === 1 ? "" : "s"} ·
-                  immutable plan {plan.id.slice(0, 8)}
+                  {plan.operations.length} item{plan.operations.length === 1 ? "" : "s"} need your
+                  decision
                 </span>
               </div>
               <button type="button" onClick={() => setReviewOpen(false)} aria-label="Close review">
@@ -889,7 +1062,7 @@ export default function App() {
             </header>
             {plan.blocked && (
               <div className="planBlock">
-                <strong>Sync blocked</strong>
+                <strong>RockSync needs attention</strong>
                 {plan.blockReasons.map((reason) => (
                   <span key={reason}>{reason}</span>
                 ))}
@@ -946,15 +1119,15 @@ export default function App() {
             <footer className="reviewFooter">
               <span>
                 {plan.blocked
-                  ? "Resolve the blocked conditions and build a fresh plan."
-                  : "Incoming and destructive actions always require their own approval."}
+                  ? "Resolve the issue above before synchronising."
+                  : "Choose the items you want RockSync to apply."}
               </span>
               <button
                 type="button"
                 onClick={() => void approvePlan()}
                 disabled={busy || plan.blocked || plan.operations.length === 0}
               >
-                Approve selected
+                Continue with selected
               </button>
               <button
                 type="button"
@@ -962,7 +1135,7 @@ export default function App() {
                 onClick={() => void executeApprovedPlan()}
                 disabled={busy || !approved}
               >
-                Synchronise approved
+                Synchronise selected
               </button>
             </footer>
           </section>
@@ -1003,8 +1176,8 @@ export default function App() {
               </p>
               <p>Version 0.1.0-alpha.0 · GPL-3.0-or-later · source-only pre-alpha</p>
               <p>
-                All synchronisation writes require a reviewed plan. Incoming transfers and
-                destructive operations require explicit approval.
+                RockSync asks for confirmation before copying. Imports, updates and removals show
+                extra details before they can be applied.
               </p>
             </div>
           </section>
