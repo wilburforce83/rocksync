@@ -48,7 +48,7 @@ Gate: GitHub Actions must pass on all three OS families; the current run has pas
 
 ## M4a — pre-alpha hardening and identity
 
-Status: implementation complete in source and fixtures; hosted CI and local packaging must be rechecked after the final push. Physical-device testing remains explicitly stopped.
+Status: implementation complete in source and fixtures; local packaging and core hosted checks pass, while hosted Electron GUI startup remains unverified because `app.whenReady()` stalls on the current runners. Physical-device testing remains explicitly stopped.
 
 - Recovery centre, verified restore/cleanup and redacted log export: `SYNC-03`, `SYNC-04`, `SYNC-06`, `LOG-01`.
 - Native macOS/Linux/Windows volume identity adapters and persistent scan/profile settings: `DEV-03`, `DEV-04`, `DEV-05`.
