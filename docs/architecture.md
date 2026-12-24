@@ -17,6 +17,6 @@ The renderer never receives general-purpose filesystem or shell access. It reque
 
 The domain uses relative paths and content evidence, never absolute paths as identity. SQLite stores local profiles, rules, scan generations and verified ownership/baseline records. Device markers are small identity hints inside an explicitly authorised music root, not authoritative manifests.
 
-The initial build uses a read-only filesystem service. M2 will add a separate executor with bounded streaming I/O, SHA-256 verification, temporary files on the destination filesystem, no-clobber commit, explicit revalidation and a recoverable journal. Each device profile is locked against concurrent jobs.
+Persistence uses Electron's bundled Node `node:sqlite` `DatabaseSync` API, avoiding a separate native SQLite addon while retaining transactional local storage. The M2 executor provides bounded streaming I/O, SHA-256 verification, temporary files on the destination filesystem, no-clobber commit, explicit revalidation and a recoverable journal. Each device profile is locked against concurrent jobs.
 
 Electron is configured with context isolation, renderer sandboxing, disabled Node integration, local packaged resources and restrictive CSP. No network service or remote UI is required for core operation.

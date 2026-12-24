@@ -1,0 +1,187 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { readDeviceMarker } from "../devices/registration";
+import { readCapacity } from "../filesystem/space";
+import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
+import { assertContained } from "../filesystem/path-guard";
+import type { DeviceProfile, PlanOperation, SyncPlan } from "../shared/types";
+import { verifyPlanHash } from "../domain/plan";
+import type { JournalStore } from "./journal";
+import { pendingJournalEntry } from "./journal";
+import { copyVerifiedFile, copyVerifiedFileBetween, updateVerifiedFile } from "./copy";
+
+const activeProfiles = new Set<string>();
+
+export interface ExecutePlanContext {
+  plan: SyncPlan;
+  profile: DeviceProfile;
+  incomingDirectory?: string;
+  reserveBytes: bigint;
+  journal: JournalStore;
+  signal?: AbortSignal;
+  onProgress?: (progress: {
+    completed: number;
+    total: number;
+    relativePath: string;
+    bytes: bigint;
+  }) => void;
+}
+
+export interface ExecutePlanResult {
+  state: "completed" | "cancelled" | "failed";
+  completedOperations: number;
+  verifiedBytes: bigint;
+  error?: string;
+}
+
+function checkCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error("Sync cancelled.");
+}
+
+async function assertDeviceIdentity(context: ExecutePlanContext): Promise<void> {
+  await assertNoLinkComponents(context.plan.deviceMusicRoot, context.plan.deviceMusicRoot, false);
+  const marker = await readDeviceMarker(context.plan.deviceMusicRoot);
+  if (!marker || marker.markerId !== context.profile.markerId)
+    throw new Error("Device marker is missing or does not match the selected profile.");
+}
+
+async function assertCapacity(
+  destinationRoot: string,
+  requiredBytes: bigint,
+  reserveBytes: bigint,
+): Promise<void> {
+  const capacity = await readCapacity(destinationRoot);
+  if (!capacity.measured || capacity.freeBytes < requiredBytes + reserveBytes)
+    throw new Error("Current device free space is below the required transfer and safety reserve.");
+}
+
+async function executeOperation(
+  context: ExecutePlanContext,
+  operation: PlanOperation,
+): Promise<bigint> {
+  checkCancelled(context.signal);
+  await assertDeviceIdentity(context);
+  if (!operation.approved && operation.requiresApproval)
+    throw new Error(`Operation ${operation.relativePath} has not been approved.`);
+  if (operation.direction === "outbound") {
+    const sourceRoot = context.plan.libraryRoot;
+    const destinationRoot = context.plan.deviceMusicRoot;
+    const destinationPath = resolveAuthorisedPath(destinationRoot, operation.relativePath);
+    const sourcePath = resolveAuthorisedPath(sourceRoot, operation.relativePath);
+    const sourceStat = await fs.lstat(sourcePath);
+    if (!sourceStat.isFile() || sourceStat.isSymbolicLink())
+      throw new Error("Outbound source is not a regular file.");
+    let required = BigInt(sourceStat.size);
+    if (operation.action === "update") {
+      const existingStat = await fs.lstat(destinationPath);
+      required += BigInt(existingStat.size);
+    }
+    await assertCapacity(destinationRoot, required, context.reserveBytes);
+    if (operation.action === "update") {
+      if (!operation.expectedDestinationSha256)
+        throw new Error("Update is missing its managed destination precondition.");
+      const recoveryDirectory = path.join(destinationRoot, ".rocksync-recovery", context.plan.id);
+      const result = await updateVerifiedFile(
+        sourceRoot,
+        destinationRoot,
+        operation.relativePath,
+        operation.expectedDestinationSha256,
+        recoveryDirectory,
+        { signal: context.signal, expectedSourceSha256: operation.sourceSha256 },
+      );
+      return result.bytes;
+    }
+    const result = await copyVerifiedFile(sourceRoot, destinationRoot, operation.relativePath, {
+      signal: context.signal,
+      expectedSourceSha256: operation.sourceSha256,
+    });
+    return result.bytes;
+  }
+  if (operation.direction === "inbound") {
+    if (!context.incomingDirectory) throw new Error("Incoming destination is not configured.");
+    assertContained(context.plan.libraryRoot, context.incomingDirectory);
+    const safeLabel = `device-${context.profile.label.replace(/[^A-Za-z0-9._-]/g, "_") || "unnamed"}`;
+    const incomingRelative = path.posix.join("Incoming", safeLabel, operation.relativePath);
+    const sourcePath = resolveAuthorisedPath(context.plan.deviceMusicRoot, operation.relativePath);
+    const sourceStat = await fs.lstat(sourcePath);
+    await assertCapacity(context.incomingDirectory, BigInt(sourceStat.size), context.reserveBytes);
+    const result = await copyVerifiedFileBetween(
+      context.plan.deviceMusicRoot,
+      operation.relativePath,
+      context.incomingDirectory,
+      incomingRelative,
+      { signal: context.signal, expectedSourceSha256: operation.sourceSha256 },
+    );
+    return result.bytes;
+  }
+  if (operation.action === "remove") {
+    const devicePath = resolveAuthorisedPath(context.plan.deviceMusicRoot, operation.relativePath);
+    const stat = await fs.lstat(devicePath);
+    if (!stat.isFile() || stat.isSymbolicLink())
+      throw new Error("Managed removal target is not a regular file.");
+    if (!operation.expectedDestinationSha256)
+      throw new Error("Removal is missing its managed content precondition.");
+    const { sha256File } = await import("../filesystem/scan");
+    const actual = await sha256File(devicePath, context.signal);
+    if (actual !== operation.expectedDestinationSha256)
+      throw new Error("Managed removal target changed outside RockSync.");
+    await fs.rm(devicePath);
+    return BigInt(stat.size);
+  }
+  if (operation.action === "adopt") return 0n;
+  throw new Error(`Unsupported sync operation: ${operation.action}`);
+}
+
+export async function executePlan(context: ExecutePlanContext): Promise<ExecutePlanResult> {
+  const { plan } = context;
+  if (context.profile.id !== plan.profileId)
+    throw new Error("The execution profile does not match the reviewed plan.");
+  if (activeProfiles.has(plan.profileId))
+    throw new Error("This device profile already has an active sync job.");
+  if (plan.blocked) throw new Error(`The plan is blocked: ${plan.blockReasons.join(" ")}`);
+  if (!verifyPlanHash(plan)) throw new Error("The reviewed plan has been altered.");
+  activeProfiles.add(plan.profileId);
+  let completedOperations = 0;
+  let verifiedBytes = 0n;
+  try {
+    for (const operation of plan.operations) {
+      checkCancelled(context.signal);
+      await context.journal.append(pendingJournalEntry(plan.id, operation));
+      if (operation.requiresApproval && operation.approved !== true) {
+        await context.journal.update(plan.id, operation.id, {
+          state: "skipped",
+          message: "Operation was not approved in the reviewed plan.",
+        });
+        continue;
+      }
+      await context.journal.update(plan.id, operation.id, { state: "copying" });
+      try {
+        const bytes = await executeOperation(context, operation);
+        verifiedBytes += bytes;
+        completedOperations += 1;
+        await context.journal.update(plan.id, operation.id, { state: "committed" });
+        context.onProgress?.({
+          completed: completedOperations,
+          total: plan.operations.length,
+          relativePath: operation.relativePath,
+          bytes,
+        });
+      } catch (error) {
+        const cancelled = error instanceof Error && error.message === "Sync cancelled.";
+        await context.journal.update(plan.id, operation.id, {
+          state: cancelled ? "cancelled" : "failed",
+          message: error instanceof Error ? error.message : "Sync operation failed.",
+        });
+        return {
+          state: cancelled ? "cancelled" : "failed",
+          completedOperations,
+          verifiedBytes,
+          error: error instanceof Error ? error.message : "Sync operation failed.",
+        };
+      }
+    }
+    return { state: "completed", completedOperations, verifiedBytes };
+  } finally {
+    activeProfiles.delete(plan.profileId);
+  }
+}

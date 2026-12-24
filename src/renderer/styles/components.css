@@ -119,6 +119,115 @@
 .deviceTreeMark {
   color: var(--cool);
 }
+.deviceEmptyDetail button {
+  margin-left: auto;
+}
+.reviewOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: color-mix(in srgb, var(--app-background) 72%, #000 28%);
+}
+.reviewPanel {
+  width: min(900px, 100%);
+  max-height: min(680px, 100%);
+  display: grid;
+  grid-template-rows: 62px minmax(0, 1fr) 56px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 28px #0005;
+}
+.reviewHeader,
+.reviewFooter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.reviewHeader > div {
+  flex: 1;
+}
+.reviewHeader h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.reviewHeader span,
+.reviewFooter span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.reviewList {
+  overflow: auto;
+  padding: 6px 0;
+}
+.reviewOperation {
+  min-height: 53px;
+  display: grid;
+  grid-template-columns: 24px 112px minmax(0, 1fr) 88px 72px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  cursor: pointer;
+}
+.reviewOperation:hover {
+  background: var(--surface-selected);
+}
+.operationType {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.operationPath {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.operationPath small {
+  display: block;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: system-ui, sans-serif;
+  font-size: 10px;
+}
+.operationBytes {
+  color: var(--muted);
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+.operationApproved {
+  color: var(--success);
+  font-size: 11px;
+  text-align: right;
+}
+.reviewFooter {
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+.reviewFooter > span {
+  flex: 1;
+}
+.planBlock {
+  display: grid;
+  gap: 3px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--error) 12%, var(--surface));
+  border-bottom: 1px solid var(--error);
+  color: var(--error);
+  font-size: 11px;
+}
+.planBlock strong {
+  font-size: 12px;
+}
 
 @media (max-width: 980px) {
   .brandLockup {

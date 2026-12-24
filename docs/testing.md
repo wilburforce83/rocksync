@@ -6,6 +6,8 @@ Unit tests cover path policy, selection inheritance, three-way comparison and ca
 
 Required next coverage includes all section 5.2 planner rows, protected paths, Unicode/case collisions, stale plans, copy verification, cancellation, journal recovery, IPC validation and renderer keyboard flows.
 
+`npm audit --omit=dev --audit-level=high` is clean. A full audit currently reports a high-severity `tar` advisory in Electron Forge's development-only `node-gyp` dependency chain; the dependency is not included in the packaged runtime. The vulnerable override was not forced because it breaks the version of `node-gyp` used by Forge. This must be revisited before release packaging is distributed.
+
 ## Platform matrix
 
 | Platform | Development host result | Hardware status |

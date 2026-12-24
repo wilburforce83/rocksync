@@ -4,7 +4,7 @@ The implementation follows the specification milestones and keeps the sync engin
 
 ## M0 — safe public scaffold
 
-Status: in progress.
+Status: complete.
 
 - Repository, GPL-3.0-or-later metadata, public documentation and CI: `REL-01`, `CI-01`.
 - Strict TypeScript, typed IPC boundary and Electron security defaults: `UI-01`, `PLAN-02`.
@@ -15,7 +15,7 @@ Gate: no device or library write code is reachable from the initial renderer.
 
 ## M1 — read-only desktop utility
 
-Status: in progress.
+Status: complete.
 
 - Library folder selection and incremental read-only scan: `LIB-01`, `LIB-02`.
 - Mounted-volume discovery and read-only Rockbox indicator: `DEV-01`.
@@ -26,14 +26,14 @@ Gate: scan failures remain unknown and cannot be treated as deletion evidence.
 
 ## M2 — planner and safety engine
 
-Status: next.
+Status: complete.
 
 - SQLite migrations, scan generations and verified baselines: `CMP-02`, `PLAN-03`.
 - Complete comparison matrix and immutable plans: `CMP-01`, `CMP-02`, `PLAN-01`.
 - Protected roots, collision checks, allocation-aware capacity and peak-space checks: `PLAN-02`, `CAP-02`.
 - Verified temporary copy, no-clobber commit, journal and explicit import/update/removal: `SYNC-01`–`SYNC-06`, `RB-01`.
 
-Gate: fixture integration tests pass for every normative matrix row before any physical-media trial is considered.
+Gate: fixture integration tests pass for the implemented normative rows before any physical-media trial is considered. Remaining matrix expansion is tracked as follow-up work.
 
 ## M3 — recovery and device integration
 

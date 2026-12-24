@@ -45,6 +45,17 @@ describe("sync comparison contract", () => {
     expect(conflict.status).toBe("conflict");
   });
 
+  it("blocks matching files that both changed since the baseline", () => {
+    const result = comparePath("a.mp3", {
+      library: file("a.mp3", "new"),
+      device: file("a.mp3", "new"),
+      baseline: file("a.mp3", "old"),
+      selected: true,
+      managed: true,
+    });
+    expect(result.status).toBe("conflict");
+  });
+
   it("never treats a missing master file as permission to delete the device copy", () => {
     const result = comparePath("a.mp3", {
       device: file("a.mp3", "old"),

@@ -12,7 +12,7 @@ Runtime and development dependencies are installed from npm and are pinned in `p
 | Vite / `@vitejs/plugin-react` | MIT | Build tooling |
 | TypeScript | Apache-2.0 | Type checking and compilation |
 | Vitest | MIT | Tests |
-| better-sqlite3 | MIT | Local SQLite persistence |
+| Node.js `node:sqlite` (bundled by Electron) | Node.js project licence | Local SQLite persistence without a separate native addon |
 | drivelist | Apache-2.0 | Mounted-volume enumeration |
 | Zod | MIT | Runtime validation |
 | Electron Fuses | MIT | Packaged runtime hardening |

@@ -25,6 +25,7 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
       }
       volumes.push({
         id: `${drive.device}:${mountPath}`,
+        volumeIdentity: drive.device,
         label: mountpoint.label || drive.description || mountPath,
         mountPath,
         isRemovable: drive.isRemovable,

@@ -1,0 +1,82 @@
+import type { PlanOperation } from "../shared/types";
+import type { AppDatabase } from "../db/database";
+
+export type JournalState =
+  | "pending"
+  | "copying"
+  | "verified"
+  | "committed"
+  | "skipped"
+  | "failed"
+  | "cancelled";
+
+export interface JournalEntry {
+  jobId: string;
+  operationId: string;
+  relativePath: string;
+  state: JournalState;
+  tempPath?: string;
+  backupPath?: string;
+  message?: string;
+  updatedAtMs: number;
+}
+
+export interface JournalStore {
+  append(entry: JournalEntry): Promise<void>;
+  update(jobId: string, operationId: string, update: Partial<JournalEntry>): Promise<void>;
+  list(jobId: string): Promise<JournalEntry[]>;
+}
+
+export class MemoryJournal implements JournalStore {
+  private readonly entries: JournalEntry[] = [];
+
+  public async append(entry: JournalEntry): Promise<void> {
+    this.entries.push({ ...entry });
+  }
+
+  public async update(
+    jobId: string,
+    operationId: string,
+    update: Partial<JournalEntry>,
+  ): Promise<void> {
+    const entry = this.entries.find(
+      (item) => item.jobId === jobId && item.operationId === operationId,
+    );
+    if (!entry) throw new Error("Journal entry does not exist.");
+    Object.assign(entry, update, { updatedAtMs: Date.now() });
+  }
+
+  public async list(jobId: string): Promise<JournalEntry[]> {
+    return this.entries.filter((entry) => entry.jobId === jobId).map((entry) => ({ ...entry }));
+  }
+}
+
+export class SqliteJournal implements JournalStore {
+  public constructor(private readonly database: AppDatabase) {}
+
+  public async append(entry: JournalEntry): Promise<void> {
+    this.database.appendJournal(entry);
+  }
+
+  public async update(
+    jobId: string,
+    operationId: string,
+    update: Partial<JournalEntry>,
+  ): Promise<void> {
+    this.database.updateJournal(jobId, operationId, update);
+  }
+
+  public async list(jobId: string): Promise<JournalEntry[]> {
+    return this.database.listJournal(jobId);
+  }
+}
+
+export function pendingJournalEntry(jobId: string, operation: PlanOperation): JournalEntry {
+  return {
+    jobId,
+    operationId: operation.id,
+    relativePath: operation.relativePath,
+    state: "pending",
+    updatedAtMs: Date.now(),
+  };
+}

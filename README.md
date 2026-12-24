@@ -8,7 +8,7 @@ The application is deliberately file-first: the master library remains authorita
 
 ## Development status
 
-This repository is in the M0/M1 development milestones. The current build has a functional Electron shell, read-only library scanning, mounted-volume discovery, persistent local selection rules, a bespoke two-pane workbench and a pure domain foundation for the planner and capacity model. Device registration and writes remain gated until the safety engine and recovery tests are complete.
+This repository has completed the M0–M2 development milestones. The current build has a functional Electron shell, read-only library scanning, mounted-volume discovery, persistent device profiles and selection rules, a bespoke two-pane workbench, immutable plans and a guarded execution engine with verified copies, journal state and recovery backups. M3 remains focused on remount/recovery integration, packaging and broader platform validation.
 
 Hardware support is not claimed until the documented physical-device matrix has been run on backed-up sacrificial media.
 
@@ -32,7 +32,7 @@ npm run package      # package a local unsigned development build
 npm run make         # build platform makers available on this host
 ```
 
-All scan tests use generated temporary directories. Do not select a real device or irreplaceable library while development sync writes are disabled; later milestones will document the explicit approval gate for a sacrificial fixture.
+All automated tests use generated temporary directories. Physical-device support is not claimed, and any device trial requires owner approval, a verified backup and sacrificial media. The UI requires a reviewed plan and explicit approval for writes; unknown, conflicting and destructive operations remain blocked by default.
 
 ## Licence and assets
 

@@ -60,8 +60,23 @@ export interface DeviceProfile {
   autoSyncEnabled: boolean;
 }
 
+export interface ManagedEntry {
+  profileId: string;
+  relativePath: string;
+  sourceSha256: string;
+  deviceSha256: string;
+  bytes: bigint;
+  verifiedAtMs: number;
+}
+
+export interface DeviceMarker {
+  schemaVersion: 1;
+  markerId: string;
+}
+
 export interface MountedVolume {
   id: string;
+  volumeIdentity?: string;
   label: string;
   mountPath: string;
   isRemovable: boolean;
@@ -116,6 +131,30 @@ export interface PlanOperation {
   bytes: bigint;
   requiresApproval: boolean;
   approved?: boolean;
+  sourceSha256?: string;
+  expectedDestinationSha256?: string;
+}
+
+export interface SyncPlan {
+  id: string;
+  profileId: string;
+  libraryRoot: string;
+  deviceMusicRoot: string;
+  libraryScanGeneration: string;
+  deviceScanGeneration: string;
+  createdAtMs: number;
+  operations: PlanOperation[];
+  blocked: boolean;
+  blockReasons: string[];
+  capacity?: CapacityResult;
+  immutableHash: string;
+}
+
+export interface ExecutionReport {
+  state: "completed" | "cancelled" | "failed";
+  completedOperations: number;
+  verifiedBytes: bigint;
+  error?: string;
 }
 
 export interface CapacitySnapshot {
@@ -140,7 +179,9 @@ export interface AppSnapshot {
   scan?: ScanResult;
   rules: SelectionRule[];
   volumes: MountedVolume[];
-  writePolicy: "read-only-development";
+  deviceProfiles: DeviceProfile[];
+  activeProfileId: string;
+  writePolicy: "review-required";
 }
 
 export function serialiseScan(scan: ScanResult): SerializedScanResult {

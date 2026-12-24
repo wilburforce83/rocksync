@@ -1,13 +1,21 @@
-import type { MountedVolume } from "../../shared/types";
+import type { DeviceProfile, MountedVolume } from "../../shared/types";
 import { formatBytes } from "../../domain/capacity";
 
 interface DevicePaneProps {
   volumes: MountedVolume[];
   selectedId?: string;
+  profiles: DeviceProfile[];
   onSelect: (volume: MountedVolume) => void;
+  onRegister: () => void;
 }
 
-export default function DevicePane({ volumes, selectedId, onSelect }: DevicePaneProps) {
+export default function DevicePane({
+  volumes,
+  selectedId,
+  profiles,
+  onSelect,
+  onRegister,
+}: DevicePaneProps) {
   return (
     <div className="devicePane">
       <div className="deviceNotice">
@@ -15,8 +23,8 @@ export default function DevicePane({ volumes, selectedId, onSelect }: DevicePane
           i
         </span>
         <p>
-          Mounted volumes are shown read-only during development. Register a specific music
-          directory before any future sync write.
+          Mounted volumes are discovered read-only. Register a specific music directory before
+          RockSync can propose a reviewed sync plan.
         </p>
       </div>
       {volumes.length === 0 ? (
@@ -41,7 +49,13 @@ export default function DevicePane({ volumes, selectedId, onSelect }: DevicePane
                 <small>{volume.mountPath}</small>
               </span>
               <span className="volumeMeta">
-                <b>{volume.rockboxIndicator === "possible" ? "Possible Rockbox" : "Mounted"}</b>
+                <b>
+                  {profiles.some((profile) => profile.volumeId === volume.volumeIdentity)
+                    ? "Registered"
+                    : volume.rockboxIndicator === "possible"
+                      ? "Possible Rockbox"
+                      : "Mounted"}
+                </b>
                 <small>
                   {volume.freeBytes !== undefined && volume.totalBytes !== undefined
                     ? `${formatBytes(volume.freeBytes)} free of ${formatBytes(volume.totalBytes)}`
@@ -57,6 +71,16 @@ export default function DevicePane({ volumes, selectedId, onSelect }: DevicePane
           ▸
         </span>
         <span>Select a volume to inspect its read-only summary.</span>
+        {selectedId &&
+          !profiles.some(
+            (profile) =>
+              profile.volumeId ===
+              volumes.find((volume) => volume.id === selectedId)?.volumeIdentity,
+          ) && (
+            <button type="button" onClick={onRegister}>
+              Set up device…
+            </button>
+          )}
       </div>
     </div>
   );

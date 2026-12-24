@@ -1,12 +1,13 @@
-import Database from "better-sqlite3";
-import type { LibraryRecord, SelectionRule } from "../shared/types";
+import { DatabaseSync } from "node:sqlite";
+import type { DeviceProfile, LibraryRecord, ManagedEntry, SelectionRule } from "../shared/types";
+import type { JournalEntry } from "../sync/journal";
 
 export class AppDatabase {
-  private readonly db: Database.Database;
+  private readonly db: DatabaseSync;
 
   public constructor(filePath: string) {
-    this.db = new Database(filePath);
-    this.db.pragma("journal_mode = WAL");
+    this.db = new DatabaseSync(filePath);
+    this.db.exec("PRAGMA journal_mode = WAL");
     this.migrate();
   }
 
@@ -31,6 +32,34 @@ export class AppDatabase {
         state TEXT NOT NULL CHECK(state IN ('include', 'exclude')),
         scope TEXT NOT NULL CHECK(scope IN ('folder', 'file')),
         UNIQUE(profile_id, relative_path, scope)
+      );
+      CREATE TABLE IF NOT EXISTS device_profile (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        marker_id TEXT NOT NULL UNIQUE,
+        volume_id TEXT,
+        authorised_music_path TEXT NOT NULL,
+        auto_sync_enabled INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS managed_entry (
+        profile_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        source_sha256 TEXT NOT NULL,
+        device_sha256 TEXT NOT NULL,
+        bytes TEXT NOT NULL,
+        verified_at_ms INTEGER NOT NULL,
+        PRIMARY KEY(profile_id, relative_path)
+      );
+      CREATE TABLE IF NOT EXISTS sync_job_operation (
+        job_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        state TEXT NOT NULL,
+        temp_path TEXT,
+        backup_path TEXT,
+        message TEXT,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY(job_id, operation_id)
       );
     `);
   }
@@ -95,14 +124,181 @@ export class AppDatabase {
   }
 
   public replaceSelectionRules(rules: SelectionRule[], profileId = "development-device"): void {
-    const transaction = this.db.transaction(() => {
+    this.db.exec("BEGIN");
+    try {
       this.db.prepare("DELETE FROM selection_rule WHERE profile_id = ?").run(profileId);
       const insert = this.db.prepare(
         "INSERT INTO selection_rule (profile_id, relative_path, state, scope) VALUES (?, ?, ?, ?)",
       );
       for (const rule of rules) insert.run(profileId, rule.relativePath, rule.state, rule.scope);
-    });
-    transaction();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  public upsertDeviceProfile(profile: DeviceProfile): void {
+    this.db
+      .prepare(`
+      INSERT INTO device_profile (id, label, marker_id, volume_id, authorised_music_path, auto_sync_enabled)
+      VALUES (@id, @label, @markerId, @volumeId, @authorisedMusicPath, @autoSyncEnabled)
+      ON CONFLICT(id) DO UPDATE SET
+        label = excluded.label,
+        marker_id = excluded.marker_id,
+        volume_id = excluded.volume_id,
+        authorised_music_path = excluded.authorised_music_path,
+        auto_sync_enabled = excluded.auto_sync_enabled
+    `)
+      .run({
+        id: profile.id,
+        label: profile.label,
+        markerId: profile.markerId,
+        volumeId: profile.volumeId ?? null,
+        authorisedMusicPath: profile.authorisedMusicPath,
+        autoSyncEnabled: Number(profile.autoSyncEnabled),
+      });
+  }
+
+  public getDeviceProfiles(): DeviceProfile[] {
+    const rows = this.db.prepare("SELECT * FROM device_profile ORDER BY label").all() as Array<{
+      id: string;
+      label: string;
+      marker_id: string;
+      volume_id?: string;
+      authorised_music_path: string;
+      auto_sync_enabled: number;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      markerId: row.marker_id,
+      volumeId: row.volume_id,
+      authorisedMusicPath: row.authorised_music_path,
+      autoSyncEnabled: row.auto_sync_enabled === 1,
+    }));
+  }
+
+  public getManagedEntries(profileId: string): ManagedEntry[] {
+    const rows = this.db
+      .prepare("SELECT * FROM managed_entry WHERE profile_id = ? ORDER BY relative_path")
+      .all(profileId) as Array<{
+      profile_id: string;
+      relative_path: string;
+      source_sha256: string;
+      device_sha256: string;
+      bytes: string;
+      verified_at_ms: number;
+    }>;
+    return rows.map((row) => ({
+      profileId: row.profile_id,
+      relativePath: row.relative_path,
+      sourceSha256: row.source_sha256,
+      deviceSha256: row.device_sha256,
+      bytes: BigInt(row.bytes),
+      verifiedAtMs: row.verified_at_ms,
+    }));
+  }
+
+  public upsertManagedEntry(entry: ManagedEntry): void {
+    this.db
+      .prepare(`
+      INSERT INTO managed_entry (profile_id, relative_path, source_sha256, device_sha256, bytes, verified_at_ms)
+      VALUES (@profileId, @relativePath, @sourceSha256, @deviceSha256, @bytes, @verifiedAtMs)
+      ON CONFLICT(profile_id, relative_path) DO UPDATE SET
+        source_sha256 = excluded.source_sha256,
+        device_sha256 = excluded.device_sha256,
+        bytes = excluded.bytes,
+        verified_at_ms = excluded.verified_at_ms
+    `)
+      .run({
+        profileId: entry.profileId,
+        relativePath: entry.relativePath,
+        sourceSha256: entry.sourceSha256,
+        deviceSha256: entry.deviceSha256,
+        bytes: entry.bytes.toString(),
+        verifiedAtMs: entry.verifiedAtMs,
+      });
+  }
+
+  public deleteManagedEntry(profileId: string, relativePath: string): void {
+    this.db
+      .prepare("DELETE FROM managed_entry WHERE profile_id = ? AND relative_path = ?")
+      .run(profileId, relativePath);
+  }
+
+  public appendJournal(entry: JournalEntry): void {
+    this.db
+      .prepare(`
+      INSERT INTO sync_job_operation (job_id, operation_id, relative_path, state, temp_path, backup_path, message, updated_at_ms)
+      VALUES (@jobId, @operationId, @relativePath, @state, @tempPath, @backupPath, @message, @updatedAtMs)
+    `)
+      .run({
+        jobId: entry.jobId,
+        operationId: entry.operationId,
+        relativePath: entry.relativePath,
+        state: entry.state,
+        tempPath: entry.tempPath ?? null,
+        backupPath: entry.backupPath ?? null,
+        message: entry.message ?? null,
+        updatedAtMs: entry.updatedAtMs,
+      });
+  }
+
+  public updateJournal(jobId: string, operationId: string, update: Partial<JournalEntry>): void {
+    const current = this.db
+      .prepare("SELECT * FROM sync_job_operation WHERE job_id = ? AND operation_id = ?")
+      .get(jobId, operationId) as
+      | {
+          relative_path: string;
+          state: JournalEntry["state"];
+          temp_path?: string;
+          backup_path?: string;
+          message?: string;
+        }
+      | undefined;
+    if (!current) throw new Error("Journal entry does not exist.");
+    this.db
+      .prepare(`
+      UPDATE sync_job_operation SET state = ?, temp_path = ?, backup_path = ?, message = ?, updated_at_ms = ?
+      WHERE job_id = ? AND operation_id = ?
+    `)
+      .run(
+        update.state ?? current.state,
+        update.tempPath ?? current.temp_path ?? null,
+        update.backupPath ?? current.backup_path ?? null,
+        update.message ?? current.message ?? null,
+        Date.now(),
+        jobId,
+        operationId,
+      );
+  }
+
+  public listJournal(jobId: string): JournalEntry[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM sync_job_operation WHERE job_id = ? ORDER BY updated_at_ms, operation_id",
+      )
+      .all(jobId) as Array<{
+      job_id: string;
+      operation_id: string;
+      relative_path: string;
+      state: JournalEntry["state"];
+      temp_path?: string;
+      backup_path?: string;
+      message?: string;
+      updated_at_ms: number;
+    }>;
+    return rows.map((row) => ({
+      jobId: row.job_id,
+      operationId: row.operation_id,
+      relativePath: row.relative_path,
+      state: row.state,
+      tempPath: row.temp_path,
+      backupPath: row.backup_path,
+      message: row.message,
+      updatedAtMs: row.updated_at_ms,
+    }));
   }
 
   public close(): void {

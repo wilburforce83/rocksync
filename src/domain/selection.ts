@@ -8,7 +8,10 @@ export function normaliseRelativePath(relativePath: string): string {
   if (normalised.startsWith("/") || normalised.split("/").includes("..")) {
     throw new Error(`Unsafe relative path: ${relativePath}`);
   }
-  return normalised.split("/").filter(Boolean).join("/");
+  return normalised
+    .split("/")
+    .filter((component) => Boolean(component) && component !== ".")
+    .join("/");
 }
 
 export function isSameOrDescendant(path: string, ancestor: string): boolean {

@@ -34,6 +34,52 @@ export function comparePath(relativePath: string, input: ComparisonInput): Compa
   if (l && d) {
     const current = compareEvidence(l, d);
     if (current === "same") {
+      const baselineMatch = b ? compareEvidence(l, b) : "unknown";
+      if (managed && !b) {
+        return {
+          relativePath,
+          status: "unknown",
+          reason: "Managed ownership exists without a verified baseline.",
+          bytes,
+          requiresApproval: true,
+        };
+      }
+      if (managed && baselineMatch === "unknown") {
+        return {
+          relativePath,
+          status: "unknown",
+          reason: "The managed baseline is incomplete or unreadable.",
+          bytes,
+          requiresApproval: true,
+        };
+      }
+      if (managed && baselineMatch === "different") {
+        return {
+          relativePath,
+          status: "conflict",
+          reason: "The library and device changed together since the last verified baseline.",
+          bytes,
+          requiresApproval: true,
+        };
+      }
+      if (!managed && selected && b && baselineMatch === "different") {
+        return {
+          relativePath,
+          status: "collision",
+          reason: "Matching files have a different unowned baseline; do not adopt silently.",
+          bytes,
+          requiresApproval: true,
+        };
+      }
+      if (!managed && selected && b && baselineMatch === "unknown") {
+        return {
+          relativePath,
+          status: "unknown",
+          reason: "The existing baseline is incomplete or unreadable.",
+          bytes,
+          requiresApproval: true,
+        };
+      }
       if (selected && managed) {
         return {
           relativePath,
