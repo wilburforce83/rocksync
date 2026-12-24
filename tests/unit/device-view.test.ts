@@ -32,8 +32,8 @@ describe("device volume presentation", () => {
     );
   });
 
-  it("hides a removable volume containing the selected library", () => {
-    const libraryVolume = volume({ id: "library" });
+  it("hides any volume containing the selected library, including non-removable storage", () => {
+    const libraryVolume = volume({ id: "library", isRemovable: false });
     const external = volume({ id: "external", mountPath: "/Volumes/External", isRemovable: false });
     const visible = getVisibleVolumes([libraryVolume, external], "/Volumes/Volume/Music", false);
     expect(visible.map((item) => item.id)).toEqual(["external"]);

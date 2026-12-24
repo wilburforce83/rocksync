@@ -18,7 +18,7 @@ export function getVisibleVolumes(
 ): MountedVolume[] {
   return volumes.filter((volume) => {
     if (!showReadOnly && volume.isReadOnly) return false;
-    if (libraryRoot && volume.isRemovable && isPathOnVolume(volume, libraryRoot)) return false;
+    if (libraryRoot && isPathOnVolume(volume, libraryRoot)) return false;
     return true;
   });
 }
