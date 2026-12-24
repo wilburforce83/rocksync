@@ -33,3 +33,9 @@ jobs:
         run: npm run test:e2e:gui
       - run: npm run lint
       - run: npm run package
+      - name: Test packaged recovery and shutdown
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum env ELECTRON_DISABLE_SANDBOX=1 npm run test:e2e:package
+      - name: Test packaged recovery and shutdown
+        if: runner.os != 'Linux'
+        run: npm run test:e2e:package

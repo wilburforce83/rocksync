@@ -25,6 +25,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e:gui": "node scripts/run-electron-e2e.mjs tests/e2e/gui-smoke.mjs",
+    "test:e2e:package": "node scripts/run-electron-e2e.mjs tests/e2e/package-smoke.cjs",
     "test:watch": "vitest",
     "audit:runtime": "npm audit --omit=dev --audit-level=high",
     "lint": "oxlint && oxfmt --check src tests forge.config.mts vite.main.config.mts vite.preload.config.mts vite.renderer.config.mts",

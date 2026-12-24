@@ -31,6 +31,7 @@ npm run lint          # Oxlint and formatting check
 npm run package      # package a local unsigned development build
 npm run make         # build platform makers available on this host
 npm run test:e2e:gui # Electron GUI smoke suite with synthetic fixtures
+npm run test:e2e:package # test the local ASAR after packaging
 npm run checksums -- <package-directory> # SHA-256 checksums for a local package only
 ```
 
