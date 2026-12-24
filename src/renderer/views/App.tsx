@@ -12,7 +12,7 @@ import Modal from "../components/Modal";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
 import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
-import { selectedBytes, toggleRule } from "../../domain/selection";
+import { selectedBytes, selectSubtree, selectionStates } from "../../domain/selection";
 import { formatBytes } from "../../domain/capacity";
 import { getVisibleVolumes } from "../device-view";
 import type {
@@ -61,6 +61,7 @@ export default function App() {
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
   const [showReadOnlyVolumes, setShowReadOnlyVolumes] = useState(false);
   const deviceRequest = useRef(0);
+  const [importRules, setImportRules] = useState<SelectionRule[]>([]);
   const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
   const [deviceSearch, setDeviceSearch] = useState("");
   const [librarySort, setLibrarySort] = useState<"name" | "size">("name");
@@ -274,6 +275,15 @@ export default function App() {
     }
   }
 
+  const libraryStates = useMemo(
+    () => selectionStates(snapshot.scan?.entries ?? [], snapshot.rules),
+    [snapshot.scan, snapshot.rules],
+  );
+  const incomingStates = useMemo(
+    () => selectionStates(deviceScan?.entries ?? [], importRules),
+    [deviceScan, importRules],
+  );
+  useEffect(() => setImportRules([]), [deviceScan, snapshot.library?.rootPath]);
   const displayedProfile = profileForSelectedVolume()?.id;
   const presence = useMemo(
     () =>
@@ -517,7 +527,7 @@ export default function App() {
     state: "include" | "exclude",
     scope: "folder" | "file",
   ) {
-    const next = toggleRule(relativePath, snapshot.rules, state, scope);
+    const next = selectSubtree(relativePath, snapshot.rules, state, scope);
     void updateRules(next);
   }
 
@@ -600,7 +610,12 @@ export default function App() {
     setReviewedOperationIds(
       new Set(
         nextPlan.operations
-          .filter((operation) => operation.direction === "outbound" && operation.action === "add")
+          .filter(
+            (operation) =>
+              (operation.direction === "outbound" && operation.action === "add") ||
+              (operation.action === "import" &&
+                incomingStates.get(operation.relativePath) === "checked"),
+          )
           .map((operation) => operation.id),
       ),
     );
@@ -962,6 +977,7 @@ export default function App() {
           </div>
           {snapshot.scan ? (
             <FolderTree
+              states={libraryStates}
               presence={presence}
               entries={snapshot.scan.entries}
               rules={snapshot.rules}
@@ -1034,6 +1050,19 @@ export default function App() {
             </button>
           </div>
           <DevicePane
+            selection={
+              !transferBusy && snapshot.scan?.complete && deviceScan?.complete
+                ? {
+                    library: libraryStates,
+                    incoming: incomingStates,
+                    toggle: (path, state, scope, incoming) => {
+                      if (incoming)
+                        setImportRules((current) => selectSubtree(path, current, state, scope));
+                      else handleToggle(path, state, scope);
+                    },
+                  }
+                : undefined
+            }
             busy={transferBusy}
             volumes={visibleVolumes}
             selectedId={selectedVolume?.id}
@@ -1322,7 +1351,7 @@ export default function App() {
                               return next;
                             })
                           }
-                          disabled={busy || plan.blocked}
+                          disabled={busy || plan.blocked || approved}
                         />
                         <span className="operationType">
                           {

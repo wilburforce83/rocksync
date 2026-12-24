@@ -155,6 +155,27 @@ async function run() {
   await click('.libraryPane [aria-label="Expand Artist"]');
   await click('.libraryPane [aria-label="Expand Artist/Album"]');
   assert.match(await body(), /track\.mp3/);
+  await click('.libraryPane [aria-label="Select Artist"]');
+  await click('.libraryPane [aria-label="Deselect Artist/Album"]');
+  await click('.libraryPane [aria-label="Select Artist/Album/track.mp3"]');
+  await waitFor(
+    "document.querySelector('.libraryPane [aria-label=\"Select Artist\"]').indeterminate",
+  );
+  await click('.deviceTree [aria-label="Expand Artist"]');
+  await click('.deviceTree [aria-label="Expand Artist/Album"]');
+  await click('.deviceTree [aria-label="Deselect Artist/Album/track.mp3 for sync"]');
+  await waitFor(
+    "document.querySelector('.libraryPane [aria-label=\"Select Artist/Album/track.mp3\"]')",
+  );
+  await click('.deviceTree [aria-label="Select Artist for sync"]');
+  await waitFor(
+    "document.querySelector('.libraryPane [aria-label=\"Deselect Artist/Album/cover.jpg\"]')",
+  );
+  await click('.deviceTree [aria-label="Collapse Artist"]');
+  await click('.deviceTree [aria-label="Select Unlisted for import"]');
+  await waitFor(
+    "document.querySelector('.deviceTree [aria-label=\"Deselect Unlisted for import\"]')",
+  );
   await click('.libraryPane [aria-label="Collapse Artist"]');
   assert.doesNotMatch(await body(), /track\.mp3/);
   await click(".volumeRow", "Unregistered Clip Zip");

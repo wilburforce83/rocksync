@@ -80,3 +80,57 @@ export function selectedBytes(entries: ScanEntry[], rules: SelectionRule[]): big
     0n,
   );
 }
+
+// A deliberate click on a folder replaces its entire subtree. More specific
+// choices made afterwards still override their parent, including for new songs.
+export function selectSubtree(
+  relativePath: string,
+  rules: SelectionRule[],
+  state: SelectionRule["state"],
+  scope: SelectionRule["scope"],
+) {
+  const path = normaliseRelativePath(relativePath);
+  return toggleRule(
+    path,
+    scope === "folder"
+      ? rules.filter((rule) => !isSameOrDescendant(normaliseRelativePath(rule.relativePath), path))
+      : rules,
+    state,
+    scope,
+  );
+}
+
+export function selectionStates(entries: ScanEntry[], rules: SelectionRule[]) {
+  const folders = new Map<string, SelectionRule["state"]>();
+  const files = new Map<string, SelectionRule["state"]>();
+  for (const rule of rules)
+    (rule.scope === "folder" ? folders : files).set(
+      normaliseRelativePath(rule.relativePath),
+      rule.state,
+    );
+  const results = new Map<string, TriState>();
+  for (const entry of entries) {
+    if (entry.kind !== "file") continue;
+    const path = entry.relativePath;
+    const parents: string[] = [];
+    let selected = files.get(path) ?? folders.get(path);
+    for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+      const parent = path.slice(0, end);
+      selected ??= folders.get(parent);
+      parents.push(parent);
+    }
+    const value = (selected ?? folders.get("")) === "include" ? "checked" : "unchecked";
+    results.set(path, value);
+    for (const parent of parents) {
+      const other = results.get(parent);
+      results.set(parent, other && other !== value ? "mixed" : value);
+    }
+  }
+  for (const entry of entries)
+    if (entry.kind === "directory" && !results.has(entry.relativePath))
+      results.set(
+        entry.relativePath,
+        isSelected(entry.relativePath, rules) ? "checked" : "unchecked",
+      );
+  return results;
+}

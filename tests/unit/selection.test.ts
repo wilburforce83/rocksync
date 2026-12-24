@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { getTriState, isSelected, selectedBytes, toggleRule } from "../../src/domain/selection";
+import {
+  getTriState,
+  isSelected,
+  selectedBytes,
+  toggleRule,
+  selectSubtree,
+  selectionStates,
+} from "../../src/domain/selection";
 import type { ScanEntry, SelectionRule } from "../../src/shared/types";
 
 const entries: ScanEntry[] = [
@@ -56,4 +63,16 @@ describe("hierarchical selection rules", () => {
       { relativePath: "Artist/Album", state: "exclude", scope: "folder" },
     ]);
   });
+});
+it("selects a whole artist, an album exception, individual tracks and future nested discs", () => {
+  let rules = selectSubtree("Artist", [], "include", "folder");
+  rules = selectSubtree("Artist/Album", rules, "exclude", "folder");
+  rules = selectSubtree("Artist/Album/second.flac", rules, "include", "file");
+  expect(selectionStates(entries, rules).get("Artist/Album")).toBe("mixed");
+  expect(selectedBytes(entries, rules)).toBe(50n);
+  expect(isSelected("Artist/Album/Disc 2/new.flac", rules)).toBe(false);
+  rules = selectSubtree("Artist", rules, "include", "folder");
+  expect(selectionStates(entries, rules).get("Artist")).toBe("checked");
+  expect(isSelected("Artist/Album/Disc 2/new.flac", rules)).toBe(true);
+  expect(isSelected("Artists/Other/track.flac", rules)).toBe(false);
 });

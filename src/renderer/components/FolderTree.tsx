@@ -13,6 +13,7 @@ interface TreeNode {
 
 interface FolderTreeProps {
   presence?: FolderPresence;
+  states: Map<string, TriState>;
   entries: ScanEntry[];
   rules: SelectionRule[];
   search: string;
@@ -110,7 +111,7 @@ function directoryPaths(nodes: TreeNode[]): string[] {
   );
 }
 
-function TreeCheckbox({
+export function TreeCheckbox({
   state,
   label,
   onChange,
@@ -179,7 +180,7 @@ function TreeRow({
   const state = states.get(node.relativePath)!;
   const isFiltered =
     Boolean(search) && !node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase());
-  const isCollapsed = node.kind === "directory" && collapsed.has(node.relativePath);
+  const isCollapsed = node.kind === "directory" && !search && collapsed.has(node.relativePath);
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.target !== event.currentTarget) return;
     if (event.key === " " || event.key === "Enter") {
@@ -253,7 +254,9 @@ function TreeRow({
               states,
               presence,
               rules,
-              search,
+              search: node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())
+                ? ""
+                : search,
               onToggle,
               node: child,
               depth: depth + 1,
@@ -277,6 +280,7 @@ function formatCompactBytes(bytes: bigint): string {
 }
 
 export default function FolderTree({
+  states,
   presence,
   entries,
   rules,
@@ -286,29 +290,6 @@ export default function FolderTree({
   statusFilter,
 }: FolderTreeProps) {
   const tree = useMemo(() => buildTree(entries, sort), [entries, sort]);
-  const states = useMemo(() => {
-    const result = new Map<string, TriState>();
-    function count(node: TreeNode): [number, number] {
-      let total = Number(node.kind === "file");
-      let selected = total && isSelected(node.relativePath, rules) ? 1 : 0;
-      for (const child of node.children) {
-        const [files, checked] = count(child);
-        total += files;
-        selected += checked;
-      }
-      result.set(
-        node.relativePath,
-        selected && selected < total
-          ? "mixed"
-          : selected || (!total && isSelected(node.relativePath, rules))
-            ? "checked"
-            : "unchecked",
-      );
-      return [total, selected];
-    }
-    tree.forEach(count);
-    return result;
-  }, [tree, rules]);
   const allDirectoryPaths = useMemo(() => directoryPaths(tree), [tree]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(allDirectoryPaths));
   useEffect(() => {

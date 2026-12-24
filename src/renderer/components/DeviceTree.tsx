@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScanEntry, SelectionRule } from "../../shared/types";
-import { isSelected } from "../../domain/selection";
+import { TreeCheckbox } from "./FolderTree";
+import { isSelected, type TriState } from "../../domain/selection";
 
 type DeviceSyncState = "in-library" | "not-selected" | "not-in-library" | "mixed" | "unknown";
 
@@ -51,9 +52,7 @@ function buildTree(
     let parent = root;
     parts.forEach((part, index) => {
       const relativePath = parts.slice(0, index + 1).join("/");
-      let child =
-        directories.get(relativePath) ??
-        parent.children.find((item) => item.relativePath === relativePath);
+      let child = directories.get(relativePath);
       if (!child) {
         child = {
           name: part,
@@ -67,7 +66,7 @@ function buildTree(
               : "unknown",
         };
         parent.children.push(child);
-        if (child.kind === "directory") directories.set(relativePath, child);
+        directories.set(relativePath, child);
       }
       parent = child;
     });
@@ -88,6 +87,7 @@ function buildTree(
   }
 
   root.children.forEach(deriveDirectoryState);
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   const sortNodes = (nodes: TreeNode[]) => {
     nodes.sort(
       (a, b) =>
@@ -98,7 +98,7 @@ function buildTree(
             : b.bytes < a.bytes
               ? -1
               : Number(b.kind === "directory") - Number(a.kind === "directory")) ||
-        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+        collator.compare(a.name, b.name),
     );
     nodes.forEach((node) => sortNodes(node.children));
   };
@@ -145,7 +145,18 @@ function stateLabel(state: DeviceSyncState): string {
   }
 }
 
+export interface DeviceSelection {
+  library: Map<string, TriState>;
+  incoming: Map<string, TriState>;
+  toggle: (
+    path: string,
+    state: "include" | "exclude",
+    scope: "folder" | "file",
+    incoming: boolean,
+  ) => void;
+}
 function DeviceTreeRow({
+  selection,
   node,
   depth,
   search,
@@ -153,13 +164,25 @@ function DeviceTreeRow({
   onToggleCollapsed,
 }: {
   node: TreeNode;
+  selection?: DeviceSelection;
   depth: number;
   search: string;
   collapsed: Set<string>;
   onToggleCollapsed: (relativePath: string) => void;
 }) {
   if (!matches(node, search)) return null;
-  const isCollapsed = node.kind === "directory" && collapsed.has(node.relativePath);
+  const isCollapsed = node.kind === "directory" && !search && collapsed.has(node.relativePath);
+  const incoming = node.syncState === "not-in-library";
+  const state = (incoming ? selection?.incoming : selection?.library)?.get(node.relativePath);
+  function toggle() {
+    if (state)
+      selection?.toggle(
+        node.relativePath,
+        state === "checked" ? "exclude" : "include",
+        node.kind === "file" ? "file" : "folder",
+        incoming,
+      );
+  }
   return (
     <>
       <div
@@ -168,6 +191,21 @@ function DeviceTreeRow({
         aria-level={depth + 1}
         aria-expanded={node.kind === "directory" ? !isCollapsed : undefined}
         tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === " ") {
+            event.preventDefault();
+            toggle();
+          } else if (
+            node.kind === "directory" &&
+            (event.key === "Enter" ||
+              (event.key === "ArrowLeft" && !isCollapsed) ||
+              (event.key === "ArrowRight" && isCollapsed))
+          ) {
+            event.preventDefault();
+            onToggleCollapsed(node.relativePath);
+          }
+        }}
       >
         <span className="treeIndent" style={{ width: `${depth * 18}px` }} aria-hidden="true" />
         {node.kind === "directory" ? (
@@ -185,19 +223,37 @@ function DeviceTreeRow({
             ·
           </span>
         )}
+        {state && (
+          <TreeCheckbox
+            state={state}
+            label={`${state === "checked" ? "Deselect" : "Select"} ${node.relativePath} for ${incoming ? "import" : "sync"}`}
+            onChange={toggle}
+          />
+        )}
         <span className="treeName" title={node.relativePath}>
           {node.name}
         </span>
-        <span className="treeStatus">{stateLabel(node.syncState)}</span>
+        <span className="treeStatus">
+          {incoming && state
+            ? state === "checked"
+              ? "Review import"
+              : state === "mixed"
+                ? "Some for import"
+                : "Not in library · import?"
+            : stateLabel(node.syncState)}
+        </span>
         <span className="treeBytes">{compactBytes(node.bytes)}</span>
       </div>
       {!isCollapsed &&
         node.children.map((child) => (
           <DeviceTreeRow
             key={child.relativePath}
+            selection={selection}
             node={child}
             depth={depth + 1}
-            search={search}
+            search={
+              node.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()) ? "" : search
+            }
             collapsed={collapsed}
             onToggleCollapsed={onToggleCollapsed}
           />
@@ -207,12 +263,14 @@ function DeviceTreeRow({
 }
 
 export default function DeviceTree({
+  selection,
   entries,
   search,
   sort,
   libraryEntries,
   rules,
 }: {
+  selection?: DeviceSelection;
   entries: ScanEntry[];
   search: string;
   sort: "name" | "size";
@@ -223,11 +281,10 @@ export default function DeviceTree({
     () => buildTree(entries, sort, libraryEntries, rules),
     [entries, sort, libraryEntries, rules],
   );
-  const allDirectoryPaths = useMemo(() => directoryPaths(tree), [tree]);
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(allDirectoryPaths));
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(directoryPaths(tree)));
   useEffect(() => {
-    setCollapsed(new Set(allDirectoryPaths));
-  }, [allDirectoryPaths]);
+    setCollapsed(new Set(directoryPaths(tree)));
+  }, [entries]);
   const onToggleCollapsed = (relativePath: string) => {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -244,6 +301,7 @@ export default function DeviceTree({
         <DeviceTreeRow
           key={node.relativePath}
           node={node}
+          selection={selection}
           depth={0}
           search={search}
           collapsed={collapsed}

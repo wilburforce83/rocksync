@@ -6,9 +6,10 @@ import type {
   SelectionRule,
 } from "../../shared/types";
 import { formatBytes } from "../../domain/capacity";
-import DeviceTree from "./DeviceTree";
+import DeviceTree, { type DeviceSelection } from "./DeviceTree";
 
 interface DevicePaneProps {
+  selection?: DeviceSelection;
   busy: boolean;
   volumes: MountedVolume[];
   selectedId?: string;
@@ -28,6 +29,7 @@ interface DevicePaneProps {
 }
 
 export default function DevicePane({
+  selection,
   busy,
   volumes,
   selectedId,
@@ -150,6 +152,7 @@ export default function DevicePane({
       )}
       {scan && (
         <DeviceTree
+          selection={selection}
           entries={scan.entries}
           libraryEntries={libraryEntries}
           rules={rules}
