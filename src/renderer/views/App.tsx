@@ -165,6 +165,22 @@ export default function App() {
 
   useEffect(() => window.rocksync.onSyncProgress(setProgress), []);
 
+  useEffect(
+    () =>
+      window.rocksync.onAutomaticSyncStatus((status) => {
+        setMessage(status.message);
+        if (
+          status.state === "completed" ||
+          status.state === "failed" ||
+          status.state === "waiting" ||
+          status.state === "blocked"
+        ) {
+          setProgress(undefined);
+        }
+      }),
+    [],
+  );
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
@@ -246,7 +262,13 @@ export default function App() {
     try {
       const rules = await window.rocksync.setSelectionRules(nextRules, snapshot.activeProfileId);
       setSnapshot((current) => ({ ...current, rules }));
-      setMessage("Selection saved for this development profile.");
+      setMessage(
+        snapshot.deviceProfiles.some(
+          (profile) => profile.id === snapshot.activeProfileId && profile.autoSyncEnabled,
+        )
+          ? "Selection saved; checking for safe automatic additions."
+          : "Selection saved. Click Review changes to build an approval plan.",
+      );
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : "Unable to save selection.");
     }
@@ -770,8 +792,9 @@ export default function App() {
           className="reviewButton"
           disabled={busy}
           onClick={() => void (plan ? setReviewOpen(true) : openReview())}
+          title={plan ? "Open the current review plan" : "Build a fresh review plan"}
         >
-          Review changes ({planCount})
+          {plan ? `Review changes (${planCount})` : "Review changes (build plan)"}
         </button>
         <button
           type="button"
@@ -779,7 +802,9 @@ export default function App() {
           disabled={busy || !approved}
           onClick={() => void executeApprovedPlan()}
           title={
-            approved ? "Execute the explicitly approved plan" : "Approve a reviewed plan first"
+            approved
+              ? "Execute the explicitly approved plan"
+              : "Build and approve a review plan before synchronising"
           }
         >
           Synchronise

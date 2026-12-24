@@ -1,5 +1,6 @@
 import type {
   AppSnapshot,
+  AutomaticSyncStatus,
   DeviceProfile,
   ExecutionReport,
   LibraryRecord,
@@ -35,6 +36,7 @@ export interface RockSyncApi {
   executePlan(planId: string): Promise<ExecutionReport>;
   cancelPlan(planId: string): Promise<void>;
   onSyncProgress(callback: (progress: SyncProgress) => void): () => void;
+  onAutomaticSyncStatus(callback: (status: AutomaticSyncStatus) => void): () => void;
   setTheme(theme: "light" | "dark" | "system"): Promise<void>;
   getRecoveryDetails(): Promise<RecoveryDetail[]>;
   restoreRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;

@@ -170,6 +170,21 @@ export interface SyncProgress {
   bytes: bigint;
 }
 
+export type AutomaticSyncState =
+  | "checking"
+  | "waiting"
+  | "syncing"
+  | "completed"
+  | "blocked"
+  | "failed";
+
+export interface AutomaticSyncStatus {
+  state: AutomaticSyncState;
+  profileId?: string;
+  message: string;
+  updatedAtMs: number;
+}
+
 export type SyncJobState =
   | "running"
   | "completed"

@@ -35,6 +35,13 @@ const api: RockSyncApi = {
     ipcRenderer.on("sync:progress", listener);
     return () => ipcRenderer.removeListener("sync:progress", listener);
   },
+  onAutomaticSyncStatus: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: unknown) => {
+      if (status && typeof status === "object") callback(status as Parameters<typeof callback>[0]);
+    };
+    ipcRenderer.on("sync:auto-status", listener);
+    return () => ipcRenderer.removeListener("sync:auto-status", listener);
+  },
   setTheme: (theme) => ipcRenderer.invoke("settings:set-theme", theme),
   getRecoveryDetails: () => ipcRenderer.invoke("recovery:list"),
   restoreRecovery: (jobId: string, operationId: string) =>

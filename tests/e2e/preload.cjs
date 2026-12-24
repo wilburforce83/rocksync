@@ -179,6 +179,7 @@ contextBridge.exposeInMainWorld("rocksync", {
   executePlan: async () => ({ state: "completed", completedOperations: 1, verifiedBytes: 4096n }),
   cancelPlan: async () => undefined,
   onSyncProgress: () => () => undefined,
+  onAutomaticSyncStatus: () => () => undefined,
   setTheme: async () => undefined,
   getRecoveryDetails: async () => [],
   restoreRecovery: async () => {

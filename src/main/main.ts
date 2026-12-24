@@ -33,6 +33,8 @@ import { SqliteJournal } from "../sync/journal";
 import { newId } from "../shared/ids";
 import {
   type AppSnapshot,
+  type AutomaticSyncState,
+  type AutomaticSyncStatus,
   type DeviceProfile,
   type ExecutionReport,
   type FileEvidence,
@@ -59,6 +61,20 @@ let isShuttingDown = false;
 let databaseClosed = false;
 let volumePollTimer: NodeJS.Timeout | undefined;
 let mainWindow: BrowserWindow | undefined;
+let lastAutomaticSyncStatusKey = "";
+
+function reportAutomaticSync(state: AutomaticSyncState, message: string, profileId?: string): void {
+  const key = `${state}:${profileId ?? ""}:${message}`;
+  if (key === lastAutomaticSyncStatusKey) return;
+  lastAutomaticSyncStatusKey = key;
+  const status: AutomaticSyncStatus = {
+    state,
+    profileId,
+    message,
+    updatedAtMs: Date.now(),
+  };
+  mainWindow?.webContents.send("sync:auto-status", status);
+}
 
 async function listVolumesSafely() {
   try {
@@ -581,7 +597,14 @@ async function runAutoSync(): Promise<void> {
   autoSyncRunning = true;
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
-      if (database.getRecoveryJobs().some((job) => job.profileId === profile.id)) continue;
+      if (database.getRecoveryJobs().some((job) => job.profileId === profile.id)) {
+        reportAutomaticSync(
+          "waiting",
+          "Automatic sync is waiting for recovery review on this device.",
+          profile.id,
+        );
+        continue;
+      }
       const matchingVolumes = currentVolumes.filter(
         (item) =>
           item.volumeIdentity === profile.volumeId &&
@@ -589,10 +612,55 @@ async function runAutoSync(): Promise<void> {
           !item.isReadOnly &&
           item.isRemovable,
       );
-      if (matchingVolumes.length !== 1 || (await countMatchingMarkers(profile)) !== 1) continue;
+      if (matchingVolumes.length !== 1) {
+        reportAutomaticSync(
+          "waiting",
+          "Automatic sync is waiting for one uniquely identified writable removable device.",
+          profile.id,
+        );
+        continue;
+      }
+      const markerCount = await countMatchingMarkers(profile);
+      if (markerCount !== 1) {
+        reportAutomaticSync(
+          "blocked",
+          "Automatic sync is blocked because the device marker is missing or ambiguous.",
+          profile.id,
+        );
+        continue;
+      }
       try {
+        reportAutomaticSync(
+          "checking",
+          "Checking the library and device for safe additions…",
+          profile.id,
+        );
         const plan = await buildPlanForDevice(profile.id, matchingVolumes[0].id);
-        if (!plan || !isSafeAutomaticAddPlan(plan)) continue;
+        if (!plan) {
+          reportAutomaticSync(
+            "waiting",
+            "Automatic sync is waiting for a complete library scan.",
+            profile.id,
+          );
+          continue;
+        }
+        if (!isSafeAutomaticAddPlan(plan)) {
+          reportAutomaticSync(
+            plan.blocked ? "blocked" : "waiting",
+            plan.blocked
+              ? `Automatic sync is blocked: ${plan.blockReasons[0] ?? "the plan needs review"}`
+              : plan.operations.length === 0
+                ? "No new eligible outbound additions were found; the device is already up to date."
+                : "Automatic sync found changes that require explicit review.",
+            profile.id,
+          );
+          continue;
+        }
+        reportAutomaticSync(
+          "syncing",
+          `Automatic sync started for ${plan.operations.length} eligible outbound addition${plan.operations.length === 1 ? "" : "s"}.`,
+          profile.id,
+        );
         const approved = createImmutablePlan({
           id: plan.id,
           profileId: plan.profileId,
@@ -608,9 +676,18 @@ async function runAutoSync(): Promise<void> {
           deviceEvidenceHash: plan.deviceEvidenceHash,
         });
         plans.set(approved.id, approved);
-        await executeStoredPlan(approved.id);
-      } catch {
-        // Automatic sync is best-effort and must never retry a failed or ambiguous operation inline.
+        const result = await executeStoredPlan(approved.id);
+        reportAutomaticSync(
+          result.state === "completed" ? "completed" : "failed",
+          result.state === "completed"
+            ? `Automatic sync completed: ${result.completedOperations} addition${result.completedOperations === 1 ? "" : "s"} verified.`
+            : (result.error ?? "Automatic sync stopped safely."),
+          profile.id,
+        );
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : "Automatic sync failed.";
+        console.error("RockSync automatic sync stopped", error);
+        reportAutomaticSync("failed", `Automatic sync stopped: ${message}`, profile.id);
       }
     }
   } finally {
@@ -636,6 +713,7 @@ async function chooseLibrary(): Promise<{
   const library: LibraryRecord = { id: "primary-library", rootPath: selected };
   database.upsertLibrary(library);
   currentScan = await scanCurrentLibrary();
+  void runAutoSync();
   return { library: database.getLibrary(), scan: currentScan, cancelled: false };
 }
 
@@ -718,7 +796,10 @@ ipcMain.handle("library:choose", (event) => {
 });
 ipcMain.handle("library:scan", (event) => {
   assertTrustedSender(event);
-  return scanCurrentLibrary();
+  return scanCurrentLibrary().then((scan) => {
+    if (scan) void runAutoSync();
+    return scan;
+  });
 });
 ipcMain.handle("device:list-volumes", async (event) => {
   assertTrustedSender(event);
@@ -859,6 +940,7 @@ ipcMain.handle("selection:set-rules", (event, rules: unknown, profileId: unknown
     }
   });
   database.replaceSelectionRules(safeRules, safeProfileId);
+  void runAutoSync();
   return database.getSelectionRules(safeProfileId);
 });
 ipcMain.handle("selection:get-rules", (event, profileId: unknown) => {
