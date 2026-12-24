@@ -24,8 +24,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "audit:runtime": "npm audit --omit=dev --audit-level=high",
-    "lint": "oxlint && oxfmt --check src tests forge.config.mts vite.*.config.mts",
-    "lint:fix": "oxlint --fix && oxfmt --write src tests forge.config.mts vite.*.config.mts",
+    "lint": "oxlint && oxfmt --check src tests forge.config.mts vite.main.config.mts vite.preload.config.mts vite.renderer.config.mts",
+    "lint:fix": "oxlint --fix && oxfmt --write src tests forge.config.mts vite.main.config.mts vite.preload.config.mts vite.renderer.config.mts",
     "check": "npm run typecheck && npm test && npm run lint"
   },
   "dependencies": {
