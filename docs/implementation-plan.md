@@ -37,14 +37,14 @@ Gate: fixture integration tests pass for the implemented normative rows before a
 
 ## M3 — recovery and device integration
 
-Status: implementation complete locally; cross-platform and physical evidence pending.
+Status: implementation complete locally; Linux and Windows hosted CI passed, while the hosted macOS job remains queued; physical evidence is pending.
 
 - Remount/detach identity checks, cancellation and app-owned recovery journal: `DEV-02`, `DEV-03`, `SYNC-06`.
 - Safe-add-only auto-sync opt-in and polling: `SYNC-07`.
 - Device-content tree, keyboard tree actions and progress/cancel status: `UI-01`.
 - Native packaging matrix workflow: `CI-01`, `REL-01`.
 
-Gate: GitHub Actions must pass on all three OS families; physical tests require owner approval, backed-up sacrificial media and an explicit recorded matrix result.
+Gate: GitHub Actions must pass on all three OS families; the current run has passed Linux and Windows but has not yet executed macOS. Physical tests require owner approval, backed-up sacrificial media and an explicit recorded matrix result.
 
 ## M4/M5 — release gates
 

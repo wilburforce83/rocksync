@@ -14,11 +14,13 @@ The current fixture suite covers protected paths, Unicode/case collisions, stale
 |---|---|---|
 | macOS Apple Silicon | `npm run check`, `npm run package` and Electron smoke launch passed locally | Not tested on a physical player |
 | macOS Intel | Not run in this workspace | Not tested |
-| Windows x64 | GitHub Actions package job configured; result pending publication | Not tested |
-| Linux x64 | GitHub Actions package job configured; result pending publication | Not tested |
+| Windows x64 | GitHub Actions run `51591442023` passed install, runtime audit, typecheck, tests, lint and package | Not tested |
+| Linux x64 | GitHub Actions run `51591442023` passed install, runtime audit, typecheck, tests, lint and package | Not tested |
 | Sansa Clip Zip | Validation priority only | No support claim |
 | Innioasis Y1 community port | Validation priority only | No support claim |
 
 The detailed owner-gated physical procedure is [physical-device-acceptance.md](physical-device-acceptance.md). No real player or real music library has been written by the development work.
+
+GitHub Actions run `51591442023` passed the Ubuntu and Windows jobs. Its macOS job was still queued without starting when this audit was closed; local macOS Apple Silicon checks and Electron packaging passed. The workflow remains active on GitHub and must be rechecked before treating the hosted macOS leg as verified.
 
 Do not call a device supported until a backed-up, explicitly approved test records OS, filesystem, model/firmware, tests and outcome. Unsigned development artifacts must be labelled as such.

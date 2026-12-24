@@ -40,7 +40,7 @@ This assessment compares the implementation with the private product specificati
 | RB-01 | Implemented in fixture scope | `.rockbox`, hidden/system data, marker and app-owned recovery paths are excluded from music selection and protected by path policy. | Firmware preservation has not been checked on a real player. |
 | RB-02 | Missing | The application does not yet show database-refresh guidance after a successful sync. | Add target-neutral guidance before alpha hardware trials. |
 | UI-01 | Partial | Bespoke authored CSS, system fonts, light/dark tokens, dense two-pane layout, focus states, tree keyboard actions, device tree and progress/cancel status are present. | No automated GUI/e2e test, screenshots, measured WCAG contrast, high-contrast mode, resizable splitter or full keyboard tree navigation evidence. |
-| CI-01 | Configured, pending execution | GitHub Actions matrix runs audit, typecheck, tests, lint and Electron packaging on macOS, Windows and Linux. | Results do not exist until the public push triggers the workflow. |
+| CI-01 | Partial | GitHub Actions run audit, typecheck, tests, lint and Electron packaging on macOS, Windows and Linux. Run `51591442023` passed on Ubuntu and Windows; the macOS job remained queued for a hosted runner at audit time. | Hosted macOS execution remains unverified; local macOS Apple Silicon checks pass. |
 | REL-01 | Partial | GPL-3.0-or-later source metadata, docs, lockfile and build scripts are present; public source publication is now authorised. | No executable release, signing, checksums or release tag is being published. |
 | EXT-01 | Missing | No playlist generation. | Deferred P2. |
 | EXT-02 | Missing | No playback-log import. | Deferred P2. |
