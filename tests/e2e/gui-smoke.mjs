@@ -7,6 +7,9 @@ import { createServer } from "vite";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const preload = path.join(root, "tests/e2e/preload.cjs");
+console.log(
+  `Electron e2e bootstrap: type=${process.type ?? "unknown"} version=${process.versions.electron ?? "none"} platform=${process.platform}`,
+);
 const server = await createServer({
   root,
   configFile: path.join(root, "vite.renderer.config.mts"),
