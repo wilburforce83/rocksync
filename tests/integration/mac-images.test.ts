@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
+import { inspect, moveFolder } from "../../src/organise/folders";
 import { Mounts } from "../../src/devices/mounts";
 import { confirmVolumes, listMountedVolumes } from "../../src/devices/volumes";
 import { scanDirectory, sha256File } from "../../src/filesystem/scan";
@@ -120,6 +121,22 @@ it.runIf(process.platform === "darwin" && process.env.ROCKSYNC_MAC_IMAGES === "1
       expect(await sha256File(original)).toBe(hash);
       expect(await sha256File(path.join(player, "Album/staged.flac"))).toBe(hash);
       await vi.waitFor(async () => expect(await free()).toBeGreaterThan(before));
+      const signal = new AbortController().signal;
+      const file = path.join(player, "Tagged", "one.flac");
+      await fs.mkdir(path.dirname(file));
+      await fs.writeFile(file, Buffer.alloc(200, 37));
+      const inventory = await inspect(player, "Tagged", signal);
+      await moveFolder(
+        player,
+        { from: "Tagged", to: "Performer/Tagged" },
+        inventory,
+        check,
+        signal,
+      );
+      expect(await fs.readFile(path.join(player, "Performer/Tagged/one.flac"))).toEqual(
+        Buffer.alloc(200, 37),
+      );
+      await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       // Never traverse a still-mounted filesystem for fixture cleanup.
       await run("/usr/bin/hdiutil", ["detach", player]);

@@ -18,8 +18,12 @@ Runtime and development dependencies are installed from npm and are pinned in `p
 | node-addon-api | MIT | Node-API headers for drivelist and the RockSync exclusive move adapter |
 | node-gyp | MIT | Native build tooling |
 | bindings and file-uri-to-path | MIT | Loading the packaged native drive module |
+| music-metadata, strtok3, @tokenizer/token, token-types, media-typer, @borewit/text-codec, win-guid | MIT | Local audio tag reading |
+| ieee754 | BSD-3-Clause | Binary format decoding |
 | Zod | MIT | Runtime validation |
 | Electron Fuses | MIT | Packaged runtime hardening |
+
+The [tag reader licences](docs/tag-reader-licences.txt) accompany the packaged application.
 
 This table is a project-level summary, not a substitute for the exact notices distributed by dependencies. Before a release, run the dependency licence audit and update this file with any transitive notices required by the chosen packaging process.
 

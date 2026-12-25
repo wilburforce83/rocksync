@@ -26,6 +26,7 @@ const config: ForgeConfig = {
     extraResource: [
       path.join(brandingRoot, "generated", "rocksync-256.png"),
       path.resolve("native/io-worker.cjs"),
+      path.resolve("docs/tag-reader-licences.txt"),
       path.resolve("native/build/Release/rocksync_commit.node"),
     ],
     // The Vite plugin intentionally ignores node_modules. Keep drivelist and

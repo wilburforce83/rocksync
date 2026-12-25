@@ -13,6 +13,7 @@ import type {
   ScanResult,
   SerializedScanResult,
 } from "../shared/types";
+import type { FolderMove } from "../shared/organise";
 import type { JournalEntry } from "../sync/journal";
 
 export class AppDatabase {
@@ -82,6 +83,11 @@ export class AppDatabase {
         state TEXT NOT NULL,
         created_at_ms INTEGER NOT NULL,
         updated_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS album_move (
+        root TEXT NOT NULL, profile TEXT NOT NULL, source TEXT NOT NULL,
+        destination TEXT NOT NULL, manifest TEXT NOT NULL,
+        PRIMARY KEY(root, profile, source)
       );
       CREATE TABLE IF NOT EXISTS app_setting (
         key TEXT PRIMARY KEY,
@@ -342,6 +348,98 @@ export class AppDatabase {
     this.db
       .prepare("DELETE FROM managed_entry WHERE profile_id = ? AND relative_path = ?")
       .run(profileId, relativePath);
+  }
+
+  public albumMoves(root: string, profile = "") {
+    return this.db
+      .prepare(
+        "SELECT source AS [from], destination AS [to], manifest FROM album_move WHERE root=? AND profile=? ORDER BY source",
+      )
+      .all(root, profile) as unknown as Array<FolderMove & { manifest: string }>;
+  }
+
+  public pendingAlbums(root: string) {
+    return this.db
+      .prepare("SELECT profile, source AS [from], destination AS [to] FROM album_move WHERE root=?")
+      .all(root) as unknown as Array<FolderMove & { profile: string }>;
+  }
+
+  public beginAlbumMove(root: string, move: FolderMove, manifest: string) {
+    this.db
+      .prepare("INSERT INTO album_move VALUES (?,?,?,?,?)")
+      .run(root, "", move.from, move.to, manifest);
+  }
+
+  public forgetAlbumMove(root: string, move: FolderMove, profile = "") {
+    this.db
+      .prepare("DELETE FROM album_move WHERE root=? AND profile=? AND source=? AND destination=?")
+      .run(root, profile, move.from, move.to);
+  }
+
+  // The empty profile is an approved library rename in progress. Commit the
+  // new rules and all deferred player work in the same SQLite transaction.
+  public finishAlbumMove(root: string, move: FolderMove, profile = "") {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const { from, to } = move;
+      const taken = this.db
+        .prepare("DELETE FROM album_move WHERE root=? AND profile=? AND source=? AND destination=?")
+        .run(root, profile, from, to);
+      if (!taken.changes) throw new Error("The folder move has already been resolved.");
+      if (!profile) {
+        const profiles = new Set([
+          "development-device",
+          ...this.getDeviceProfiles().map((p) => p.id),
+        ]);
+        const lookup = this.db.prepare(
+          "SELECT state FROM selection_rule WHERE profile_id=? AND relative_path=? AND scope='folder'",
+        );
+        const included = (id: string, folder: string) => {
+          for (;;) {
+            const rule = lookup.get(id, folder);
+            if (rule) return rule.state === "include";
+            if (!folder) return false;
+            folder = folder.substring(0, folder.lastIndexOf("/"));
+          }
+        };
+        const relocate = this.db.prepare(
+          "UPDATE selection_rule SET relative_path=? || substr(relative_path,length(?)+1) WHERE profile_id=? AND (relative_path=? OR instr(relative_path,?)=1)",
+        );
+        for (const id of profiles) {
+          const selected = included(id, from);
+          relocate.run(to, from, id, from, from + "/");
+          // Retain the old parent's choice when the artist has a different default.
+          if (selected !== included(id, to))
+            this.db
+              .prepare(
+                "INSERT INTO selection_rule(profile_id,relative_path,state,scope) VALUES(?,?,?,'folder')",
+              )
+              .run(id, to, selected ? "include" : "exclude");
+          if (
+            this.db
+              .prepare(
+                "SELECT 1 FROM managed_entry WHERE profile_id=? AND instr(relative_path,?)=1 LIMIT 1",
+              )
+              .get(id, from + "/")
+          ) {
+            this.db
+              .prepare("INSERT INTO album_move VALUES (?,?,?,?,?)")
+              .run(root, id, from, to, "");
+          }
+        }
+        this.db.prepare("DELETE FROM scan_cache WHERE cache_key='library:primary'").run();
+      } else {
+        this.db
+          .prepare(
+            "UPDATE managed_entry SET relative_path=? || substr(relative_path,length(?)+1), device_version=NULL, source_version=NULL WHERE profile_id=? AND instr(relative_path,?)=1",
+          )
+          .run(to, from, profile, from + "/");
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   public appendJournal(entry: JournalEntry): void {

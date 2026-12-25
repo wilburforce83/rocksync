@@ -24,6 +24,8 @@ export interface PlannerInput {
   automatic?: ReadonlyMap<string, ManagedEntry>;
   /** Compare just the requested files, keeping possible path aliases in the collision check. */
   removalScope?: ReadonlySet<string>;
+  /** Neither end of a deferred folder move is a new file or an import. */
+  deferredFolders?: ReadonlySet<string>;
 }
 
 export interface PlanResult {
@@ -36,6 +38,15 @@ export interface PlanResult {
 
 function collisionKey(relativePath: string): string {
   return relativePath.normalize("NFC").toLowerCase();
+}
+
+export function isDeferred(relativePath: string, folders?: ReadonlySet<string>) {
+  if (!folders?.size) return false;
+  const file = collisionKey(relativePath);
+  for (let end = file.length; end > 0; end = file.lastIndexOf("/", end - 1)) {
+    if (folders.has(file.slice(0, end))) return true;
+  }
+  return false;
 }
 
 export function buildPlan(input: PlannerInput): PlanResult {
@@ -75,6 +86,7 @@ export function buildPlan(input: PlannerInput): PlanResult {
   const isSelected = selectionLookup(input.rules);
   for (const relativePath of [...paths].sort()) {
     if (input.removalScope && !input.removalScope.has(relativePath)) continue;
+    if (isDeferred(relativePath, input.deferredFolders)) continue;
     const selected = !input.removalScope && isSelected(relativePath);
     if (input.automatic) {
       const library = input.library.get(relativePath);
