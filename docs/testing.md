@@ -2,7 +2,9 @@
 
 ## Verified in this workspace
 
-On 24 December 2026 the Apple Silicon development host passed `ROCKSYNC_RUN_50K=1 npm run check` with 64 tests in 17 files, including the optional scan of 50,000 generated files. This scan measures directory enumeration and metadata handling. It does not measure transfer speed. The regular test command skips that benchmark. TypeScript, Oxlint, formatting, the runtime dependency audit and local unsigned packaging passed.
+On 25 December 2026 the Apple Silicon host passed `ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 npm run check` with 94 tests in 22 files, including the optional scan of 50,000 generated files and the isolated transfer comparison. TypeScript, Oxlint, formatting, Electron GUI and isolated unsigned packaging passed. The test library and player contain synthetic data only.
+
+The [dark](screenshots/workbench-dark.png) and [light](screenshots/workbench-light.png) previews come from Electron using `ROCKSYNC_CAPTURE_SCREENSHOTS=1 npm run test:e2e:gui`. The test expands a 2,500-file folder in a 4,100-song inventory and checks keyboard access to the last file with fewer than 75 rows rendered. It checks resizing with pointer input and keyboard commands, search, appearance, device renaming, availability of the primary action and horizontal overflow at 900 × 600 and 1440 × 900 with 100%, 125%, 150% and 200% zoom.
 
 ## Recovery and sync regression tests
 

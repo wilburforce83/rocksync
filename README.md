@@ -8,9 +8,30 @@ The application is deliberately file-first: the master library remains authorita
 
 ## Development status
 
-This repository has completed the core M0–M3 work and the M4a pre-alpha hardening pass. The current build has a functional Electron shell, read-only library/device scanning, persistent device profiles and selection rules, a bespoke RockSync-branded two-pane workbench, immutable evidence-bound plans, guarded execution with verified copies and recovery backups, interruption journals, cancellation, recovery review, and safe-add-only automatic synchronisation. Cross-platform CI and physical-device validation remain evidence gates rather than support claims.
+This repository has completed the core M0–M3 work and the M4a pre-alpha hardening pass. The current build has a functional Electron shell, read-only library/device scanning, persistent device profiles and selection rules, a two-pane desktop file browser with native application menus, immutable evidence-bound plans, guarded execution with verified copies and recovery backups, interruption journals, cancellation, recovery review, and safe-add-only automatic synchronisation. Cross-platform CI and physical-device validation remain evidence gates rather than support claims.
 
 Hardware support is not claimed until the documented physical-device matrix has been run on backed-up sacrificial media.
+
+## Desktop workbench
+
+[Dark preview](docs/screenshots/workbench-dark.png) · [Light preview](docs/screenshots/workbench-light.png) · Both show a synthetic library.
+
+Use the toolbar to open or scan a library, choose a mounted device, refresh the player or review changes. **Settings** contains the theme, read-only volume filter, device name and automatic copying options. Dark is the default. The application remembers a manual theme choice and the pane widths.
+
+Click **Name** or **Size** to sort either pane. Drag the divider or focus it and use the left and right arrows. Double-click the divider or press Enter on it to restore equal widths. At narrow zoomed widths the browsers stack vertically.
+
+| Shortcut | Action |
+| --- | --- |
+| Cmd/Ctrl + F | Search the active pane |
+| F6 | Switch panes |
+| ↑ / ↓ · Home / End · Page Up / Page Down | Move through visible items |
+| ← / → | Collapse or expand a folder, move to its parent or enter its children |
+| Space | Toggle the current selection |
+| Cmd/Ctrl + Shift + Enter | Review changes |
+| Cmd/Ctrl + , | Open Settings |
+| Esc | Dismiss a dialogue or cancel preparation |
+
+The capacity strip shows used space and projected changes when a complete comparison is available. During a transfer it shows the plan projection when available, otherwise it shows the measured free space. The status bar counts selected library files including companion files.
 
 ## Choosing music and stopping a large sync
 

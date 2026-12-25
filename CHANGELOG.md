@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Reworked the main window around native application menus, compact controls, resizable file browsers and persistent capacity and status lines. Added keyboard navigation, sortable columns, virtualised rows and device settings. The logo remains in About and the application icon.
+
 - Added persistent per-player stopping and resumption, a dark default and nested library and device selections with live folder completeness.
 - Added worker-based verified single-write transfers, exclusive publication, atomic ownership records and conservative recovery for interrupted files.
 
