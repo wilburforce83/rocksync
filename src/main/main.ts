@@ -313,6 +313,8 @@ let recovering = false;
 let restoring: { jobId: string; stop: AbortController } | undefined;
 
 async function runRecovery<T>(work: () => Promise<T>): Promise<T> {
+  if (startupRefresh)
+    throw new Error("Wait for device discovery to finish before changing recovery files.");
   if (recovering || sessions.busy || autoSyncRunning || manualPlanning)
     throw new Error("Wait for the current transfer or cleanup to finish.");
   recovering = true;

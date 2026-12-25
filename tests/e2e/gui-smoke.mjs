@@ -105,10 +105,27 @@ async function run() {
   await waitFor("document.body.textContent.includes('Refreshing library file details')");
   assert.ok(
     await evaluate(
-      "document.querySelector('.libraryPane .treeRow') && document.querySelector('.syncButton').disabled",
+      "document.querySelector('.libraryPane .treeRow') && document.querySelector('[data-command=scan]').disabled",
     ),
   );
+  // Hold discovery open to catch clicks on visible but disabled recovery actions.
+  for (const button of [
+    ".statusBar button",
+    ".syncActions .reviewButton",
+    ".syncActions .syncButton",
+  ]) {
+    await click(button);
+    await waitFor("document.querySelector('.recoveryCleanupAll:disabled')");
+    assert.ok(await evaluate("!document.querySelector('.recoveryOperation button:enabled')"));
+    if (button !== ".syncActions .syncButton") {
+      await click(".recoveryPanel button", "Close");
+      await waitFor("!document.querySelector('dialog')");
+    }
+  }
   window.webContents.send("fixture:ready");
+  await waitFor("document.querySelector('.recoveryCleanupAll:enabled')");
+  await click(".recoveryPanel button", "Close");
+  await waitFor("!document.querySelector('dialog')");
   await waitFor("document.body.textContent.includes('Review the interrupted sync')");
   window.webContents.send("fixture:auto", "checking");
   await waitFor("document.querySelector('.syncButton')?.textContent === 'Checking…'");
@@ -245,6 +262,7 @@ async function run() {
   await visible(".recoveryCleanupAll");
   await evaluate("document.querySelector('dialog').requestClose()");
   await waitFor("!document.querySelector('.reviewOverlay')");
+  window.webContents.send("fixture:journal-error");
   await click(".syncActions .syncButton");
   await waitFor("document.body.textContent.includes('Test journal unavailable')");
   await click("button", "Try again");

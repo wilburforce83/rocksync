@@ -174,7 +174,10 @@ const job = {
 let pending = true;
 let reportBackup;
 let stopBackup;
-let attempts = 0;
+let unavailable = false;
+ipcRenderer.on("fixture:journal-error", () => {
+  unavailable = true;
+});
 const manyOperations = Array.from({ length: 1763 }, (_, index) => ({
   ...plan.operations[0],
   id: "add:" + index,
@@ -462,8 +465,10 @@ contextBridge.exposeInMainWorld("rocksync", {
     return () => ipcRenderer.removeListener("fixture:auto", listener);
   },
   getRecoveryDetails: async () => {
-    attempts++;
-    if (attempts === 3) throw new Error("Test journal unavailable");
+    if (unavailable) {
+      unavailable = false;
+      throw new Error("Test journal unavailable");
+    }
     return pending ? [{ job, files }] : [];
   },
   onRecoveryProgress: (callback) => {

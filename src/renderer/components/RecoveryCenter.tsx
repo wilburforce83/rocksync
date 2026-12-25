@@ -17,6 +17,7 @@ interface RecoveryCenterProps {
   ) => Promise<RecoveryRestoreSummary | undefined>;
   busy: boolean;
   loading: boolean;
+  refreshing?: boolean;
   statusMessage?: string;
   loadError?: string;
   onRetry: () => void;
@@ -33,6 +34,7 @@ export default function RecoveryCenter({
   onRestoreAll,
   busy,
   loading,
+  refreshing,
   statusMessage,
   loadError,
   onRetry,
@@ -131,7 +133,7 @@ export default function RecoveryCenter({
                       <span>
                         {completed} completed · {pending.length} records left to clear
                       </span>
-                      {job.deviceAvailable === false && pending.length > 0 && (
+                      {!refreshing && job.deviceAvailable === false && pending.length > 0 && (
                         <span>
                           Reconnect the device and reopen this window to restore or clean up.
                         </span>
@@ -141,7 +143,7 @@ export default function RecoveryCenter({
                       {backups.length > 1 && (
                         <button
                           type="button"
-                          disabled={busy || job.deviceAvailable === false}
+                          disabled={busy || refreshing || job.deviceAvailable === false}
                           onClick={() =>
                             void restoreJob(
                               job.jobId,
@@ -194,7 +196,7 @@ export default function RecoveryCenter({
                           <button
                             type="button"
                             onClick={() => onRestore(job.jobId, file.operationId)}
-                            disabled={busy || job.deviceAvailable === false}
+                            disabled={busy || refreshing || job.deviceAvailable === false}
                           >
                             Verify and restore
                           </button>
@@ -202,7 +204,7 @@ export default function RecoveryCenter({
                         <button
                           type="button"
                           onClick={() => onCleanup(job.jobId, file.operationId)}
-                          disabled={busy || job.deviceAvailable === false}
+                          disabled={busy || refreshing || job.deviceAvailable === false}
                         >
                           {file.needsReview ? "Keep file and clear" : "Clean up"}
                         </button>
@@ -220,8 +222,10 @@ export default function RecoveryCenter({
           ready && (
             <footer className="recoveryHint">
               <span className="recoveryStatus" role="status">
-                {statusMessage ||
-                  "Clean up clears sync records and temporary files. Music stays in place. Restore any backups you need first."}
+                {refreshing
+                  ? "Checking connected devices before restore or cleanup…"
+                  : statusMessage ||
+                    "Clean up clears sync records and temporary files. Music stays in place. Restore any backups you need first."}
               </span>
               <button type="button" onClick={() => setShowTechnical((current) => !current)}>
                 {showTechnical ? "Hide technical details" : "Show technical details"}
@@ -230,7 +234,7 @@ export default function RecoveryCenter({
                 type="button"
                 className="recoveryCleanupAll"
                 onClick={onCleanupAll}
-                disabled={busy}
+                disabled={busy || refreshing}
               >
                 {busy ? "Working…" : "Clean up all"}
               </button>

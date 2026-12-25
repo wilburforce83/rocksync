@@ -192,7 +192,18 @@ export default function App() {
     }
   }, []);
 
+  // Recovery listings are local. Recheck device availability if discovery
+  // finished while the journal was open.
+  const refreshingAtOpen = useRef(false);
+  useEffect(() => {
+    if (!snapshot.refreshing && recoveryOpen && refreshingAtOpen.current) {
+      refreshingAtOpen.current = false;
+      void refreshRecovery();
+    }
+  }, [recoveryOpen, snapshot.refreshing, refreshRecovery]);
+
   async function openRecovery() {
+    refreshingAtOpen.current = Boolean(snapshot.refreshing);
     setRecoveryOpen(true);
     setRecoveryLoading(true);
     setRecoveryMessage("");
@@ -1100,7 +1111,8 @@ export default function App() {
     [plan],
   );
   const deviceBusy = busy || Boolean(activePlanId) || automaticSyncing || loadingDevice;
-  const transferBusy = deviceBusy || autoChecking || Boolean(snapshot.refreshing);
+  const recoveryBusy = deviceBusy || autoChecking;
+  const transferBusy = recoveryBusy || Boolean(snapshot.refreshing);
 
   const profile = profileForSelectedVolume();
   const selection = useMemo(() => {
@@ -1130,7 +1142,7 @@ export default function App() {
           : !profile
             ? "Set up the device first"
             : "";
-  const actionDisabled = transferBusy || !!removals || (!needsRecovery && !!unavailable);
+  const actionDisabled = needsRecovery ? recoveryBusy : transferBusy || !!removals || !!unavailable;
   const editingDisabled =
     transferBusy || (!!selectedVolume && (!profile || selectedVolume.isReadOnly));
   const savedProfile = snapshot.deviceProfiles.find((item) => item.id === snapshot.activeProfileId);
@@ -1483,7 +1495,7 @@ export default function App() {
           {message}
         </span>
         {needsRecovery && !activePlanId && (
-          <button type="button" onClick={() => void openRecovery()} disabled={transferBusy}>
+          <button type="button" onClick={() => void openRecovery()} disabled={recoveryBusy}>
             Resolve sync issue ({snapshot.recoveryJobs.length})
           </button>
         )}
@@ -1878,6 +1890,7 @@ export default function App() {
           profiles={snapshot.deviceProfiles}
           onRestoreAll={restoreAllBackups}
           busy={busy}
+          refreshing={snapshot.refreshing}
           loading={recoveryLoading}
           loadError={recoveryError}
           onRetry={() => void openRecovery()}

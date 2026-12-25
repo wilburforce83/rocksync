@@ -140,6 +140,8 @@ it("opens from cache and limits automatic checks to inventory, including preflig
       scan: { fileCount: 0 },
     });
     await expect(invoke("plan:build", profile.id, volume.id)).rejects.toThrow(/refresh/);
+    expect(await invoke("recovery:list")).toEqual([]);
+    await expect(invoke("recovery:cleanup-all")).rejects.toThrow(/discovery/);
   } finally {
     release();
   }
