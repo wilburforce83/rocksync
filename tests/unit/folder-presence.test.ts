@@ -27,6 +27,10 @@ it("tracks actual files at every level independent of selection and updates only
   );
   const folders = new FolderPresence(library, device);
   expect(folders.status("Other")).toBeUndefined();
+  expect(folders.status("Artist/Café/a.mp3")).toBe("On device");
+  expect(folders.status("Artist/B/b.mp3")).toBe("Check file");
+  let fileUpdates = 0;
+  folders.subscribe("Artist/B/b.mp3", () => fileUpdates++);
   expect(
     folders.missingBytes(new Map(library.entries.map((e) => [e.relativePath, "checked"]))),
   ).toBe(30n);
@@ -41,6 +45,8 @@ it("tracks actual files at every level independent of selection and updates only
   folders.apply([{ relativePath: "Artist/B/b.mp3", bytes: 10n, sha256: "x", removed: false }]);
   expect(folders.status("Artist")).toBe("On device");
   expect(changed).toBe(1);
+  expect(fileUpdates).toBe(1);
+  expect(folders.status("Artist/B/b.mp3")).toBe("On device");
   folders.apply([{ relativePath: "Artist/B/b.mp3", bytes: 10n, removed: true }]);
   expect(folders.status("Artist")).toBe("Partially on device");
   expect(folders.snapshot().fileCount).toBe(3);
