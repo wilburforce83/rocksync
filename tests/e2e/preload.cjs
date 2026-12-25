@@ -158,6 +158,8 @@ const files = Array.from({ length: 88 }, (_, index) => ({
   relativePath: "Album/Test track " + index + ".flac",
   state: index === 87 ? "failed" : "committed",
   temporaryPath: "/synthetic/device/Music/.rocksync-tmp-" + index,
+  backupPath:
+    index < 3 ? "/synthetic/device/Music/.rocksync-recovery/interrupted/" + index : undefined,
   backupBytes: 0n,
   backupVerified: false,
   destinationState: "unavailable",
@@ -170,6 +172,8 @@ const job = {
   operations: files,
 };
 let pending = true;
+let reportBackup;
+let stopBackup;
 let attempts = 0;
 const manyOperations = Array.from({ length: 1763 }, (_, index) => ({
   ...plan.operations[0],
@@ -408,6 +412,33 @@ contextBridge.exposeInMainWorld("rocksync", {
     attempts++;
     if (attempts === 3) throw new Error("Test journal unavailable");
     return pending ? [{ job, files }] : [];
+  },
+  onRecoveryProgress: (callback) => {
+    reportBackup = callback;
+    return () => {
+      reportBackup = undefined;
+    };
+  },
+  restoreAllBackups: async (jobId, ids) => {
+    if (jobId !== job.jobId) throw new Error("Wrong recovery job");
+    if (ids.join(",") === "0,1,2") {
+      await new Promise((resolve) => {
+        stopBackup = resolve;
+        reportBackup({ jobId, current: 1, total: 3, relativePath: files[0].relativePath });
+      });
+      files[0].state = "restored";
+      return { restored: 1, skipped: [], stopped: "Restore stopped. You can continue later." };
+    }
+    if (ids.join(",") !== "1,2") throw new Error("Incorrect remaining backups");
+    files[1].state = "restored";
+    return {
+      restored: 1,
+      skipped: [{ operationId: "2", message: "Existing file differs. Both files were kept." }],
+    };
+  },
+  stopRestoring: async (jobId) => {
+    if (jobId !== job.jobId) throw new Error("Wrong recovery job");
+    stopBackup();
   },
   cleanupAllRecovery: async () => {
     pending = false;

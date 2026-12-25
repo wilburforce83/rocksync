@@ -109,6 +109,10 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
     blockReasons: [],
   });
   db.startSyncJob({ ...old, id: "empty" });
+  db.startSyncJob({ ...old, id: "backups" });
+  const recoveryRoot = path.join(device, ".rocksync-recovery", "backups");
+  await fs.mkdir(recoveryRoot, { recursive: true });
+  const backupIds = ["update:0.flac", "update:1.flac"];
   db.startSyncJob(old);
   for (let i = 0; i < 88; i++) {
     const relativePath = i + ".flac";
@@ -116,6 +120,19 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
     if (i < 87) {
       await fs.copyFile(path.join(library, relativePath), path.join(device, relativePath));
       const hash = await sha256File(path.join(library, relativePath));
+      if (i < backupIds.length) {
+        const backupPath = path.join(recoveryRoot, relativePath);
+        await fs.rename(path.join(device, relativePath), backupPath);
+        db.appendJournal({
+          jobId: "backups",
+          operationId: backupIds[i],
+          relativePath,
+          backupPath,
+          expectedSha256: hash,
+          state: "failed",
+          updatedAtMs: i,
+        });
+      }
       db.upsertManagedEntry({
         profileId: profile.id,
         relativePath,
@@ -158,10 +175,20 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await fs.writeFile(markerPath, "{}");
   expect((await inspect()).map((job) => job.files.length)).toContain(88);
   await expect(build()).rejects.toThrow(/interrupted/);
-  expect(await cleanup()).toMatchObject({ remainingJobs: 1, cleanedOperations: 0 });
+  const restoreBackups = () => invoke("recovery:restore-all", "backups", backupIds);
+  await expect(restoreBackups()).rejects.toThrow(/marker/);
+  expect(await cleanup()).toMatchObject({ remainingJobs: 2, cleanedOperations: 0 });
   expect(await fs.readFile(path.join(device, ".rocksync-tmp-87"), "utf8")).toBe("unfinished");
   await fs.writeFile(markerPath, marker);
-  expect(await cleanup()).toMatchObject({ remainingJobs: 0, cleanedOperations: 88 });
+  await expect(invoke("recovery:restore-all", "backups", [0])).rejects.toThrow(/Invalid/);
+  await expect(invoke("recovery:restore-all", "backups", ["unknown"])).rejects.toThrow(/changed/);
+  const restoring = restoreBackups();
+  await expect(cleanup()).rejects.toThrow(/Wait/);
+  expect(await restoring).toEqual({ restored: 2, skipped: [] });
+  expect(await fs.readFile(path.join(device, "1.flac"), "utf8")).toBe("fixture-1");
+  expect(await fs.readdir(recoveryRoot)).toHaveLength(2);
+  await expect(restoreBackups()).rejects.toThrow(/changed/);
+  expect(await cleanup()).toMatchObject({ remainingJobs: 0, cleanedOperations: 90 });
   expect(await inspect()).toEqual([]);
   const cancelled = build();
   await invoke("plan:cancel-build");
@@ -185,7 +212,7 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   expect(await fs.readFile(path.join(device, "87.flac"), "utf8")).toBe("fixture-87");
   expect(await build()).toMatchObject({ blocked: false, operations: [] });
   expect(await fs.readdir(library)).toHaveLength(88);
-  expect(await fs.readdir(device)).toHaveLength(89);
+  expect((await fs.readdir(device)).filter((name) => name.endsWith(".flac"))).toHaveLength(88);
   // Simulate clearing multiple managed copies while device-only music remains.
   const missing = ["0.flac", "24.flac", "87.flac"];
   for (const name of missing) await fs.unlink(path.join(device, name));

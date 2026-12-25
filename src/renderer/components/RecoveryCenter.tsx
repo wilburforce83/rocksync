@@ -1,9 +1,20 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { createProgressStore } from "./TransferProgress";
 import Modal from "./Modal";
-import type { RecoveryDetail } from "../../shared/types";
+import type {
+  DeviceProfile,
+  RecoveryDetail,
+  RecoveryProgress,
+  RecoveryRestoreSummary,
+} from "../../shared/types";
 
 interface RecoveryCenterProps {
   details: RecoveryDetail[];
+  profiles: DeviceProfile[];
+  onRestoreAll: (
+    jobId: string,
+    operationIds: string[],
+  ) => Promise<RecoveryRestoreSummary | undefined>;
   busy: boolean;
   loading: boolean;
   statusMessage?: string;
@@ -18,6 +29,8 @@ interface RecoveryCenterProps {
 
 export default function RecoveryCenter({
   details,
+  profiles,
+  onRestoreAll,
   busy,
   loading,
   statusMessage,
@@ -30,6 +43,37 @@ export default function RecoveryCenter({
   onExport,
 }: RecoveryCenterProps) {
   const [showTechnical, setShowTechnical] = useState(false);
+  const [restoring, setRestoring] = useState<{
+    jobId: string;
+    store: ReturnType<typeof createProgressStore<RecoveryProgress>>;
+  }>();
+  const [skipped, setSkipped] = useState(new Map<string, Map<string, string>>());
+  async function restoreJob(jobId: string, device: string, operationIds: string[]) {
+    if (
+      !window.confirm(
+        `Verify and restore ${operationIds.length.toLocaleString()} backups on “${device}”? This can bring back removed files. Existing files and backups stay in place.`,
+      )
+    )
+      return;
+    const store = createProgressStore<RecoveryProgress>();
+    const unsubscribe = window.rocksync.onRecoveryProgress((next) => {
+      if (next.jobId === jobId) store.update(next);
+    });
+    setRestoring({ jobId, store });
+    try {
+      const result = await onRestoreAll(jobId, operationIds);
+      if (result)
+        setSkipped((previous) =>
+          new Map(previous).set(
+            jobId,
+            new Map(result.skipped.map((error) => [error.operationId, error.message])),
+          ),
+        );
+    } finally {
+      unsubscribe();
+      setRestoring(undefined);
+    }
+  }
   const ready = !loading && !loadError && details.length > 0;
   return (
     <Modal titleId="recovery-title" onDismiss={busy ? undefined : onClose}>
@@ -64,6 +108,12 @@ export default function RecoveryCenter({
           ) : (
             details.map(({ job, files }) => {
               const pending = files.filter((file) => file.state !== "cleaned");
+              const device =
+                profiles.find((profile) => profile.id === job.profileId)?.label ??
+                "Registered device";
+              const backups = pending.filter(
+                (file) => file.backupPath && file.state !== "restored",
+              );
               const completed = pending.filter((file) => file.state === "committed").length;
               const visible = showTechnical
                 ? pending
@@ -75,17 +125,38 @@ export default function RecoveryCenter({
                 <section className="recoveryJob" key={job.jobId}>
                   <div className="recoveryJobHeader">
                     <div>
-                      <strong>{new Date(job.createdAtMs).toLocaleString()}</strong>
+                      <strong>
+                        {device} · {new Date(job.createdAtMs).toLocaleString()}
+                      </strong>
                       <span>
                         {completed} completed · {pending.length} records left to clear
                       </span>
                       {job.deviceAvailable === false && pending.length > 0 && (
-                        <span>Reconnect the registered device to clean up these files.</span>
+                        <span>
+                          Reconnect the device and reopen this window to restore or clean up.
+                        </span>
                       )}
                     </div>
-                    <button type="button" onClick={() => onExport(job.jobId)} disabled={busy}>
-                      Export technical log
-                    </button>
+                    <div className="recoveryActions">
+                      {backups.length > 1 && (
+                        <button
+                          type="button"
+                          disabled={busy || job.deviceAvailable === false}
+                          onClick={() =>
+                            void restoreJob(
+                              job.jobId,
+                              device,
+                              backups.map((file) => file.operationId),
+                            )
+                          }
+                        >
+                          Restore all backups ({backups.length.toLocaleString()})…
+                        </button>
+                      )}
+                      <button type="button" onClick={() => onExport(job.jobId)} disabled={busy}>
+                        Export technical log
+                      </button>
+                    </div>
                   </div>
                   {visible.length === 0 && (
                     <p className="recoverySummary">
@@ -105,6 +176,12 @@ export default function RecoveryCenter({
                                 ? "Skipped"
                                 : file.message || "Transfer interrupted"}
                         </span>
+                        {file.state !== "restored" &&
+                          skipped.get(job.jobId)?.has(file.operationId) && (
+                            <small className="blocked">
+                              {skipped.get(job.jobId)?.get(file.operationId)}
+                            </small>
+                          )}
                         {showTechnical && (
                           <small>
                             Journal state {file.state} ·{" "}
@@ -137,26 +214,77 @@ export default function RecoveryCenter({
             })
           )}
         </div>
-        {ready && (
-          <footer className="recoveryHint">
-            <span className="recoveryStatus" role="status">
-              {statusMessage ||
-                "Clean up clears sync records and temporary files. Music stays in place. Restore any backups you need first."}
-            </span>
-            <button type="button" onClick={() => setShowTechnical((current) => !current)}>
-              {showTechnical ? "Hide technical details" : "Show technical details"}
-            </button>
-            <button
-              type="button"
-              className="recoveryCleanupAll"
-              onClick={onCleanupAll}
-              disabled={busy}
-            >
-              {busy ? "Working…" : "Clean up all"}
-            </button>
-          </footer>
+        {ready && restoring ? (
+          <RestoreProgress {...restoring} status={statusMessage} />
+        ) : (
+          ready && (
+            <footer className="recoveryHint">
+              <span className="recoveryStatus" role="status">
+                {statusMessage ||
+                  "Clean up clears sync records and temporary files. Music stays in place. Restore any backups you need first."}
+              </span>
+              <button type="button" onClick={() => setShowTechnical((current) => !current)}>
+                {showTechnical ? "Hide technical details" : "Show technical details"}
+              </button>
+              <button
+                type="button"
+                className="recoveryCleanupAll"
+                onClick={onCleanupAll}
+                disabled={busy}
+              >
+                {busy ? "Working…" : "Clean up all"}
+              </button>
+            </footer>
+          )
         )}
       </section>
     </Modal>
+  );
+}
+
+// Progress should not rerender the entire journal on every file.
+function RestoreProgress({
+  jobId,
+  store,
+  status,
+}: {
+  jobId: string;
+  store: ReturnType<typeof createProgressStore<RecoveryProgress>>;
+  status?: string;
+}) {
+  const progress = useSyncExternalStore(store.subscribe, store.read);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState("");
+  async function stop() {
+    setStopping(true);
+    setError("");
+    try {
+      await window.rocksync.stopRestoring(jobId);
+    } catch {
+      setError("Could not stop the restore. Try again.");
+      setStopping(false);
+    }
+  }
+
+  if (status)
+    return (
+      <footer className="recoveryHint" role="status">
+        {status}
+      </footer>
+    );
+  return (
+    <footer className="recoveryHint">
+      <span className="recoveryStatus" role="status">
+        {error ||
+          (stopping
+            ? "Finishing the current file…"
+            : progress
+              ? `Checking backup ${progress.current} of ${progress.total} · ${progress.relativePath}`
+              : "Checking the device and recovery backups…")}
+      </span>
+      <button type="button" disabled={stopping} onClick={() => void stop()}>
+        Stop after this file
+      </button>
+    </footer>
   );
 }

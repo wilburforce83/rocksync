@@ -347,6 +347,19 @@ export interface AppSnapshot {
   recoveryJobs: RecoveryJob[];
 }
 
+export interface RecoveryRestoreSummary {
+  restored: number;
+  skipped: Array<{ operationId: string; message: string }>;
+  stopped?: string;
+}
+
+export interface RecoveryProgress {
+  jobId: string;
+  current: number;
+  total: number;
+  relativePath: string;
+}
+
 export interface RecoveryCleanupSummary {
   cleanedOperations: number;
   failedOperations: number;

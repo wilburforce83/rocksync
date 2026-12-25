@@ -4,8 +4,8 @@ import type { PlanPreview, SyncProgress } from "../../shared/types";
 
 // Subscribe only this strip to frequent updates. The library and device trees
 // only need to know when a transfer starts or stops.
-export function createProgressStore() {
-  let latest: SyncProgress | undefined;
+export function createProgressStore<T = SyncProgress>() {
+  let latest: T | undefined;
   const listeners = new Set<() => void>();
   return {
     read: () => latest,
@@ -15,7 +15,7 @@ export function createProgressStore() {
         listeners.delete(listener);
       };
     },
-    update: (next?: SyncProgress) => {
+    update: (next?: T) => {
       latest = next;
       for (const listener of listeners) listener();
     },
@@ -86,7 +86,7 @@ const phases: Record<SyncProgress["phase"], string> = {
 export default function TransferProgress({
   store,
 }: {
-  store: ReturnType<typeof createProgressStore>;
+  store: ReturnType<typeof createProgressStore<SyncProgress>>;
 }) {
   const progress = useSyncExternalStore(store.subscribe, store.read);
   const [waiting, setWaiting] = useState(false);

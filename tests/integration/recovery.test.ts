@@ -12,6 +12,7 @@ import {
   describeRecoveryJob,
   inspectRecoveryJob,
   restoreRecoveryOperation,
+  restoreRecoveryOperations,
 } from "../../src/sync/recovery";
 import type { RecoveryJob } from "../../src/shared/types";
 
@@ -413,4 +414,116 @@ it("clears an interrupted backup intent only if the verified original is still p
   await fs.writeFile(file, "original");
   await cleanupRecoveryOperation(context, "remove:one");
   expect(await fs.readFile(file, "utf8")).toBe("original");
+});
+
+async function backupBatch() {
+  const { deviceRoot, profile } = await fixture();
+  const recoveryRoot = path.join(deviceRoot, ".rocksync-recovery", "batch");
+  const current = job("batch", profile.id, "0", "0.mp3");
+  const journal = new MemoryJournal();
+  await fs.mkdir(recoveryRoot, { recursive: true });
+  const ids = ["0", "1", "2", "3", "4"];
+  for (const id of ids) {
+    const relativePath = id + ".mp3";
+    const backupPath = path.join(recoveryRoot, relativePath);
+    const contents = "original-" + id;
+    await fs.writeFile(backupPath, contents);
+    await journal.append({
+      jobId: current.jobId,
+      operationId: id,
+      relativePath,
+      backupPath,
+      state: "failed",
+      expectedSha256: createHash("sha256").update(contents).digest("hex"),
+      updatedAtMs: 1,
+    });
+  }
+  await journal.append({
+    jobId: current.jobId,
+    operationId: "no-backup",
+    relativePath: "5.mp3",
+    state: "failed",
+    updatedAtMs: 1,
+  });
+  current.operations = await journal.list(current.jobId);
+  return { context: { deviceRoot, recoveryRoot, job: current, journal, reserveBytes: 1n }, ids };
+}
+
+describe("restoring all backups for an interrupted job", () => {
+  it("verifies once per entry, skips corrupt or conflicting backups and preserves the originals", async () => {
+    const { context, ids } = await backupBatch();
+    const { deviceRoot, recoveryRoot, journal } = context;
+    await fs.writeFile(path.join(deviceRoot, "1.mp3"), "different");
+    await fs.writeFile(path.join(recoveryRoot, "2.mp3"), "invalid");
+    await fs.writeFile(path.join(deviceRoot, "3.mp3"), "original-3");
+    const list = vi.spyOn(journal, "list");
+    const progress = vi.fn();
+    const result = await restoreRecoveryOperations(context, ids, progress);
+    expect(list).toHaveBeenCalledOnce();
+    expect(result.restored).toBe(3);
+    expect(result.skipped.map((entry) => entry.operationId)).toEqual(["1", "2"]);
+    expect(progress).toHaveBeenLastCalledWith({
+      jobId: "batch",
+      current: 5,
+      total: 5,
+      relativePath: "4.mp3",
+    });
+    expect(await fs.readFile(path.join(deviceRoot, "1.mp3"), "utf8")).toBe("different");
+    await expect(fs.stat(path.join(deviceRoot, "2.mp3"))).rejects.toMatchObject({ code: "ENOENT" });
+    for (const id of ["0", "3", "4"]) {
+      expect(await fs.readFile(path.join(deviceRoot, id + ".mp3"), "utf8")).toBe("original-" + id);
+    }
+    expect(await fs.readdir(recoveryRoot)).toHaveLength(5);
+    expect((await journal.list("batch")).map((entry) => entry.state)).toEqual([
+      "restored",
+      "failed",
+      "failed",
+      "restored",
+      "restored",
+      "failed",
+    ]);
+    await expect(restoreRecoveryOperations(context, ids)).rejects.toThrow(/changed/);
+  });
+
+  it("rejects a partial, duplicated or forged batch before writing anything", async () => {
+    const { context, ids } = await backupBatch();
+    for (const invalid of [ids.slice(1), [...ids, ids[0]], ["no-backup", ...ids.slice(1)]])
+      await expect(restoreRecoveryOperations(context, invalid)).rejects.toThrow(/changed/);
+    await expect(fs.stat(path.join(context.deviceRoot, "0.mp3"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("stops between files, checks identity again on resume and stops at a changed mount", async () => {
+    const { context, ids } = await backupBatch();
+    const stop = new AbortController();
+    const paused = await restoreRecoveryOperations(context, ids, () => stop.abort(), stop.signal);
+    expect(paused).toMatchObject({ restored: 1, stopped: expect.stringMatching(/stopped/) });
+    let available = true;
+    const result = await restoreRecoveryOperations(
+      {
+        ...context,
+        assertCurrentDevice: async () => {
+          if (!available) throw new Error("Mount changed");
+        },
+      },
+      ids.slice(1),
+      (progress) => {
+        if (progress.current === 2) available = false;
+      },
+    );
+    expect(result).toEqual({ restored: 1, skipped: [], stopped: "Mount changed" });
+    await expect(fs.stat(path.join(context.deviceRoot, "2.mp3"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const lowSpace = await restoreRecoveryOperations(
+      { ...context, reserveBytes: 2n ** 62n },
+      ids.slice(2),
+    );
+    expect(lowSpace).toMatchObject({ restored: 0, stopped: expect.stringMatching(/space/) });
+    expect(await restoreRecoveryOperations(context, ids.slice(2))).toEqual({
+      restored: 3,
+      skipped: [],
+    });
+  });
 });

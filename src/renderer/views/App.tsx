@@ -92,7 +92,7 @@ export default function App() {
   const [reviewError, setReviewError] = useState("");
   const [reviewApproval, setReviewApproval] = useState<string>();
   const [reviewedOperationIds, setReviewedOperationIds] = useState<Set<string>>(new Set());
-  const [transfer] = useState(createProgressStore);
+  const [transfer] = useState(() => createProgressStore());
   const [manualPlanId, setManualPlanId] = useState<string>();
   const transferringId = useSyncExternalStore(transfer.subscribe, () => transfer.read()?.planId);
   const [autoPlanId, setAutoPlanId] = useState<string>();
@@ -178,16 +178,54 @@ export default function App() {
     await refreshRecovery();
   }
 
+  async function refreshRestoredDevice(jobId: string) {
+    const job = recoveryDetails.find((detail) => detail.job.jobId === jobId)?.job;
+    if (!job || !selectedVolume || profileForSelectedVolume()?.id !== job.profileId) return;
+    const request = deviceRequest.current;
+    setRecoveryMessage("Refreshing restored files…");
+    try {
+      const scan = await window.rocksync.scanDevice(job.profileId, selectedVolume.id);
+      if (deviceRequest.current === request) setDeviceScan(scan);
+    } catch {
+      if (deviceRequest.current === request) setDeviceScan(undefined);
+    }
+  }
+
   async function restoreRecovery(jobId: string, operationId: string) {
     setBusy(true);
     setRecoveryMessage("Restoring the verified file…");
     try {
       await window.rocksync.restoreRecovery(jobId, operationId);
+      await refreshRestoredDevice(jobId);
       const refreshed = await refreshRecovery();
       if (refreshed)
         setRecoveryMessage("File restored. Clean up the recovery data when you are ready.");
     } catch (error: unknown) {
       setRecoveryMessage(error instanceof Error ? error.message : "Recovery restore was blocked.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreAllBackups(jobId: string, operationIds: string[]) {
+    setBusy(true);
+    setRecoveryMessage("");
+    try {
+      const result = await window.rocksync.restoreAllBackups(jobId, operationIds);
+      if (result.restored) await refreshRestoredDevice(jobId);
+      await refreshRecovery();
+      const summary = `${countLabel(result.restored, "backup")} restored or already in place. `;
+      setRecoveryMessage(
+        summary +
+          (result.stopped ??
+            (result.skipped.length
+              ? `${result.skipped.length} skipped. Check the files listed before cleaning up.`
+              : "Backups kept. Use Clean up all when ready.")),
+      );
+      return result;
+    } catch (error: unknown) {
+      await refreshRecovery();
+      setRecoveryMessage(displayError(error, "Could not restore the backups."));
     } finally {
       setBusy(false);
     }
@@ -1663,6 +1701,8 @@ export default function App() {
       {recoveryOpen && (
         <RecoveryCenter
           details={recoveryDetails}
+          profiles={snapshot.deviceProfiles}
+          onRestoreAll={restoreAllBackups}
           busy={busy}
           loading={recoveryLoading}
           loadError={recoveryError}

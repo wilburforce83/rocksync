@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { RockSyncApi } from "../shared/ipc";
-import type { SelectionRule } from "../shared/types";
+import type { SelectionRule, RecoveryProgress } from "../shared/types";
 
 const api: RockSyncApi = {
   setAppearance: (theme) => ipcRenderer.invoke("window:appearance", theme),
@@ -63,6 +63,15 @@ const api: RockSyncApi = {
   getRecoveryDetails: () => ipcRenderer.invoke("recovery:list"),
   restoreRecovery: (jobId: string, operationId: string) =>
     ipcRenderer.invoke("recovery:restore", jobId, operationId),
+  restoreAllBackups: (jobId, operationIds) =>
+    ipcRenderer.invoke("recovery:restore-all", jobId, operationIds),
+  stopRestoring: (jobId) => ipcRenderer.invoke("recovery:stop", jobId),
+  onRecoveryProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: RecoveryProgress) =>
+      callback(progress);
+    ipcRenderer.on("recovery:progress", listener);
+    return () => ipcRenderer.removeListener("recovery:progress", listener);
+  },
   cleanupRecovery: (jobId: string, operationId: string) =>
     ipcRenderer.invoke("recovery:cleanup", jobId, operationId),
   cleanupAllRecovery: () => ipcRenderer.invoke("recovery:cleanup-all"),

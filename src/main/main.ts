@@ -35,6 +35,7 @@ import {
   cleanupRecoveryOperations,
   describeRecoveryJob,
   restoreRecoveryOperation,
+  restoreRecoveryOperations,
 } from "../sync/recovery";
 import { SyncSessions } from "../sync/sessions";
 import { SqliteJournal } from "../sync/journal";
@@ -261,9 +262,10 @@ function getRecoveryDetails(): RecoveryDetail[] {
 }
 
 let recovering = false;
+let restoring: { jobId: string; stop: AbortController } | undefined;
 
 async function runRecovery<T>(work: () => Promise<T>): Promise<T> {
-  if (recovering || sessions.busy)
+  if (recovering || sessions.busy || autoSyncRunning || manualPlanning)
     throw new Error("Wait for the current transfer or cleanup to finish.");
   recovering = true;
   try {
@@ -291,12 +293,14 @@ async function createRecoveryContext(jobId: string) {
   await assertNoLinkComponents(volume.mountPath, musicRoot, false);
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("Reconnect the device with its original, unique RockSync marker.");
+  const libraryRoot = database.getLibrary()?.rootPath;
+  if (libraryRoot) assertRootsDoNotOverlap(libraryRoot, musicRoot);
   const assertMount = await mounts.bind(volume, [musicRoot]);
   const job = stored;
   const context = {
     job,
     deviceRoot: musicRoot,
-    libraryRoot: database.getLibrary()?.rootPath,
+    libraryRoot,
     recoveryRoot: path.join(musicRoot, ".rocksync-recovery", jobId),
     reserveBytes: (await readCapacity(musicRoot)).reserveBytes,
     journal: new SqliteJournal(database),
@@ -1360,6 +1364,42 @@ handle("recovery:restore", async (event, jobId: unknown, operationId: unknown) =
   if (typeof jobId !== "string" || typeof operationId !== "string")
     throw new Error("Invalid recovery operation.");
   return runRecovery(() => withRecoveryContext(jobId, operationId, "restore"));
+});
+handle("recovery:restore-all", async (event, jobId: unknown, operationIds: unknown) => {
+  assertTrustedSender(event);
+  if (
+    typeof jobId !== "string" ||
+    !Array.isArray(operationIds) ||
+    operationIds.some((id) => typeof id !== "string")
+  )
+    throw new Error("Invalid backup selection.");
+  return runRecovery(async () => {
+    const stop = new AbortController();
+    restoring = { jobId, stop };
+    try {
+      const { context } = await createRecoveryContext(jobId);
+      let lastReport = 0;
+      return await restoreRecoveryOperations(
+        context,
+        operationIds,
+        (progress) => {
+          const now = Date.now();
+          if (now - lastReport >= 150 || progress.current === progress.total) {
+            sendToWindow("recovery:progress", progress);
+            lastReport = now;
+          }
+        },
+        AbortSignal.any([stop.signal, shutdown.signal]),
+      );
+    } finally {
+      restoring = undefined;
+    }
+  });
+});
+handle("recovery:stop", (event, jobId: unknown) => {
+  assertTrustedSender(event);
+  if (typeof jobId !== "string") throw new Error("Invalid recovery job.");
+  if (restoring?.jobId === jobId) restoring.stop.abort();
 });
 handle("recovery:cleanup", async (event, jobId: unknown, operationId: unknown) => {
   assertTrustedSender(event);

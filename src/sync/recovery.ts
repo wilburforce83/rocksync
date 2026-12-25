@@ -1,12 +1,19 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { describeVolume } from "./io";
 import { fileIdentity, copyVerifiedFileBetween } from "./copy";
 import type { JournalEntry, JournalStore } from "./journal";
 import { readCapacity } from "../filesystem/space";
 import { sha256File } from "../filesystem/scan";
 import { assertContained } from "../filesystem/path-guard";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
-import type { RecoveryDetail, RecoveryFileStatus, RecoveryJob } from "../shared/types";
+import type {
+  RecoveryDetail,
+  RecoveryFileStatus,
+  RecoveryJob,
+  RecoveryProgress,
+  RecoveryRestoreSummary,
+} from "../shared/types";
 
 export interface RecoveryContext {
   job: RecoveryJob;
@@ -168,40 +175,35 @@ async function assertRecoveryDevice(context: RecoveryContext): Promise<void> {
   await assertNoLinkComponents(context.deviceRoot, context.recoveryRoot, true);
 }
 
-async function getEntry(context: RecoveryContext, operationId: string): Promise<JournalEntry> {
-  const entry = (await context.journal.list(context.job.jobId)).find(
-    (item) => item.operationId === operationId,
-  );
-  if (!entry) throw new Error("The recovery operation no longer exists.");
-  return entry;
-}
+// Only expected conflicts are local to one file. A device, I/O or journal
+// failure stops the batch, leaving the untouched entries available for retry.
+class BackupConflict extends Error {}
 
-export async function restoreRecoveryOperation(
-  context: RecoveryContext,
-  operationId: string,
-): Promise<void> {
+async function restoreRecoveryEntry(context: RecoveryContext, entry: JournalEntry) {
   await assertRecoveryDevice(context);
-  const entry = await getEntry(context, operationId);
+  if (!entry.backupPath || entry.state === "cleaned" || entry.state === "restored")
+    throw new Error("This record has no pending backup to restore.");
   const backup = await backupInfo(entry, context.recoveryRoot);
   if (!backup.path || !backup.verified || !entry.expectedSha256)
-    throw new Error(
-      "The recovery backup is missing or failed verification; it cannot be restored.",
-    );
+    throw new BackupConflict("The recovery backup is missing or failed verification.");
   const destinationPath = resolveAuthorisedPath(context.deviceRoot, entry.relativePath);
   const state = await destinationState(entry, context.deviceRoot);
   if (state === "different")
-    throw new Error(
-      "The current destination differs from the verified backup; it was not overwritten.",
+    throw new BackupConflict(
+      "The current destination differs from the verified backup. Both files were kept.",
     );
   if (state === "missing") {
-    const currentCapacity = await readCapacity(context.deviceRoot);
-    if (
-      !currentCapacity.measured ||
-      currentCapacity.freeBytes < 2n * backup.bytes + context.reserveBytes
-    )
-      throw new Error(
-        "The device does not have enough verified free space to restore this backup.",
-      );
+    const { exclusive } = await describeVolume(context.deviceRoot);
+    async function checkSpace(copies: bigint) {
+      const capacity = await readCapacity(context.deviceRoot);
+      const unit = capacity.allocationUnitBytes || 1n;
+      const allocated = ((backup.bytes + unit - 1n) / unit) * unit;
+      if (!capacity.measured || capacity.freeBytes < copies * allocated + context.reserveBytes)
+        throw new Error(
+          "The device does not have enough verified free space to restore this backup.",
+        );
+    }
+    await checkSpace(exclusive ? 1n : 2n);
     const backupRelative = path
       .relative(context.recoveryRoot, backup.path)
       .split(path.sep)
@@ -212,6 +214,8 @@ export async function restoreRecoveryOperation(
       context.deviceRoot,
       entry.relativePath,
       {
+        method: exclusive ? "rename" : "staged",
+        beforeFallback: () => checkSpace(1n),
         expectedSourceSha256: entry.expectedSha256,
         beforeCommit: () => assertRecoveryDevice(context),
         assertCurrentDevice: () => assertRecoveryDevice(context),
@@ -220,11 +224,66 @@ export async function restoreRecoveryOperation(
   } else if (state !== "matches-backup") {
     throw new Error("The current destination cannot be safely compared with the recovery backup.");
   }
-  await context.journal.update(context.job.jobId, operationId, {
+  await assertRecoveryDevice(context);
+  await fs.lstat(destinationPath);
+  await context.journal.update(context.job.jobId, entry.operationId, {
     state: "restored",
     message: "Verified recovery backup restored after explicit approval.",
   });
-  await fs.lstat(destinationPath);
+}
+
+export async function restoreRecoveryOperation(context: RecoveryContext, operationId: string) {
+  const entry = (await context.journal.list(context.job.jobId)).find(
+    (item) => item.operationId === operationId,
+  );
+  if (!entry) throw new Error("The recovery operation no longer exists.");
+  await restoreRecoveryEntry(context, entry);
+}
+
+export async function restoreRecoveryOperations(
+  context: RecoveryContext,
+  operationIds: string[],
+  onProgress?: (progress: RecoveryProgress) => void,
+  signal?: AbortSignal,
+): Promise<RecoveryRestoreSummary> {
+  const jobId = context.job.jobId;
+  const entries = (await context.journal.list(jobId)).filter(
+    (entry) => entry.backupPath && entry.state !== "restored" && entry.state !== "cleaned",
+  );
+  const approved = new Set(operationIds);
+  if (
+    !entries.length ||
+    entries.length !== approved.size ||
+    operationIds.length !== approved.size ||
+    entries.some((entry) => !approved.has(entry.operationId) || entry.jobId !== jobId)
+  )
+    throw new Error("The backup list changed. Reopen the interrupted sync to review it.");
+
+  const result: RecoveryRestoreSummary = { restored: 0, skipped: [] };
+  for (const [index, entry] of entries.entries()) {
+    if (signal?.aborted) {
+      result.stopped = "Restore stopped. You can continue later.";
+      break;
+    }
+    onProgress?.({
+      jobId,
+      current: index + 1,
+      total: entries.length,
+      relativePath: entry.relativePath,
+    });
+    try {
+      await restoreRecoveryEntry(context, entry);
+      result.restored++;
+    } catch (error) {
+      if (error instanceof BackupConflict) {
+        result.skipped.push({ operationId: entry.operationId, message: error.message });
+      } else {
+        result.stopped = error instanceof Error ? error.message : "Could not restore this backup.";
+        break;
+      }
+    }
+  }
+  return result;
 }
 
 export async function cleanupRecoveryOperation(

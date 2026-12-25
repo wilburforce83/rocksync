@@ -13,6 +13,8 @@ import type {
   SyncPlan,
   RecoveryDetail,
   RecoveryCleanupSummary,
+  RecoveryRestoreSummary,
+  RecoveryProgress,
 } from "./types";
 
 export type WindowCommand =
@@ -59,6 +61,9 @@ export interface RockSyncApi {
   onAutomaticSyncStatus(callback: (status: AutomaticSyncStatus) => void): () => void;
   getRecoveryDetails(): Promise<RecoveryDetail[]>;
   restoreRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;
+  restoreAllBackups(jobId: string, operationIds: string[]): Promise<RecoveryRestoreSummary>;
+  stopRestoring(jobId: string): Promise<void>;
+  onRecoveryProgress(callback: (progress: RecoveryProgress) => void): () => void;
   cleanupRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;
   cleanupAllRecovery(): Promise<RecoveryCleanupSummary>;
   exportRecoveryLog(jobId: string): Promise<{ path: string; contents: string }>;

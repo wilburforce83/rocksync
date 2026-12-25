@@ -272,7 +272,7 @@ dd {
   align-items: center;
   gap: 8px;
 }
-.recoveryJobHeader > div,
+.recoveryJobHeader > div:first-child,
 .recoveryOperationMain {
   display: grid;
   gap: 2px;
@@ -280,7 +280,7 @@ dd {
 }
 .recoveryJobHeader span,
 .recoveryOperationMain span,
-.recoveryOperationMain small {
+.recoveryOperationMain small:not(.blocked) {
   color: var(--muted);
   font-size: 12px;
 }
@@ -360,6 +360,7 @@ progress[value]::-webkit-progress-value {
   .recoveryActions {
     flex-wrap: wrap;
   }
+  .recoveryJobHeader,
   .recoveryOperation {
     grid-template-columns: 1fr;
   }
