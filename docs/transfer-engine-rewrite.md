@@ -1,6 +1,34 @@
-# Transfer engine rewrite proposal
+# Transfer engine implementation and audit
 
-**Design for review.** The baseline is commit `75abe44`. The running application keeps its current transfer strategy. The [synchronisation contract](sync-contract.md) and [specification §5](product-specification.md#54-copycommitrecovery-sequence) remain in force. The proposed alternative in §4B needs a specific amendment before it can ship.
+## Current implementation
+
+The source includes the worker, exclusive publication and the manual FAT-family addition exception in [§5.4.1](product-specification.md#541-single-write-amendment). The original audit and qualification plan follow below. Treat the remaining hardware gates as open.
+
+- The worker holds a reusable 1 MiB buffer. The coordinator limits writes to one operation at a time, checks the device and roots, and records the method in the approved plan. On an unsupported exclusive move the copier checks free space again before falling back. Collisions and uncertain failures stop the operation.
+- Intent, creation, flush, publication and verification checkpoints preserve recovery evidence. The verified baseline and completion share one SQLite transaction. Recovery reads local records first and checks files serially when required. Ambiguous copies remain unmanaged and require individual review. Legacy temporary files without ownership evidence are preserved.
+- Automatic additions on FAT-family volumes lacking exclusive rename use the two-write fallback. Direct creation exposes the name while writing. Use **Stop after this file** to finish the current file. Cancelling or losing power can leave incomplete visible bytes.
+- Approved updates and removals move the verified original into rollback storage where possible. Other backends disable these actions. Retained backups still consume space. Do not count a removal as free space.
+- Completed managed copies retain file versions for reuse when identity and change time are reliable. The process cache is limited to 50,000 paths. Coarse timestamps, FAT-family filesystems and Windows take the conservative path. Repeat checks on these volumes can still involve substantial reads. Adoption and destructive operations recheck contents.
+- Stopping persists per player and suppresses automatic copying until explicitly resumed or re-enabled. A new plan compares the saved selection with the actual inventory. No prior approval carries over.
+
+## Local measurements
+
+On macOS arm64, three rotating runs on the host filesystem used a generated 32 MiB + 71 byte file. The reference flushed a single write. The copier variants included hashing and verification. All four outputs passed an independent byte comparison outside the timed interval.
+
+| Method | Median | Range |
+| --- | ---: | ---: |
+| Plain flushed copy | 10 ms | 9–15 ms |
+| Two-write fallback | 63 ms | 63–72 ms |
+| Verified stage with exclusive move | 38 ms | 35–39 ms |
+| Direct exclusive creation | 32 ms | 30–33 ms |
+
+The maximum observed event loop interval was 11 ms with a 10 ms sampling resolution. The benchmark excludes the SQLite journal, marker checks, USB and a cold-cache guarantee. It exercises the direct algorithm on a local filesystem. It does not qualify FAT hardware or predict a 50 GB sync. Reproduce with `ROCKSYNC_BENCH=1 npm test` after installing dependencies. The optional filesystem scan uses `ROCKSYNC_RUN_50K=1 npm test`. A separate 50,000-entry in-memory folder comparison took about 42 ms to build and 4 ms for 1,000 changes. Folder status issues no device reads.
+
+Physical FAT32 and exFAT, abrupt power loss, removable-media latency, driver-specific replacement behaviour and a full 50 GB comparison remain unverified. Use the [physical device procedure](physical-device-acceptance.md) before claiming support.
+
+## Original design and baseline
+
+The following decision and rollout checklist document the starting point and the intended validation gates. The current behaviour is summarised above.
 
 ## Decision
 

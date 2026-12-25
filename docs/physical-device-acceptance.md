@@ -37,3 +37,12 @@ Stop immediately and restore from backup if any protected file changes, the mast
 ## Current evidence status
 
 The procedure has not been run against a Sansa Clip Zip, Innioasis Y1, FAT32 media or exFAT media. Those combinations remain unverified and must not be advertised as supported.
+
+## Nested selection and multi-session acceptance
+
+Use generated fixtures on backed-up sacrificial storage for each model and filesystem. Record the OS, filesystem and transfer method. Keep a separate hash inventory of the originals.
+
+1. Build an artist with two albums, one containing two discs. Include a supported cover, duplicate track names in different folders and one extra player-only file. Select the artist, exclude one album and add back one song. Check both trees, partial checkboxes and the preview.
+2. Enable automatic copying, then stop a large transfer during a song. Wait for the stopped state and eject normally. Confirm completed files are playable, the next file is absent and there is no recovery prompt.
+3. Restart and reconnect. Confirm the stopped profile stays paused. Resume and compare the new plan with the independent inventory. Check the copied files are skipped and the remaining selection completes. Select the previously excluded items and confirm the album and artist badges turn green.
+4. Confirm the player-only file remains untouched until a separate import is selected and explicitly approved. Verify master and firmware sentinels. Record throughput, verification duration and remaining space. Review unexpected partial files before retrying an abrupt interruption.

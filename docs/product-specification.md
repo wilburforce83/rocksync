@@ -260,6 +260,12 @@ For each planned copy:
 
 No operation may continue if the device detaches or if another volume is mounted at the previous path. File handles, mounted-volume identity and marker must be checked repeatedly. No write operations on raw block devices.
 
+#### 5.4.1 Single-write amendment
+
+Where exclusive rename is supported, publish the verified stage without a second write. On local FAT-family storage lacking that capability, steps 3–6 also permit a manual outbound addition to a vacant authorised path to use the final file as its uncommitted copy. Journal intent first, open exclusively, record identity, stream and hash, flush, read back fully, verify the source, destination and device, then commit ownership and the journal together. A crash may leave an incomplete visible song. Preserve ambiguous files for review. This exception excludes automatic additions, imports, replacements, restores and backups.
+
+An intentional stop finishes the current operation and leaves the profile paused. Resumption uses a new plan. An interruption during an operation still requires recovery.
+
 ### 5.5 Protected paths and file policy
 
 The destination is a user-chosen music directory, not the volume root. For v1, refuse to use the volume root as a writable music root; support existing root-level libraries only by read-only discovery and explicit relocation outside the application. Prefer `Music/` for new setups. Protect any path component named `.rockbox` (case-insensitive for safety), even inside an incorrectly chosen hierarchy.

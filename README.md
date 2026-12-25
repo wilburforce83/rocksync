@@ -12,9 +12,17 @@ This repository has completed the core M0–M3 work and the M4a pre-alpha harden
 
 Hardware support is not claimed until the documented physical-device matrix has been run on backed-up sacrificial media.
 
+## Choosing music and stopping a large sync
+
+Expand an artist, album or disc in either pane to reach its songs. A folder checkbox selects the whole branch, including future files. Uncheck a subfolder or song to make an exception. Clicking the parent again replaces those exceptions. A mixed checkbox means some descendants are selected. The player remembers its own selection.
+
+The library shows **On device** in green for complete folders and **Partially on device** in red for incomplete ones. This compares the last complete scans by relative path, size and any available hashes, including supported companion files. It updates after committed copies. A badge describes the inventory. RockSync still checks contents before synchronising. On the right, shared items control the same selection. Device-only items can be marked for import and require a separate review.
+
+Use **Stop after this file** to finish the current item. Wait for the stopped message, then eject the player through your operating system. Reconnect, select the player and choose **Resume sync**. RockSync rebuilds the plan, checks what is already present and asks again about imports and destructive changes. **Cancel** interrupts the current copy and may require recovery. **Copy new selections automatically** is an opt-in setting for each player. A stopped player stays paused across restarts.
+
 ## Run locally
 
-Requires Node.js 24 or a compatible current LTS toolchain.
+Use Node.js 24, Python and a native C++ build toolchain for node-gyp. The test, start, package and make commands build the local Node-API adapter for the host platform.
 
 ```sh
 npm install
@@ -47,7 +55,7 @@ RockSync source is released under GNU GPL version 3 or later. See [LICENSE](LICE
 - [Implementation plan](docs/implementation-plan.md)
 - [Architecture](docs/architecture.md)
 - [Synchronisation contract](docs/sync-contract.md)
-- [Transfer engine audit and rewrite proposal](docs/transfer-engine-rewrite.md)
+- [Transfer engine, benchmarks and validation limits](docs/transfer-engine-rewrite.md)
 - [Testing and supported matrix](docs/testing.md)
 - [Implementation audit](docs/implementation-audit.md)
 - [Physical-device acceptance procedure](docs/physical-device-acceptance.md)

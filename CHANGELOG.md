@@ -4,7 +4,10 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
-- M4a pre-alpha hardening: native volume identity adapters, persistent scan caches and device profiles, Recovery centre restore/cleanup/log export, allocation-aware capacity breakdowns, safer inbound capacity checks, global automatic-sync pause and stale-plan protections.
+- Added persistent per-player stopping and resumption, a dark default and nested library and device selections with live folder completeness.
+- Added worker-based verified single-write transfers, exclusive publication, atomic ownership records and conservative recovery for interrupted files.
+
+- M4a pre-alpha hardening: native volume identity adapters, persistent scan caches and device profiles, Recovery centre restore/cleanup/log export, allocation-aware capacity breakdowns, safer inbound capacity checks, per-device automatic copying and stale-plan protections.
 - Added original RockSync transfer branding, editable SVG source, packaged icon formats, a real About dialog, review grouping, pane resizing and expanded GUI smoke/performance fixtures.
 - Added source-only release preparation and SHA-256 checksum tooling. Public executable releases remain disabled pending owner approval, dependency review and physical-device evidence.
 - Established the GPL-3.0-or-later project, safety documentation and Electron/React/TypeScript build.

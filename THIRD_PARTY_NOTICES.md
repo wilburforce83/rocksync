@@ -15,7 +15,8 @@ Runtime and development dependencies are installed from npm and are pinned in `p
 | Node.js `node:sqlite` (bundled by Electron) | Node.js/Electron runtime notices | Local SQLite persistence without a separate native addon |
 | Electron Squirrel Startup | Apache-2.0 | Windows installer lifecycle hook |
 | drivelist | Apache-2.0 | Mounted-volume enumeration |
-| node-addon-api | MIT | Headers for rebuilding drivelist during packaging |
+| node-addon-api | MIT | Node-API headers for drivelist and the RockSync exclusive move adapter |
+| node-gyp | MIT | Native build tooling |
 | bindings and file-uri-to-path | MIT | Loading the packaged native drive module |
 | Zod | MIT | Runtime validation |
 | Electron Fuses | MIT | Packaged runtime hardening |
