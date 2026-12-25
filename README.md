@@ -41,6 +41,14 @@ The library shows **On device** in green for complete folders and **Partially on
 
 Use **Stop after this file** to finish the current item. Wait for the stopped message, then eject the player through your operating system. Reconnect, select the player and choose **Resume sync**. RockSync rebuilds the plan, checks what is already present and asks again about imports and destructive changes. **Cancel** interrupts the current copy and may require recovery. **Copy new selections automatically** is an opt-in setting for each player. A stopped player stays paused across restarts.
 
+## Restoring missing music
+
+If you removed music from a registered player, choose **Review changes** and click **Restore all** under **Restore to device**. This selects the missing copies of your chosen library files, including files in collapsed folders. Expand an artist or album to make exceptions. Each type of change has separate selection controls. Check the other groups too, as new additions and any imports you marked may already be selected.
+
+Choose **Continue with selected** to check space and approve your choices, then **Synchronise selected** to start copying. You can use **Edit selection** before starting. Unavailable files stay excluded. In the device pane, **Device only** lets you mark or clear all device-only files for import review.
+
+If an interrupted sync has multiple backups, choose **Resolve sync issue** and **Restore all backups** for that particular sync. Confirm the player and file count. RockSync checks each backup and skips conflicting or unverifiable files. **Stop after this file** lets you finish later. Check any skipped files before using **Clean up all**, which can permanently discard backups.
+
 ## Run locally
 
 Use Node.js 24, Python and a native C++ build toolchain for node-gyp. The test, start, package and make commands build the local Node-API adapter for the host platform.

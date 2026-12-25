@@ -4,6 +4,9 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Added **Restore all** for missing device copies. Review changes by action, folder or file, adjust the selection before copying and mark device-only files for import in bulk.
+- Added **Restore all backups** for each interrupted sync with progress, stop and retry controls. Conflicts and unverifiable backups remain available for inspection.
+
 - Reworked the main window around native application menus, compact controls, resizable file browsers and persistent capacity and status lines. Added keyboard navigation, sortable columns, virtualised rows and device settings. The logo remains in About and the application icon.
 
 - Added persistent per-player stopping and resumption, a dark default and nested library and device selections with live folder completeness.
