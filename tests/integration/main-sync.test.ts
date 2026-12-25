@@ -225,6 +225,10 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await expect(invoke("plan:execute", restore.id)).rejects.toThrow(/approved/);
   const reviewed = await invoke<SyncPlan>("plan:review", restore.id, ids);
   expect(reviewed.operations.filter((op) => op.approved).map((op) => op.id)).toEqual(ids);
+  // A failed poll is inconclusive. Only a fresh successful observation
+  // may preserve this approved restore, unlike the empty list above.
+  list.mockRejectedValueOnce(new Error("Temporary discovery failure"));
+  expect(await invoke("device:list-volumes", true)).toEqual([volume]);
   for (const name of missing)
     await expect(fs.stat(path.join(device, name))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await invoke("plan:execute", restore.id)).toMatchObject({

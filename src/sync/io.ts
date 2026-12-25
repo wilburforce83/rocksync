@@ -9,6 +9,7 @@ export interface Capabilities {
 }
 type Digest = { bytes: bigint; sha256: string };
 type Task =
+  | { kind: "macMount"; root: string }
   | { kind: "describe"; root: string }
   | { kind: "move"; source: string; target: string }
   | { kind: "stream"; source: number; target?: number; cancel: Int32Array; track: boolean };
@@ -19,10 +20,13 @@ type Pending = {
   progress?: (bytes: bigint) => void;
 };
 
-let worker: Worker | undefined;
+// A long, synchronous stream on the copy worker must not starve volume checks.
+type Queue = { worker?: Worker; pending: Map<number, Pending> };
+const transfers: Queue = { pending: new Map() };
+const discovery: Queue = { pending: new Map() };
 let nextId = 0;
-const pending = new Map<number, Pending>();
-function startWorker() {
+function startWorker(queue: Queue) {
+  const { pending } = queue;
   const root = path.resolve(__dirname, "../..");
   const packaged = path.basename(root) === "app.asar";
   const dir = packaged ? path.dirname(root) : path.join(root, "native");
@@ -44,8 +48,8 @@ function startWorker() {
     failure = error instanceof Error ? error : new Error("Transfer worker failed.");
   });
   instance.on("exit", () => {
-    if (worker !== instance) return;
-    worker = undefined;
+    if (queue.worker !== instance) return;
+    queue.worker = undefined;
     for (const item of pending.values())
       item.fail(failure ?? new Error("Transfer worker stopped."));
     pending.clear();
@@ -55,7 +59,9 @@ function startWorker() {
 
 function request<T>(task: Task, progress?: (bytes: bigint) => void): Promise<T> {
   return new Promise((resolve, reject) => {
-    const instance = (worker ??= startWorker());
+    const queue = task.kind === "macMount" ? discovery : transfers;
+    const { pending } = queue;
+    const instance = (queue.worker ??= startWorker(queue));
     const id = ++nextId;
     instance.ref();
     pending.set(id, {
@@ -76,6 +82,9 @@ function request<T>(task: Task, progress?: (bytes: bigint) => void): Promise<T> 
   });
 }
 
+export function readMacMount(root: string) {
+  return request<{ uuid?: string; readOnly: boolean } | undefined>({ kind: "macMount", root });
+}
 export function describeVolume(root: string) {
   return request<Capabilities>({ kind: "describe", root });
 }

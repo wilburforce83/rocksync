@@ -79,6 +79,12 @@ async function exercise(window) {
     }
     const caps = await task({ kind: "describe", root: directory });
     assert.equal(typeof caps.exclusive, "boolean");
+    if (process.platform === "darwin") {
+      const boot = await task({ kind: "macMount", root: "/" });
+      assert.match(boot.uuid, /^[A-F0-9-]{36}$/);
+      assert.equal(typeof boot.readOnly, "boolean");
+      assert.equal(await task({ kind: "macMount", root: directory }), undefined);
+    }
     const source = path.join(directory, "stage"),
       target = path.join(directory, "target");
     fs.writeFileSync(source, "synthetic");

@@ -3,6 +3,8 @@
 #include <cerrno>
 #include <string>
 #ifdef __APPLE__
+#include <DiskArbitration/DiskArbitration.h>
+#include <cstdlib>
 #include <stdio.h>
 #include <sys/attr.h>
 #include <unistd.h>
@@ -18,6 +20,60 @@
 #endif
 
 namespace {
+#ifdef __APPLE__
+// Ask the kernel for the current mount table without waiting for filesystem
+// writes. Disk Arbitration already knows the volume UUID, even while a player
+// is flushing data. Never resolve an unmounted directory to its parent disk.
+Napi::Value macMount(const Napi::CallbackInfo& info) {
+  const auto root = info[0].As<Napi::String>().Utf8Value();
+  struct statfs* mounts = nullptr;
+  const int count = getmntinfo_r_np(&mounts, MNT_NOWAIT);
+  if (count <= 0) {
+    Napi::Error::New(info.Env(), "Could not read the mount table.").ThrowAsJavaScriptException();
+    return info.Env().Undefined();
+  }
+  std::string device;
+  bool readOnly = false;
+  for (int i = 0; i < count; ++i) {
+    if (root == mounts[i].f_mntonname) {
+      device = mounts[i].f_mntfromname;
+      readOnly = (mounts[i].f_flags & MNT_RDONLY) != 0;
+      break;
+    }
+  }
+  free(mounts);
+  if (device.empty()) return info.Env().Undefined();
+
+  auto result = Napi::Object::New(info.Env());
+  result.Set("readOnly", readOnly);
+  auto session = DASessionCreate(nullptr);
+  if (!session) return result;
+  auto disk = DADiskCreateFromBSDName(nullptr, session, device.c_str());
+  auto description = disk ? DADiskCopyDescription(disk) : nullptr;
+  if (description) {
+    auto path = static_cast<CFURLRef>(
+        CFDictionaryGetValue(description, kDADiskDescriptionVolumePathKey));
+    auto uuid = static_cast<CFUUIDRef>(
+        CFDictionaryGetValue(description, kDADiskDescriptionVolumeUUIDKey));
+    UInt8 mountedAt[MAXPATHLEN] = {};
+    if (path && CFGetTypeID(path) == CFURLGetTypeID() &&
+        CFURLGetFileSystemRepresentation(path, true, mountedAt, sizeof(mountedAt)) &&
+        root == reinterpret_cast<const char*>(mountedAt) &&
+        uuid && CFGetTypeID(uuid) == CFUUIDGetTypeID()) {
+      auto value = CFUUIDCreateString(nullptr, uuid);
+      char buffer[37] = {};
+      if (value && CFStringGetCString(value, buffer, sizeof(buffer), kCFStringEncodingASCII))
+        result.Set("uuid", buffer);
+      if (value) CFRelease(value);
+    }
+    CFRelease(description);
+  }
+  if (disk) CFRelease(disk);
+  CFRelease(session);
+  return result;
+}
+#endif
+
 Napi::Value describe(const Napi::CallbackInfo& info) {
   auto result = Napi::Object::New(info.Env());
   bool exclusive = false, fat = false, exfat = false;
@@ -99,6 +155,9 @@ Napi::Value move(const Napi::CallbackInfo& info) {
 }
 
 Napi::Object init(Napi::Env env, Napi::Object exports) {
+#ifdef __APPLE__
+  exports.Set("macMount", Napi::Function::New(env, macMount));
+#endif
   exports.Set("describe", Napi::Function::New(env, describe));
   exports.Set("move", Napi::Function::New(env, move));
   return exports;

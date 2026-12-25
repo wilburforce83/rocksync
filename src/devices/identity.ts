@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { readMacMount } from "../sync/io";
 
 const execFileAsync = promisify(execFile);
 
@@ -7,6 +8,8 @@ export interface VolumeIdentity {
   value?: string;
   source: "os-volume-uuid" | "reported-device-id" | "unavailable";
   confidence: "high" | "medium" | "low";
+  readOnly?: boolean;
+  absent?: boolean;
 }
 
 function clean(value: string): string | undefined {
@@ -14,17 +17,22 @@ function clean(value: string): string | undefined {
   return result && result !== "-" ? result : undefined;
 }
 
-function parseFirstUuid(output: string): string | undefined {
-  const match = output.match(/^\s*volume uuid\s*:\s*([a-f0-9-]+)\s*$/im);
-  return clean(match?.[1] ?? "");
+function macUuid(value?: string): string | undefined {
+  if (!value || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)) return;
+  if (value === "00000000-0000-0000-0000-000000000000") return;
+  return value.toUpperCase();
 }
 
-async function macVolumeUuid(mountPath: string): Promise<string | undefined> {
+// Some filesystems omit the UUID from Disk Arbitration. Only use diskutil
+// for an exact kernel mount, and check the mount again in its response.
+async function fallbackMacUuid(mountPath: string): Promise<string | undefined> {
   const result = await execFileAsync("/usr/sbin/diskutil", ["info", mountPath], {
     timeout: 2500,
     maxBuffer: 128 * 1024,
   });
-  return parseFirstUuid(result.stdout);
+  const mountedAt = result.stdout.match(/^\s*Mount Point\s*:[ \t]*(.+)$/im)?.[1];
+  if (mountedAt !== mountPath) return;
+  return macUuid(result.stdout.match(/^\s*Volume UUID\s*:\s*([a-f0-9-]+)\s*$/im)?.[1]);
 }
 
 async function linuxVolumeUuid(mountPath: string): Promise<string | undefined> {
@@ -62,16 +70,20 @@ export async function identifyMountedVolume(
   mountPath: string,
   reportedDeviceId?: string | null,
 ): Promise<VolumeIdentity> {
+  let readOnly: boolean | undefined;
+  let absent = false;
   try {
-    const uuid =
-      process.platform === "darwin"
-        ? await macVolumeUuid(mountPath)
-        : process.platform === "win32"
-          ? await windowsVolumeUuid(mountPath)
-          : process.platform === "linux"
-            ? await linuxVolumeUuid(mountPath)
-            : undefined;
-    if (uuid) return { value: `uuid:${uuid}`, source: "os-volume-uuid", confidence: "high" };
+    let uuid: string | undefined;
+    if (process.platform === "darwin") {
+      const mount = await readMacMount(mountPath);
+      if (mount) {
+        readOnly = mount.readOnly;
+        uuid = macUuid(mount.uuid) ?? (await fallbackMacUuid(mountPath));
+      } else absent = true;
+    } else if (process.platform === "win32") uuid = await windowsVolumeUuid(mountPath);
+    else if (process.platform === "linux") uuid = await linuxVolumeUuid(mountPath);
+    if (uuid)
+      return { value: `uuid:${uuid}`, source: "os-volume-uuid", confidence: "high", readOnly };
   } catch {
     // Fall through to the reported device identifier. A mount path is never an identity.
   }
@@ -80,7 +92,9 @@ export async function identifyMountedVolume(
       value: `reported:${reportedDeviceId.trim()}`,
       source: "reported-device-id",
       confidence: "medium",
+      readOnly,
+      absent,
     };
   }
-  return { source: "unavailable", confidence: "low" };
+  return { source: "unavailable", confidence: "low", readOnly, absent };
 }

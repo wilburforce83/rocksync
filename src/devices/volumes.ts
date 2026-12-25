@@ -41,9 +41,11 @@ export async function confirmVolumes(
   for (const volume of discovered) {
     if (volume.identityConfidence !== "high" && strong.has(mountKey(volume.mountPath))) {
       const verified = await lookup(volume.mountPath);
+      if (verified.absent) continue;
       if (verified.confidence === "high" && verified.value) {
         result.push({
           ...volume,
+          isReadOnly: volume.isReadOnly || verified.readOnly === true,
           id: verified.value + ":" + volume.mountPath,
           volumeIdentity: verified.value,
           identitySource: verified.source,
@@ -65,6 +67,9 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
     for (const mountpoint of drive.mountpoints) {
       const mountPath = path.resolve(mountpoint.path);
       const identity = await identifyMountedVolume(mountPath, drive.devicePath ?? drive.device);
+      // The mount may have disappeared since drivelist took its snapshot.
+      // Never inspect the underlying directory or retry away a known removal.
+      if (identity.absent) continue;
       let rockboxIndicator: MountedVolume["rockboxIndicator"] = "not-found";
       try {
         const marker = await fs.lstat(path.join(mountPath, ".rockbox"));
@@ -88,7 +93,7 @@ export async function listMountedVolumes(): Promise<MountedVolume[]> {
         mountPath,
         isRemovable: drive.isRemovable,
         isSystem: drive.isSystem,
-        isReadOnly: drive.isReadOnly,
+        isReadOnly: drive.isReadOnly || identity.readOnly === true,
         isUSB,
         usbDiskName: isUSB ? path.basename(drive.device) : undefined,
         totalBytes: capacity?.capacityBytes,

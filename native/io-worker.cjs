@@ -37,6 +37,9 @@ parentPort.on("message", (task) => {
   try {
     let value;
     switch (task.kind) {
+      case "macMount":
+        value = adapter.macMount(task.root);
+        break;
       case "stream":
         value = stream(task);
         break;

@@ -65,7 +65,7 @@ let currentScan: ScanResult | undefined;
 let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
 const sessions = new SyncSessions();
-const mounts = new Mounts();
+const mounts = new Mounts(() => discovery);
 const planEvidence = new Map<string, { paths: Set<string>; assertMount: () => Promise<void> }>();
 const fileHashCache = new Map<string, { version: string; sha256: string }>();
 let autoSyncRunning = false;
@@ -142,11 +142,16 @@ function reportPlanProgress(
 }
 
 async function listVolumesSafely(): Promise<MountedVolume[] | undefined> {
-  try {
-    return await listMountedVolumes();
-  } catch {
-    return undefined;
+  // Retry a failed enumeration once. A successful empty list is an observed
+  // removal and must never be retried away, even on an immediate reconnect.
+  for (let attempt = 0; attempt < 2 && !isShuttingDown; attempt++) {
+    try {
+      return await listMountedVolumes();
+    } catch {
+      // No trustworthy observation. Mount checks wait for discovery to finish.
+    }
   }
+  return undefined;
 }
 
 function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]> {
@@ -155,10 +160,10 @@ function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]>
   discovery = track(
     listVolumesSafely().then(async (discovered) => {
       if (isShuttingDown) return currentVolumes;
-      const next = await confirmVolumes(currentVolumes, discovered ?? []);
+      const next = discovered && (await confirmVolumes(currentVolumes, discovered));
       if (isShuttingDown) return currentVolumes;
       mounts.observe(next);
-      currentVolumes = next;
+      currentVolumes = next ?? [];
       // Free space changes during every copy. Only a mount/identity change should
       // start another automatic comparison. Scan and selection changes trigger their own.
       const signature = JSON.stringify(
@@ -295,7 +300,7 @@ async function createRecoveryContext(jobId: string) {
     throw new Error("Reconnect the device with its original, unique RockSync marker.");
   const libraryRoot = database.getLibrary()?.rootPath;
   if (libraryRoot) assertRootsDoNotOverlap(libraryRoot, musicRoot);
-  const assertMount = await mounts.bind(volume, [musicRoot]);
+  const assertMount = await mounts.bind(volume, musicRoot);
   const job = stored;
   const context = {
     job,
@@ -316,7 +321,9 @@ async function createRecoveryContext(jobId: string) {
         current.length !== 1 ||
         path.resolve(current[0].mountPath) !== path.resolve(volume.mountPath)
       )
-        throw new Error("The registered device was disconnected or remounted; recovery stopped.");
+        throw new Error(
+          "Recovery stopped because RockSync could not verify a unique writable device.",
+        );
       await assertNoLinkComponents(volume.mountPath, musicRoot, false);
       if ((await readDeviceMarker(musicRoot))?.markerId !== profile.markerId)
         throw new Error("The recovery device marker does not match the registered profile.");
@@ -554,7 +561,7 @@ async function buildPlanForDevice(
     throw new Error("The mounted device marker is missing or does not match this profile.");
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; writes are disabled.");
-  const assertMount = await mounts.bind(volume, [musicRoot, library.rootPath]);
+  const assertMount = await mounts.bind(volume, musicRoot, library.rootPath);
   const startedScan = currentScan;
   reportPlanProgress("scanning-device", 0, 1);
   const deviceScan = await scanDirectory(musicRoot, { rootKind: "device", signal });
@@ -746,6 +753,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   let startedJob = false;
 
   try {
+    await evidence.assertMount();
     const matchingVolumes = currentVolumes.filter(
       (item) =>
         item.volumeIdentity === profile.volumeId &&
@@ -753,7 +761,9 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
         !item.isReadOnly,
     );
     if (matchingVolumes.length !== 1)
-      throw new Error("The registered device is disconnected or ambiguous.");
+      throw new Error(
+        "RockSync could not verify a unique writable device. Refresh devices and try again.",
+      );
     const musicRoot = path.resolve(
       matchingVolumes[0].mountPath,
       ...profile.authorisedMusicPath.split("/"),
@@ -802,7 +812,9 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
             currentMatches.length !== 1 ||
             path.resolve(currentMatches[0].mountPath) !== path.resolve(matchingVolumes[0].mountPath)
           )
-            throw new Error("The registered device was disconnected or remounted; sync stopped.");
+            throw new Error(
+              "Sync stopped because RockSync could not verify a unique writable device.",
+            );
           await assertNoLinkComponents(currentMatches[0].mountPath, musicRoot, false);
         },
         onTransfer: (progress) => sendToWindow("sync:progress", progress),
@@ -1159,6 +1171,7 @@ handle("device:register", async (event, input: unknown) => {
   const library = database.getLibrary();
   const selectedMusicRoot = path.resolve(volume.mountPath, ...relative.split("/"));
   if (library) assertRootsDoNotOverlap(library.rootPath, selectedMusicRoot);
+  await mounts.bind(volume, selectedMusicRoot);
   const profile = await registerDevice({
     volumeRoot: volume.mountPath,
     musicRelativePath: value.musicRelativePath,

@@ -427,9 +427,17 @@ export default function App() {
       setDeviceScan(undefined);
       setReviewOpen(false);
       setSyncSummaryOpen(false);
-      setMessage("Device disconnected or hidden.", "warning");
+      const samePath = snapshot.volumes.find((item) => item.mountPath === selectedVolume.mountPath);
+      setMessage(
+        samePath?.isReadOnly
+          ? "The selected device is read-only."
+          : samePath && samePath.identityConfidence !== "high"
+            ? "Could not verify the device ID. Refresh devices to try again."
+            : "The selected device is unavailable or hidden. Check the device list.",
+        "warning",
+      );
     }
-  }, [selectedVolume, visibleVolumes]);
+  }, [selectedVolume, visibleVolumes, snapshot.volumes]);
 
   async function refreshVolumes(refresh = true) {
     try {
