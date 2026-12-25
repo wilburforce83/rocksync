@@ -113,7 +113,15 @@ export default function TransferProgress({
   return (
     <section className="transferStrip" aria-label="Sync progress">
       <div className="transferLine">
-        <strong>{finished ? "Finishing sync" : phases[phase]}</strong>
+        <strong>
+          {progress.removing
+            ? phase === "committed"
+              ? "Removed"
+              : "Verifying before removal"
+            : finished
+              ? "Finishing sync"
+              : phases[phase]}
+        </strong>
         <span className="transferPath" title={relativePath}>
           {relativePath}
         </span>

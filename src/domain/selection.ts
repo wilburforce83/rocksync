@@ -122,8 +122,22 @@ export function selectSubtree(
   );
 }
 
+export function selectFiles(
+  paths: string[],
+  rules: SelectionRule[],
+  state: SelectionRule["state"],
+) {
+  const files = new Set(paths);
+  const next = rules.filter((rule) => rule.scope !== "file" || !files.has(rule.relativePath));
+  for (const relativePath of files) next.push({ relativePath, state, scope: "file" });
+  return next;
+}
+
 export function selectionStates(entries: ScanEntry[], rules: SelectionRule[]) {
-  const selected = selectionLookup(rules);
+  return summariseSelection(entries, selectionLookup(rules));
+}
+
+export function summariseSelection(entries: ScanEntry[], selected: (path: string) => boolean) {
   const results = new Map<string, TriState>();
   for (const entry of entries) {
     if (entry.kind !== "file") continue;

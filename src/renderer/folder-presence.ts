@@ -12,6 +12,8 @@ export class FolderPresence {
   private readonly present = new Map<string, FileEvidence | null>();
   private readonly folders = new Map<string, { total: number; matches: number; exists: boolean }>();
   private readonly listeners = new Map<string, Set<() => void>>();
+  // Invalidates filtered views on the next batched inventory render.
+  revision = 0;
   private readonly changes = new Map<string, DeviceChange>();
 
   constructor(
@@ -30,10 +32,9 @@ export class FolderPresence {
     }
     for (const entry of device.entries) {
       const path = key(entry.relativePath);
-      if (entry.kind === "directory") {
-        const folder = this.folders.get(path);
-        if (folder) folder.exists = true;
-      } else if (this.wanted.has(path)) {
+      // An empty directory left behind after removal contains no music.
+      if (entry.kind === "directory") continue;
+      if (this.wanted.has(path)) {
         this.present.set(path, this.present.has(path) ? null : entry);
       }
       parents(path, (parent) => {
@@ -90,6 +91,7 @@ export class FolderPresence {
   }
 
   apply(batch: DeviceChange[]) {
+    this.revision++;
     const changed = new Set<string>();
     for (const item of batch) {
       const path = key(item.relativePath);
@@ -120,7 +122,7 @@ export class FolderPresence {
     for (const parent of changed) this.listeners.get(parent)?.forEach((listener) => listener());
   }
 
-  // Refresh the right pane once at a session boundary without touching the player.
+  // Publish committed changes to the right pane without touching the player.
   snapshot(): ScanResult {
     if (!this.changes.size) return this.device;
     const entries = this.device.entries.filter(
@@ -132,6 +134,7 @@ export class FolderPresence {
           kind: "file",
           status: "complete",
           relativePath: item.relativePath,
+          managed: true,
           bytes: item.bytes,
           sha256: item.sha256,
           modifiedAtMs: 0,

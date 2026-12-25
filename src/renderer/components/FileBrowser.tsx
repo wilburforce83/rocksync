@@ -7,9 +7,18 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
-import type { TriState } from "../../domain/selection";
+import { isSameOrDescendant, summariseSelection, type TriState } from "../../domain/selection";
 import type { ScanEntry, SelectionRule } from "../../shared/types";
-import { indexTree, visibleRows, type FileNode, type Filter, type Sort } from "../file-tree";
+import {
+  folderPaths,
+  presenceFiles,
+  matchingFiles,
+  indexTree,
+  visibleRows,
+  type FileNode,
+  type Filter,
+  type Sort,
+} from "../file-tree";
 import type { FolderPresence } from "../folder-presence";
 import { formatTransferSize } from "./TransferProgress";
 import Icon from "./Icon";
@@ -22,12 +31,18 @@ interface BrowserProps {
   presence?: FolderPresence;
   states: Map<string, TriState>;
   imports?: Map<string, TriState>;
+  removal?: {
+    selected?: Set<string>;
+    change: (paths?: Set<string>) => void;
+    review: (paths: string[]) => void;
+  };
   onToggle: (
     path: string,
     state: SelectionRule["state"],
     scope: SelectionRule["scope"],
     incoming: boolean,
   ) => void;
+  onSelectMatches?: (paths: string[], state: SelectionRule["state"]) => void;
   onSelectAll?: () => void;
   onClear?: () => void;
 }
@@ -106,7 +121,7 @@ function Status({
         label = "Mixed contents";
         break;
       default:
-        label = "Uncompared";
+        label = node.folder && !node.children.length ? "No music" : "Uncompared";
     }
   }
   return (
@@ -133,14 +148,40 @@ export default function FileBrowser({
   disabled,
   states,
   imports,
+  removal,
   presence,
   onToggle,
+  onSelectMatches,
   onSelectAll,
   onClear,
 }: BrowserProps) {
   const [sort, setSort] = useState<Sort>({ by: "name", descending: false });
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [view, setFilter] = useState<Filter>("all");
+  const removing = removal?.selected !== undefined;
+  const filter =
+    removing || (!presence && ["pending", "missing", "present"].includes(view)) ? "all" : view;
+  const supportsRemoval = !!removal;
+  const eligible = useMemo(
+    () =>
+      supportsRemoval && libraryFiles
+        ? entries.filter(
+            (entry) =>
+              entry.kind === "file" && entry.managed && libraryFiles.has(entry.relativePath),
+          )
+        : [],
+    [entries, libraryFiles, supportsRemoval],
+  );
+  const removalMatches = useMemo(() => matchingFiles(eligible, search), [eligible, search]);
+  const marked = removal?.selected;
+  const chosen = useMemo(
+    () => (marked ? eligible.filter((file) => marked.has(file.relativePath)) : []),
+    [eligible, marked],
+  );
+  const removalStates = useMemo(
+    () => (marked ? summariseSelection(removalMatches, (path) => marked.has(path)) : undefined),
+    [removalMatches, marked],
+  );
   const [expanded, setExpanded] = useState(new Set<string>());
   const [folded, setFolded] = useState(new Set<string>());
   const [active, setActive] = useState("");
@@ -148,10 +189,16 @@ export default function FileBrowser({
   const [page, setPage] = useState(24);
   const tree = useRef<HTMLDivElement>(null);
   const id = useId();
-  const roots = useMemo(
-    () => indexTree(entries, sort, libraryFiles),
-    [entries, sort, libraryFiles],
+  const files = useMemo(() => {
+    const filtered = presenceFiles(entries, states, filter, presence);
+    return filtered === entries ? entries : matchingFiles(filtered, search);
+  }, [entries, states, filter, presence, presence?.revision, search]);
+  const filtered = files !== entries;
+  const displayedStates = useMemo(
+    () => (filtered ? summariseSelection(files, (path) => states.get(path) === "checked") : states),
+    [filtered, files, states],
   );
+  const roots = useMemo(() => indexTree(files, sort, libraryFiles), [files, sort, libraryFiles]);
   const rows = useMemo(
     () => visibleRows(roots, states, filter, search, expanded, folded),
     [roots, states, filter, search, expanded, folded],
@@ -182,17 +229,47 @@ export default function FileBrowser({
     setActive("");
   }, [filter, search, sort]);
 
+  const collapse = rows.some((row) => row.expanded === true);
+  function discloseAll() {
+    const paths = folderPaths(roots);
+    if (search.trim()) setFolded(collapse ? paths : new Set());
+    else setExpanded(collapse ? new Set() : paths);
+    tree.current!.scrollTop = 0;
+    setStart(0);
+    setActive("");
+  }
+  function markNode(node: FileNode) {
+    if (!removal || disabled) return;
+    const next = new Set(marked);
+    const clear = removalStates?.get(node.path) === "checked";
+    for (const entry of removalMatches) {
+      if (!isSameOrDescendant(entry.relativePath, node.path)) continue;
+      if (clear) next.delete(entry.relativePath);
+      else next.add(entry.relativePath);
+    }
+    if (marked || next.size) removal.change(next);
+  }
   function forImport(node: FileNode) {
     return node.comparison === "incoming" || (node.comparison === "mixed" && filter === "incoming");
   }
   function stateFor(node: FileNode) {
+    if (device && node.folder && !node.children.length) return undefined;
+    if (removalStates) return removalStates.get(node.path);
     if (forImport(node)) return imports?.get(node.path);
     if (node.comparison === "mixed" && filter === "all") return undefined;
-    return states.get(node.path);
+    return displayedStates.get(node.path);
   }
   function toggle(node: FileNode) {
     const state = stateFor(node);
     if (!state || disabled) return;
+    if (removing) return markNode(node);
+    if (filtered && node.folder)
+      return onSelectMatches?.(
+        files
+          .filter((file) => isSameOrDescendant(file.relativePath, node.path))
+          .map((file) => file.relativePath),
+        state === "checked" ? "exclude" : "include",
+      );
     onToggle(
       node.path,
       state === "checked" ? "exclude" : "include",
@@ -223,6 +300,15 @@ export default function FileBrowser({
     if (event.altKey || event.metaKey || event.ctrlKey || !rows.length) return;
     const { node, expanded: open, parent } = rows[cursor];
     switch (event.key) {
+      case "Escape":
+        if (!removing || disabled) return;
+        removal?.change();
+        break;
+      case "Delete":
+      case "Backspace":
+        if (!device || disabled || filter === "incoming") return;
+        markNode(node);
+        break;
       case "Home":
         navigate(0);
         break;
@@ -284,7 +370,7 @@ export default function FileBrowser({
     const label =
       (state === "checked" ? "Deselect " : "Select ") +
       node.path +
-      (device ? (incoming ? " for import" : " for sync") : "");
+      (removing ? " for removal" : device ? (incoming ? " for import" : " for sync") : "");
     return (
       <div
         key={node.path}
@@ -295,7 +381,7 @@ export default function FileBrowser({
         aria-checked={
           state === undefined ? undefined : state === "mixed" ? "mixed" : state === "checked"
         }
-        aria-disabled={disabled || !state}
+        aria-disabled={!node.folder && (disabled || !state)}
         data-current={index === cursor}
         data-stripe={index % 2 === 1}
         className="treeRow"
@@ -305,8 +391,17 @@ export default function FileBrowser({
           tree.current?.focus({ preventScroll: true });
           setActive(node.path);
         }}
+        onClick={(event) => {
+          if (
+            node.folder &&
+            event.detail < 2 &&
+            (event.target as Element).closest(".treeName,.icon-folder")
+          )
+            disclose(node);
+        }}
         onDoubleClick={(event) => {
-          if (!(event.target as HTMLElement).closest("input,button")) disclose(node);
+          if (!(event.target as Element).closest("input,button,.treeName,.icon-folder"))
+            disclose(node);
         }}
       >
         <div className="treeItem">
@@ -318,7 +413,9 @@ export default function FileBrowser({
               tabIndex={-1}
               aria-expanded={open}
               aria-label={(open ? "Collapse " : "Expand ") + node.path}
-              onClick={() => disclose(node)}
+              onClick={(event) => {
+                if (event.detail < 2) disclose(node);
+              }}
             >
               <Icon name={open ? "down" : "next"} />
             </button>
@@ -338,7 +435,25 @@ export default function FileBrowser({
             {node.name}
           </span>
         </div>
-        <Status node={node} incoming={incoming} state={state} device={device} presence={presence} />
+        {removing ? (
+          <span className={"treeStatus" + (state && state !== "unchecked" ? " removalText" : "")}>
+            {!state
+              ? "Protected"
+              : state === "checked"
+                ? "Remove"
+                : state === "mixed"
+                  ? "Remove some"
+                  : "Keep"}
+          </span>
+        ) : (
+          <Status
+            node={node}
+            incoming={incoming}
+            state={state}
+            device={device}
+            presence={presence}
+          />
+        )}
         <span className="treeBytes">{formatTransferSize(node.bytes)}</span>
       </div>
     );
@@ -367,51 +482,141 @@ export default function FileBrowser({
             }}
           />
         </label>
-        <select
-          value={filter}
-          aria-label={device ? "Filter device files" : "Filter library status"}
-          onChange={(event) => setFilter(event.target.value as Filter)}
+        <button
+          type="button"
+          className="discloseAll"
+          disabled={!rows.some((row) => row.expanded !== undefined)}
+          title={collapse ? "Collapse all folders" : "Expand all folders"}
+          aria-label={collapse ? "Collapse all folders" : "Expand all folders"}
+          onClick={discloseAll}
         >
-          <option value="all">All files</option>
-          {device ? (
-            <>
-              <option value="shared">In library</option>
-              <option value="incoming">Device only</option>
-            </>
-          ) : (
-            <>
-              <option value="selected">Selected</option>
-              <option value="unselected">Unselected</option>
-            </>
-          )}
-        </select>
+          <Icon name={collapse ? "collapse" : "expand"} />
+        </button>
+        {!removing && (
+          <select
+            value={filter}
+            aria-label={device ? "Filter device files" : "Filter library status"}
+            onChange={(event) => {
+              setFilter(event.target.value as Filter);
+              setFolded(new Set());
+            }}
+          >
+            <option value="all">All files</option>
+            {device ? (
+              <>
+                <option value="shared">In library</option>
+                <option value="incoming">Device only</option>
+              </>
+            ) : (
+              <>
+                <option value="missing" disabled={!presence}>
+                  Not on device
+                </option>
+                <option value="pending" disabled={!presence}>
+                  Pending sync
+                </option>
+                <option value="present" disabled={!presence}>
+                  On device
+                </option>
+                <option value="selected">Selected</option>
+                <option value="unselected">Unselected</option>
+              </>
+            )}
+          </select>
+        )}
+        {removal && !removing && filter !== "incoming" && (
+          <button
+            type="button"
+            className="removeTool"
+            disabled={disabled || !eligible.length}
+            title={
+              eligible.length
+                ? "Choose managed copies to remove from the device"
+                : "Only managed copies with library originals can be removed"
+            }
+            onClick={() => removal.change(new Set())}
+          >
+            <Icon name="remove" />
+            Remove…
+          </button>
+        )}
+        {removal && removing && (
+          <>
+            <button type="button" disabled={disabled} onClick={() => removal.change()}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="removalText"
+              disabled={disabled || !chosen.length}
+              onClick={() => removal.review(chosen.map((entry) => entry.relativePath))}
+            >
+              Review removal…
+            </button>
+          </>
+        )}
         {(!device || filter === "incoming") && (
           <div className="selectionTools">
             <button
               type="button"
-              onClick={onSelectAll}
-              disabled={disabled || (device ? !imports?.size : !entries.length)}
+              onClick={
+                filtered
+                  ? () =>
+                      onSelectMatches?.(
+                        files.map((file) => file.relativePath),
+                        "include",
+                      )
+                  : onSelectAll
+              }
+              disabled={disabled || (device ? !imports?.size : !files.length)}
               aria-label={device ? "Select all device-only files for import" : undefined}
               title={
                 device
                   ? "Mark all device-only files for import review, including hidden search results"
-                  : "Select the entire library, including hidden files in this view"
+                  : filtered
+                    ? "Select matching files, including collapsed folders"
+                    : "Select the entire library, including hidden files in this view"
               }
             >
               Select all
             </button>
             <button
               type="button"
-              onClick={onClear}
-              disabled={disabled || (device ? !imports?.size : !entries.length)}
+              onClick={
+                filtered
+                  ? () =>
+                      onSelectMatches?.(
+                        files.map((file) => file.relativePath),
+                        "exclude",
+                      )
+                  : onClear
+              }
+              disabled={disabled || (device ? !imports?.size : !files.length)}
               aria-label={device ? "Clear import selection" : undefined}
-              title={device ? "Clear all import selections" : "Clear the entire library selection"}
+              title={
+                device
+                  ? "Clear all import selections"
+                  : filtered
+                    ? "Clear matching files only"
+                    : "Clear the entire library selection"
+              }
             >
               Clear
             </button>
           </div>
         )}
       </div>
+      {removing && (
+        <div className="removalBar" role="status">
+          {chosen.length
+            ? `${chosen.length.toLocaleString()} selected · ${formatTransferSize(chosen.reduce((total, file) => total + file.bytes, 0n))} ·`
+            : "Select device copies to remove."}{" "}
+          {search.trim()
+            ? "Folder ticks affect matching files only."
+            : "Folders include all managed files."}{" "}
+          Library originals stay.
+        </div>
+      )}
       <div className="columnHead">
         {sortButton("name", "Name")}
         <span>Status</span>
@@ -434,7 +639,13 @@ export default function FileBrowser({
           </div>
         ) : (
           <div className="emptyTree">
-            {entries.length ? "No matching files" : "No supported files found"}
+            {!entries.length
+              ? "No supported files found"
+              : !search.trim() && filter === "pending"
+                ? "All selected files are on the device"
+                : !search.trim() && filter === "missing"
+                  ? "All library files are on the device"
+                  : "No matching files"}
           </div>
         )}
       </div>

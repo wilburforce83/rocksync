@@ -16,7 +16,7 @@ import Modal from "../components/Modal";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
 import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
-import { selectSubtree, selectionStates } from "../../domain/selection";
+import { selectFiles, selectSubtree, selectionStates } from "../../domain/selection";
 import { formatBytes } from "../../domain/capacity";
 import { getVisibleVolumes } from "../device-view";
 import type {
@@ -24,6 +24,7 @@ import type {
   MountedVolume,
   PlanProgress,
   SelectionRule,
+  ScanResult,
   SyncPlan,
   PlanPreview,
 } from "../../shared/types";
@@ -68,8 +69,10 @@ export default function App() {
   const [showReadOnlyVolumes, setShowReadOnlyVolumes] = useState(false);
   const deviceRequest = useRef(0);
   const [loadingDevice, setLoadingDevice] = useState(false);
+  const [removals, setRemovals] = useState<Set<string>>();
   const [importRules, setImportRules] = useState<SelectionRule[]>([]);
-  const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
+  const [deviceScan, setDeviceScan] = useState<ScanResult>();
+  const [preview, setPreview] = useState<{ source: FolderPresence; scan: ScanResult }>();
   const [{ message, tone }, setStatus] = useState<{
     message: string;
     tone: "normal" | "failed" | "success" | "warning";
@@ -319,7 +322,10 @@ export default function App() {
       ),
     [deviceScan, libraryFiles, importRules],
   );
-  useEffect(() => setImportRules([]), [deviceScan, snapshot.scan]);
+  useEffect(() => {
+    setImportRules([]);
+    setRemovals(undefined);
+  }, [deviceScan, snapshot.scan]);
   const displayedProfile = profileForSelectedVolume()?.id;
   const presence = useMemo(
     () =>
@@ -328,16 +334,34 @@ export default function App() {
         : undefined,
     [displayedProfile, snapshot.scan, deviceScan],
   );
-  useEffect(
-    () =>
-      transfer.subscribe(() => {
-        const progress = transfer.read();
-        if (progress?.changes && progress.profileId === displayedProfile)
-          presence?.apply(progress.changes);
-        if (!progress && presence) setDeviceScan(presence.snapshot());
-      }),
-    [presence, displayedProfile, transfer],
-  );
+  const displayedScan = preview && preview.source === presence ? preview.scan : deviceScan;
+  useEffect(() => {
+    if (!presence) return;
+    // Batch committed changes so browsing stays live without rescanning the player
+    // or rebuilding the tree for every file or stream progress notification.
+    let timer: number | undefined;
+    const publish = () => {
+      timer = undefined;
+      setPreview({ source: presence, scan: presence.snapshot() });
+    };
+    const unsubscribe = transfer.subscribe(() => {
+      const progress = transfer.read();
+      if (!progress) {
+        window.clearTimeout(timer);
+        timer = undefined;
+        setPreview(undefined);
+        const next = presence.snapshot();
+        setDeviceScan((current) => (current === deviceScan ? next : current));
+      } else if (progress.profileId === displayedProfile && progress.changes?.length) {
+        presence.apply(progress.changes);
+        timer ??= window.setTimeout(publish, 2000);
+      }
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [presence, deviceScan, displayedProfile, transfer]);
 
   useEffect(
     () =>
@@ -400,7 +424,10 @@ export default function App() {
     () => getCollectionStats(snapshot.scan?.entries ?? []),
     [snapshot.scan?.entries],
   );
-  const deviceStats = useMemo(() => getCollectionStats(deviceScan?.entries ?? []), [deviceScan]);
+  const deviceStats = useMemo(
+    () => getCollectionStats(displayedScan?.entries ?? []),
+    [displayedScan],
+  );
 
   const visibleVolumes = useMemo(
     () => getVisibleVolumes(snapshot.volumes, snapshot.library?.rootPath, showReadOnlyVolumes),
@@ -736,7 +763,7 @@ export default function App() {
     setReviewedOperationIds(initialReviewSelection(nextPlan, incomingStates));
   }
 
-  async function openReview() {
+  async function openReview(removalPaths?: string[]) {
     if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a registered device volume before reviewing changes.");
@@ -752,7 +779,7 @@ export default function App() {
     setPlanProgress(undefined);
     setMessage("Preparing review details… checking files and free space.");
     try {
-      const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id);
+      const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id, removalPaths);
       if (!nextPlan) {
         setMessage("Choose and scan a library before building a plan.");
         return;
@@ -789,6 +816,21 @@ export default function App() {
     }
   }
 
+  const removalReview =
+    !!plan?.operations.length &&
+    plan.operations.every((op) => op.action === "remove" && op.removeAndExclude);
+  async function confirmRemoval() {
+    if (!plan || !removalReview || plan.blocked || !reviewedOperationIds.size) return;
+    setBusy(true);
+    try {
+      const approved = await window.rocksync.reviewPlan(plan.id, [...reviewedOperationIds]);
+      await executeApprovedPlan(approved);
+    } catch (error) {
+      setReviewError(displayError(error, "Removal could not start."));
+      setBusy(false);
+    }
+  }
+
   async function executeApprovedPlan(planToExecute?: SyncPlan) {
     const executablePlan = planToExecute ?? plan;
     if (
@@ -801,7 +843,13 @@ export default function App() {
     setReviewOpen(false);
     setStoppingId(undefined);
     setManualPlanId(executablePlan.id);
-    setMessage("Verifying the library and device before copying…");
+    const reclaiming = executablePlan.operations.some((op) => op.removeAndExclude && op.approved);
+    if (reclaiming) setRemovals(undefined);
+    setMessage(
+      reclaiming
+        ? "Checking originals and device copies before removal…"
+        : "Verifying the library and device before copying…",
+    );
     try {
       const result = await window.rocksync.executePlan(executablePlan.id);
       transfer.update();
@@ -809,14 +857,18 @@ export default function App() {
       if (result.state === "paused") {
         setPaused(executablePlan.profileId, true);
         setMessage(
-          `Sync stopped after ${countLabel(result.completedOperations, "item")}. Eject using your computer, then choose Resume sync next time.`,
+          reclaiming
+            ? `Stopped after removing ${countLabel(result.completedOperations, "file")}. Select remaining copies again to continue.`
+            : `Sync stopped after ${countLabel(result.completedOperations, "item")}. Eject using your computer, then choose Resume sync next time.`,
         );
         return;
       }
-      if (result.state === "completed") setPaused(executablePlan.profileId, false);
+      if (result.state === "completed" && !reclaiming) setPaused(executablePlan.profileId, false);
       setMessage(
         result.state === "completed"
-          ? `Synchronised ${countLabel(result.completedOperations, "item")} · ${formatTransferSize(result.verifiedBytes)} copied.`
+          ? reclaiming
+            ? `Removed ${countLabel(result.completedOperations, "file")} from the device. Library originals kept.`
+            : `Synchronised ${countLabel(result.completedOperations, "item")} · ${formatTransferSize(result.verifiedBytes)} copied.`
           : (result.error ?? "Synchronisation stopped safely."),
         result.state === "completed" ? "success" : "failed",
       );
@@ -824,7 +876,7 @@ export default function App() {
         setPlan(undefined);
         setReviewOpen(false);
         setSyncSummaryOpen(false);
-        if (selectedVolume) {
+        if (selectedVolume && !reclaiming) {
           try {
             setDeviceScan(
               await window.rocksync.scanDevice(executablePlan.profileId, selectedVolume.id),
@@ -842,6 +894,25 @@ export default function App() {
       setMessage(displayError(error, "Synchronisation could not start."), "failed");
       await refreshRecovery();
     } finally {
+      if (reclaiming && selectedVolume) {
+        // A stopped batch may have committed only some of its exclusions.
+        const profileId = executablePlan.profileId;
+        const request = deviceRequest.current;
+        try {
+          const rules = await window.rocksync.getSelectionRules(profileId);
+          setSnapshot((current) =>
+            current.activeProfileId === profileId ? { ...current, rules } : current,
+          );
+          const scan = await window.rocksync.scanDevice(profileId, selectedVolume.id);
+          if (deviceRequest.current === request) setDeviceScan(scan);
+        } catch {
+          if (deviceRequest.current === request) {
+            setDeviceScan(undefined);
+            setMessage("Refresh the device to check the removal results.", "warning");
+          }
+        }
+        await refreshVolumes(true);
+      }
       setPlan(undefined);
       setBusy(false);
     }
@@ -997,7 +1068,7 @@ export default function App() {
         : !profile
           ? "Set up the device first"
           : "";
-  const actionDisabled = transferBusy || (!needsRecovery && !!unavailable);
+  const actionDisabled = transferBusy || !!removals || (!needsRecovery && !!unavailable);
   const editingDisabled =
     transferBusy || (!!selectedVolume && (!profile || selectedVolume.isReadOnly));
   const savedProfile = snapshot.deviceProfiles.find((item) => item.id === snapshot.activeProfileId);
@@ -1218,10 +1289,13 @@ export default function App() {
             <FileBrowser
               key={snapshot.library?.rootPath}
               entries={snapshot.scan.entries}
-              disabled={editingDisabled}
+              disabled={editingDisabled || !!removals}
               states={libraryStates}
               presence={presence}
               onToggle={handleToggle}
+              onSelectMatches={(paths, state) =>
+                void updateRules(selectFiles(paths, snapshot.rules, state))
+              }
               onSelectAll={selectEntireLibrary}
               onClear={clearLibrarySelection}
             />
@@ -1249,17 +1323,22 @@ export default function App() {
             title={profile?.label || selectedVolume?.label || "Device"}
             path={deviceScan?.root ?? selectedVolume?.mountPath ?? "No device selected"}
             stats={deviceStats}
-            scan={deviceScan}
+            scan={displayedScan}
           />
-          {profile && deviceScan ? (
+          {profile && displayedScan ? (
             <FileBrowser
               device
               key={profile.id}
               libraryFiles={libraryFiles}
-              entries={deviceScan.entries}
-              disabled={editingDisabled || !snapshot.scan?.complete || !deviceScan.complete}
+              entries={displayedScan.entries}
+              disabled={editingDisabled || !snapshot.scan?.complete || !displayedScan.complete}
               states={libraryStates}
               imports={incomingStates}
+              removal={{
+                selected: removals,
+                change: setRemovals,
+                review: (paths) => void openReview(paths),
+              }}
               onSelectAll={() =>
                 setImportRules([{ relativePath: "", state: "include", scope: "folder" }])
               }
@@ -1483,6 +1562,8 @@ export default function App() {
               <dd>← → · Enter</dd>
               <dt>Toggle selection</dt>
               <dd>Space</dd>
+              <dt>Mark device item for removal</dt>
+              <dd>Delete / Backspace</dd>
               <dt>Centre focused divider</dt>
               <dd>Enter</dd>
               <dt>Review changes</dt>
@@ -1636,7 +1717,9 @@ export default function App() {
           <section className="reviewPanel">
             <header className="reviewHeader">
               <div>
-                <h2 id="review-title">Review changes</h2>
+                <h2 id="review-title">
+                  {removalReview ? `Remove from ${profile?.label ?? "device"}?` : "Review changes"}
+                </h2>
                 <span role="status">
                   {countLabel(plan.operations.length, "change")} ·{" "}
                   {reviewedOperationIds.size.toLocaleString()} {approved ? "approved" : "selected"}
@@ -1671,13 +1754,24 @@ export default function App() {
                   </span>
                 ) : plan.blocked ? (
                   "Resolve the issue above before synchronising."
+                ) : removalReview ? (
+                  "Permanently remove these device copies and stop syncing them. Library originals stay."
                 ) : reviewedOperationIds.size ? (
                   <TransferEstimate plan={plan} selected={reviewedOperationIds} />
                 ) : (
                   "Select changes to apply."
                 )}
               </span>
-              {approved ? (
+              {removalReview ? (
+                <button
+                  type="button"
+                  className="destructiveButton"
+                  onClick={() => void confirmRemoval()}
+                  disabled={transferBusy || plan.blocked || !reviewedOperationIds.size}
+                >
+                  Remove {countLabel(reviewedOperationIds.size, "file")}
+                </button>
+              ) : approved ? (
                 <button
                   type="button"
                   onClick={() => setReviewApproval(undefined)}
@@ -1694,14 +1788,16 @@ export default function App() {
                   Continue with selected
                 </button>
               )}
-              <button
-                type="button"
-                className="syncButton"
-                onClick={() => void executeApprovedPlan()}
-                disabled={transferBusy || !approved}
-              >
-                Synchronise selected
-              </button>
+              {!removalReview && (
+                <button
+                  type="button"
+                  className="syncButton"
+                  onClick={() => void executeApprovedPlan()}
+                  disabled={transferBusy || !approved}
+                >
+                  Synchronise selected
+                </button>
+              )}
             </footer>
           </section>
         </Modal>

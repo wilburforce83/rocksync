@@ -87,8 +87,8 @@ const deviceScan = {
   root: "/synthetic/device/Music",
   rootKind: "device",
   entries: [
-    scan.entries[0],
-    scan.entries[2],
+    { ...scan.entries[0], managed: true },
+    { ...scan.entries[2], managed: true },
     {
       relativePath: "Unlisted/bonus.mp3",
       kind: "file",
@@ -265,7 +265,8 @@ ipcRenderer.once("fixture:dense", () => {
           bytes: BigInt(24 + ((i * 3 + album + index * 7) % 20)) * 1048576n,
         };
         local.push(file);
-        if (i % 4 === 0 || (i % 4 === 1 && (album > 0 || index < 5))) player.push(file);
+        if (i % 4 === 0 || (i % 4 === 1 && (album > 0 || index < 5)))
+          player.push({ ...file, managed: true });
       }
     }
   }
@@ -338,7 +339,27 @@ contextBridge.exposeInMainWorld("rocksync", {
           "Winter Light",
         ].map((relativePath) => ({ relativePath, state: "include", scope: "folder" }))
       : [],
-  buildPlan: async (profileId) => {
+  buildPlan: async (profileId, _volumeId, removals) => {
+    if (removals) {
+      if (removals.length !== 1 || removals[0] !== scan.entries[0].relativePath)
+        throw new Error("Unexpected removal scope");
+      reviewPlan = {
+        ...plan,
+        id: "remove",
+        operations: [
+          {
+            id: "remove:track",
+            action: "remove",
+            removeAndExclude: true,
+            direction: "device",
+            requiresApproval: true,
+            relativePath: removals[0],
+            bytes: 4096n,
+            reason: "Remove from device and stop syncing.",
+          },
+        ],
+      };
+    }
     if (pending) throw new Error("Unexpected plan during recovery");
     return profileId === profile.id
       ? reviewPlan
@@ -362,6 +383,16 @@ contextBridge.exposeInMainWorld("rocksync", {
     };
   },
   executePlan: async (id) => {
+    if (id === "remove") {
+      if (approvedIds.size !== 1 || !approvedIds.has("remove:track"))
+        throw new Error("Wrong removal approval");
+      deviceScan.entries = deviceScan.entries.filter(
+        (file) => file.relativePath !== scan.entries[0].relativePath,
+      );
+      deviceScan.totalBytes -= scan.entries[0].bytes;
+      deviceScan.fileCount--;
+      return { state: "completed", completedOperations: 1, verifiedBytes: 0n };
+    }
     if (id === "restore") {
       if (approvedIds.size !== restores.length || !restores.every((op) => approvedIds.has(op.id)))
         throw new Error("Expected all missing files");

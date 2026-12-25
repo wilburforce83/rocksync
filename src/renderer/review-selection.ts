@@ -8,6 +8,7 @@ export function initialReviewSelection(plan: SyncPlan, imports: ReadonlyMap<stri
       if (op.unavailable) continue;
       if (
         (op.action === "add" && op.direction === "outbound") ||
+        (op.action === "remove" && op.direction === "device" && op.removeAndExclude) ||
         (op.action === "import" && imports.get(op.relativePath) === "checked")
       )
         selected.add(op.id);

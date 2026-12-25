@@ -1,8 +1,17 @@
+import type { FolderPresence } from "./folder-presence";
 import type { ScanEntry } from "../shared/types";
 import type { TriState } from "../domain/selection";
 
 export type Sort = { by: "name" | "size"; descending: boolean };
-export type Filter = "all" | "selected" | "unselected" | "shared" | "incoming";
+export type Filter =
+  | "all"
+  | "selected"
+  | "unselected"
+  | "shared"
+  | "incoming"
+  | "missing"
+  | "pending"
+  | "present";
 export interface FileNode {
   path: string;
   name: string;
@@ -57,6 +66,45 @@ export function indexTree(entries: ScanEntry[], sort: Sort, library?: Set<string
   }
   finish(roots);
   return roots;
+}
+
+export function matchingFiles(entries: ScanEntry[], search: string) {
+  const query = search.trim().toLocaleLowerCase();
+  return query
+    ? entries.filter((file) =>
+        file.relativePath.split("/").some((name) => name.toLocaleLowerCase().includes(query)),
+      )
+    : entries;
+}
+
+// Filter files before indexing. This keeps ancestors, folder sizes, sorting
+// and bulk actions consistent even with partially synced nested albums.
+export function presenceFiles(
+  entries: ScanEntry[],
+  states: Map<string, TriState>,
+  filter: Filter,
+  presence?: Pick<FolderPresence, "status">,
+) {
+  if (!presence || (filter !== "missing" && filter !== "pending" && filter !== "present"))
+    return entries;
+  return entries.filter((entry) => {
+    if (entry.kind !== "file") return false;
+    const present = presence.status(entry.relativePath) === "On device";
+    return (
+      present === (filter === "present") &&
+      (filter !== "pending" || states.get(entry.relativePath) === "checked")
+    );
+  });
+}
+
+export function folderPaths(nodes: FileNode[], paths = new Set<string>()) {
+  for (const node of nodes) {
+    if (node.children.length) {
+      paths.add(node.path);
+      folderPaths(node.children, paths);
+    }
+  }
+  return paths;
 }
 
 export type TreeRow = { node: FileNode; depth: number; parent: number; expanded?: boolean };

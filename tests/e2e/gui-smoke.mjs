@@ -121,6 +121,35 @@ async function run() {
   })()`);
   const current = () =>
     evaluate("document.querySelector('.libraryPane [data-current=true] .treeName')?.textContent");
+  const libraryView = (value) =>
+    evaluate(`(() => {
+    const view = document.querySelector(".libraryPane .paneTools select");
+    view.value = "${value}";
+    view.dispatchEvent(new Event("change",{bubbles:true}));
+  })()`);
+  await libraryView("missing");
+  await click('.libraryPane [aria-label="Expand all folders"]');
+  await waitFor("document.querySelectorAll('.libraryPane .treeRow').length===3");
+  assert.match(await evaluate("document.querySelector('.libraryPane').innerText"), /cover.jpg/);
+  await click(".libraryPane .selectionTools button", "Select all");
+  await libraryView("pending");
+  await waitFor(
+    `document.querySelector('.libraryPane [aria-label="Deselect Artist/Album/cover.jpg"]')`,
+  );
+  await libraryView("present");
+  await waitFor(
+    `document.querySelector('.libraryPane [aria-label="Select Artist/Album/track.mp3"]')`,
+  );
+  await libraryView("pending");
+  await click(".libraryPane .selectionTools button", "Clear");
+  await waitFor("document.querySelector('.libraryPane .emptyTree')");
+  await libraryView("present");
+  await waitFor("!document.querySelector('.libraryPane').innerText.includes('cover.jpg')");
+  await click('.libraryPane [aria-label="Collapse all folders"]');
+  await libraryView("all");
+  await click(".deviceTree .treeName", "Artist");
+  await waitFor("document.querySelectorAll('.deviceTree .treeRow').length===4");
+  await click('.devicePaneWrap [aria-label="Collapse all folders"]');
   await focus(".libraryPane .folderTree");
   await key("ArrowRight");
   await key("ArrowDown");
@@ -236,6 +265,9 @@ async function run() {
   await visible(".transferStrip progress");
   await waitFor("document.querySelector('.libraryPane .treeStatus')?.textContent === 'On device'");
   assert.equal(await badgeColour(), "rgb(131, 198, 154)");
+  await click('.devicePaneWrap [aria-label="Expand all folders"]');
+  await waitFor("document.querySelector('.deviceTree').innerText.includes('cover.jpg')");
+  await click('.devicePaneWrap [aria-label="Collapse all folders"]');
   assert.match(await body(), /Verifying copy/);
   assert.match(await body(), /Recent 1.00 MB\/s/);
   assert.match(await body(), /Average 2.00 MB\/s/);
@@ -323,6 +355,30 @@ async function run() {
   );
   await click('.libraryPane [aria-label="Collapse Artist"]');
   assert.doesNotMatch(await body(), /track\.mp3/);
+  await click(".removeTool");
+  await click('.deviceTree [aria-label="Select Artist for removal"]');
+  assert.ok(
+    !(await evaluate(
+      `document.querySelector('.deviceTree [aria-label="Select Unlisted for removal"]')`,
+    )),
+  );
+  await click('.deviceTree [aria-label="Expand Artist"]');
+  await click('.deviceTree [aria-label="Deselect Artist/Second for removal"]');
+  await waitFor(
+    `document.querySelector('.deviceTree [aria-label="Select Artist for removal"]').indeterminate`,
+  );
+  await click(".devicePaneWrap button", "Review removal");
+  await visible(".destructiveButton");
+  assert.match(await body(), /Remove 1 file/);
+  await click(".reviewPanel button", "Close");
+  await click(".devicePaneWrap button", "Cancel");
+  assert.equal(await librarySelection(), beforeImports);
+  await click('.devicePaneWrap [aria-label="Collapse all folders"]');
+  await focus(".deviceTree");
+  await key("Delete");
+  await waitFor("document.querySelector('.removalBar').textContent.includes('2 selected')");
+  await key("Escape");
+  await waitFor("!document.querySelector('.removalBar')");
   // The whole player was cleared. Stage all missing copies, then make a folder
   // and file exception without having to render the other 125 albums.
   window.setSize(900, 600);
@@ -388,6 +444,17 @@ async function run() {
   await click(".reviewPanel button", "Close");
   window.setSize(1180, 760);
 
+  // Removal in a search must not silently include siblings outside the result.
+  await type(".devicePaneWrap input[type=search]", "track.mp3");
+  await click(".removeTool");
+  await click('.deviceTree [aria-label="Select Artist for removal"]');
+  await waitFor("document.querySelector('.removalBar').textContent.includes('1 selected')");
+  await click(".devicePaneWrap button", "Review removal");
+  await click(".destructiveButton", "Remove 1 file");
+  await waitFor("document.body.textContent.includes('Removed 1 file from the device')");
+  await waitFor("document.querySelector('.deviceTree').textContent.includes('No matching files')");
+  await type(".devicePaneWrap input[type=search]", "");
+  await waitFor("document.querySelector('.deviceTree').textContent.includes('Artist')");
   await selectDevice("Unregistered Clip Zip");
   await waitFor("document.querySelector('.capacityStrip').innerText.includes('free')");
   assert.doesNotMatch(
@@ -473,6 +540,12 @@ async function run() {
   );
   await click(".settingsPanel button", "Done");
   await capture("workbench-dark");
+  await libraryView("missing");
+  await click(".removeTool");
+  await click('.deviceTree [aria-label="Select Amber Lines/Coastal Sketches for removal"]');
+  await capture("manage-device");
+  await click(".devicePaneWrap button", "Cancel");
+  await libraryView("all");
   for (const width of [1440, 900]) {
     window.setSize(width, width === 900 ? 600 : 900);
     await delay(120);

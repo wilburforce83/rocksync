@@ -17,26 +17,34 @@
   align-items: center;
 }
 .appToolbar {
-  padding: 7px 10px;
-  gap: 12px;
+  padding: 6px 10px;
+  gap: 9px;
   flex: none;
   border-bottom: 1px solid var(--border);
   background: var(--surface-raised);
 }
 .appToolbar button {
-  height: 28px;
+  height: 26px;
+  font-size: 13px;
 }
 .toolbarActions,
 .selectionTools {
-  gap: 2px;
+  gap: 0;
 }
-.toolbarActions button,
-.selectionTools button,
-.settingsButton,
-.iconButton {
-  border-color: transparent;
-  background: transparent;
-  padding-inline: 7px;
+:is(.toolbarActions, .selectionTools) button {
+  padding-inline: 8px;
+}
+:is(.toolbarActions, .selectionTools) button:first-child {
+  border-radius: 5px 0 0 5px;
+  border-right: 0;
+}
+:is(.toolbarActions, .selectionTools) button + button {
+  border-radius: 0 5px 5px 0;
+  border-left-color: color-mix(in srgb, var(--muted) 45%, var(--control));
+}
+:is(.toolbarActions, .selectionTools) button:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 .toolbarActions .icon,
 .settingsButton .icon,
@@ -46,13 +54,14 @@
 }
 .devicePicker {
   border-left: 1px solid var(--border-strong);
-  padding-left: 14px;
+  padding-left: 10px;
   gap: 6px;
   min-width: 0;
 }
 .devicePicker select {
   width: clamp(150px, 20vw, 320px);
-  height: 28px;
+  height: 26px;
+  font-size: 13px;
 }
 .iconButton {
   width: 28px;
@@ -139,7 +148,38 @@
   font-size: 12px;
 }
 .paneTools select {
-  width: 104px;
+  width: 120px;
+}
+.discloseAll {
+  width: var(--control-height);
+  padding: 0;
+}
+.discloseAll .icon,
+.removeTool .icon {
+  width: 14px;
+  height: 14px;
+}
+.treeStatus.removalText,
+.removalText {
+  color: var(--error);
+}
+.removalBar {
+  padding: 4px 11px;
+  font-size: 12px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--error) 10%, var(--app-background));
+  border-top: 1px solid var(--line);
+}
+@container (max-width: 415px) {
+  .paneTools {
+    flex-wrap: wrap;
+  }
+  .paneTools .searchField {
+    min-width: 86px;
+  }
+  .paneTools .selectionTools {
+    margin-left: auto;
+  }
 }
 .searchField {
   flex: 1;
@@ -250,13 +290,13 @@
 }
 .treeCollapseButton,
 .treeLeaf {
-  width: 19px;
+  width: 21px;
   flex: none;
 }
 .treeCollapseButton {
   border: 0;
   border-radius: 2px;
-  height: 20px;
+  height: 24px;
   padding: 0;
   background: transparent;
   color: var(--muted);
@@ -358,7 +398,7 @@
     gap: 4px;
   }
   .paneTools select {
-    width: 90px;
+    width: 112px;
   }
   .selectionTools button {
     padding-inline: 4px;

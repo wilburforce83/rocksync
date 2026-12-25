@@ -63,11 +63,19 @@ input:not([type="checkbox"]) {
   border-radius: 4px;
   background: var(--control);
 }
+button,
+select {
+  border: 1px solid var(--button-edge);
+  border-top-color: var(--button-top);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
 button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -76,7 +84,7 @@ select:hover:enabled {
   background: var(--hover);
 }
 button:active:enabled {
-  background: var(--row-hover);
+  background: var(--press);
 }
 :disabled {
   opacity: 0.46;
@@ -106,6 +114,17 @@ input[type="checkbox"] {
 .icon {
   display: block;
   flex: none;
+}
+.destructiveButton {
+  color: white;
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
+}
+.destructiveButton:hover:enabled {
+  background: color-mix(in srgb, var(--danger-fill) 90%, black);
+}
+.destructiveButton:active:enabled {
+  background: color-mix(in srgb, var(--danger-fill) 78%, black);
 }
 .syncButton {
   background: var(--accent);

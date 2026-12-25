@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import { selectionStates } from "../../src/domain/selection";
-import { indexTree, visibleRows, type Filter } from "../../src/renderer/file-tree";
+import {
+  folderPaths,
+  presenceFiles,
+  indexTree,
+  visibleRows,
+  type Filter,
+} from "../../src/renderer/file-tree";
 import type { ScanEntry } from "../../src/shared/types";
 
 const file = (relativePath: string, bytes: bigint): ScanEntry => ({
@@ -20,6 +26,30 @@ const states = selectionStates(files, [
   { relativePath: "Band/Album 2", scope: "folder", state: "include" },
 ]);
 const name = { by: "name", descending: false } as const;
+
+it("shows only unsynced descendants, pending selections or matching copies without losing ancestors", () => {
+  const presence = {
+    status: (path: string) =>
+      path.endsWith("flac")
+        ? ("On device" as const)
+        : path.endsWith(".jpg")
+          ? ("Check file" as const)
+          : undefined,
+  };
+  function view(filter: Filter, search = "") {
+    const tree = indexTree(presenceFiles(files, states, filter, presence), name);
+    return visibleRows(tree, states, filter, search, folderPaths(tree), new Set()).map(
+      (row) => row.node.name,
+    );
+  }
+  expect(view("missing")).toEqual(["Band", "Album 2", "cover.jpg", "Single.mp3"]);
+  expect(view("pending")).toEqual(["Band", "Album 2", "cover.jpg"]);
+  expect(view("present", "track")).toEqual(["Band", "Album 10", "disc", "track.flac"]);
+  expect(view("missing", "demo")).toEqual([]);
+  expect(view("all")).toContain("demo.flac");
+  expect(presenceFiles(files, states, "pending")).toBe(files);
+  expect(indexTree(presenceFiles(files, states, "missing", presence), name)[0].bytes).toBe(3n);
+});
 
 it("sorts aggregate folder sizes and keeps numerical order within a branch", () => {
   const [band] = indexTree(files, name);

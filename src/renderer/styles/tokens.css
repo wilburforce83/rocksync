@@ -4,8 +4,12 @@
   --surface: #1e1f21;
   --surface-raised: #313235;
   --field: #222326;
-  --control: #393a3e;
-  --hover: #424449;
+  --control: #46474b;
+  --button-edge: #212225;
+  --button-top: #57585c;
+  --press: #343539;
+  --danger-fill: #b93832;
+  --hover: #515257;
   --row-hover: #2c2e31;
   --stripe: #222325;
   --surface-selected: #434034;
@@ -23,7 +27,7 @@
   --focus: #93bde7;
   --folder: #a1b9d0;
   --used: #8c9098;
-  --control-height: 26px;
+  --control-height: 24px;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -31,7 +35,11 @@
   --surface: #fdfdfd;
   --surface-raised: #e8e8ea;
   --field: #fff;
-  --control: #fbfbfc;
+  --control: #ffffff;
+  --button-edge: #c0c1c5;
+  --button-top: #d5d6da;
+  --press: #d2d5d9;
+  --danger-fill: #b1312b;
   --hover: #e1e2e5;
   --row-hover: #e9edf2;
   --stripe: #f5f6f7;
