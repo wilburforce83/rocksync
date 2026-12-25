@@ -279,6 +279,16 @@ export class AppDatabase {
     }
   }
 
+  public ownsVerifiedCopy(profileId: string, relativePath: string, sha256: string) {
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM managed_entry WHERE profile_id=? AND relative_path=? AND source_sha256=? AND device_sha256=?",
+        )
+        .get(profileId, relativePath, sha256, sha256),
+    );
+  }
+
   public getManagedEntries(profileId: string): ManagedEntry[] {
     const rows = this.db
       .prepare("SELECT * FROM managed_entry WHERE profile_id = ? ORDER BY relative_path")
@@ -415,8 +425,15 @@ export class AppDatabase {
           deviceVersion: result.deviceVersion,
           verifiedAtMs: Date.now(),
         });
-      } else if (operation.action === "remove")
+      } else if (operation.action === "remove") {
         this.deleteManagedEntry(profileId, operation.relativePath);
+        if (operation.removeAndExclude)
+          this.db
+            .prepare(`INSERT INTO selection_rule (profile_id, relative_path, state, scope)
+            VALUES (?, ?, 'exclude', 'file')
+            ON CONFLICT(profile_id, relative_path, scope) DO UPDATE SET state='exclude'`)
+            .run(profileId, operation.relativePath);
+      }
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -512,10 +529,11 @@ export class AppDatabase {
   public finishSyncJob(
     jobId: string,
     state: Exclude<SyncJobState, "running" | "interrupted">,
+    preservePause = false,
   ): void {
     this.db.exec("BEGIN");
     try {
-      if (state === "completed" || state === "paused") {
+      if ((!preservePause && state === "completed") || state === "paused") {
         this.db
           .prepare(`INSERT OR REPLACE INTO app_setting(key,value)
           SELECT 'paused:' || profile_id, ? FROM sync_job WHERE job_id=?`)

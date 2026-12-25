@@ -19,6 +19,8 @@ export interface PlannerInput {
   capacity?: CapacitySnapshot;
   importApproved?: Set<string>;
   removalApproved?: Set<string>;
+  /** Compare just the requested files, keeping possible path aliases in the collision check. */
+  removalScope?: ReadonlySet<string>;
 }
 
 export interface PlanResult {
@@ -57,7 +59,9 @@ export function buildPlan(input: PlannerInput): PlanResult {
     if (!collisionGroups.get(key)?.includes(relativePath))
       collisionGroups.set(key, [...(collisionGroups.get(key) ?? []), relativePath]);
   }
-  for (const relativePaths of collisionGroups.values()) {
+  const scopeKeys = input.removalScope && new Set([...input.removalScope].map(collisionKey));
+  for (const [key, relativePaths] of collisionGroups) {
+    if (scopeKeys && !scopeKeys.has(key)) continue;
     const uniquePaths = [...new Set(relativePaths)];
     if (uniquePaths.length > 1) {
       blockReasons.push(
@@ -67,7 +71,8 @@ export function buildPlan(input: PlannerInput): PlanResult {
   }
   const isSelected = selectionLookup(input.rules);
   for (const relativePath of [...paths].sort()) {
-    const selected = isSelected(relativePath);
+    if (input.removalScope && !input.removalScope.has(relativePath)) continue;
+    const selected = !input.removalScope && isSelected(relativePath);
     const comparison = comparePath(relativePath, {
       library: input.library.get(relativePath),
       device: input.device.get(relativePath),

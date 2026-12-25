@@ -303,6 +303,65 @@ describe("verified sync executor on synthetic roots", () => {
     );
   });
 
+  it.each(["ownership", "library", "device", "mount", "cancel"] as const)(
+    "keeps the device copy when %s changes at the removal boundary",
+    async (fault) => {
+      const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+      const relativePath = "track.flac";
+      const source = path.join(libraryRoot, relativePath);
+      const target = path.join(deviceMusicRoot, relativePath);
+      await fs.writeFile(source, "data");
+      await fs.writeFile(target, "data");
+      const hash = await sha256File(target);
+      const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+        {
+          id: "remove:track",
+          relativePath,
+          direction: "device",
+          action: "remove",
+          removeAndExclude: true,
+          bytes: 4n,
+          reason: "user request",
+          approved: true,
+          requiresApproval: true,
+          sourceSha256: hash,
+          expectedDestinationSha256: hash,
+        },
+      ]);
+      const controller = new AbortController();
+      let owned = true,
+        mounted = true;
+      const result = await executePlan({
+        plan,
+        profile,
+        journal: new MemoryJournal(),
+        reserveBytes: 0n,
+        signal: controller.signal,
+        ownsCopy: () => owned,
+        assertCurrentDevice: async () => {
+          if (!mounted) throw new Error("device changed");
+        },
+        faultInjector: {
+          beforeCommit: async () => {
+            if (fault === "library") await fs.writeFile(source, "library changed");
+            if (fault === "device") await fs.writeFile(target, "device changed");
+            if (fault === "ownership") owned = false;
+            if (fault === "mount") mounted = false;
+            if (fault === "cancel") controller.abort();
+          },
+        },
+      });
+      expect(result.state).toBe(fault === "cancel" ? "cancelled" : "failed");
+      expect(result.completedOperations).toBe(0);
+      expect(await fs.readFile(target, "utf8")).toBe(
+        fault === "device" ? "device changed" : "data",
+      );
+      expect(await fs.readFile(source, "utf8")).toBe(
+        fault === "library" ? "library changed" : "data",
+      );
+    },
+  );
+
   it("backs up a managed removal before deleting the device file", async () => {
     const { libraryRoot, deviceMusicRoot, profile } = await fixture();
     const relativePath = "Artist/Album/remove.mp3";

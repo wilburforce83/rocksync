@@ -28,8 +28,8 @@ const api: RockSyncApi = {
   setSelectionRules: (rules: SelectionRule[], profileId?: string) =>
     ipcRenderer.invoke("selection:set-rules", rules, profileId),
   getSelectionRules: (profileId: string) => ipcRenderer.invoke("selection:get-rules", profileId),
-  buildPlan: (profileId: string, volumeId: string) =>
-    ipcRenderer.invoke("plan:build", profileId, volumeId),
+  buildPlan: (profileId: string, volumeId: string, removalPaths?: string[]) =>
+    ipcRenderer.invoke("plan:build", profileId, volumeId, removalPaths),
   reviewPlan: (planId: string, operationIds: string[]) =>
     ipcRenderer.invoke("plan:review", planId, operationIds),
   executePlan: (planId: string) => ipcRenderer.invoke("plan:execute", planId),

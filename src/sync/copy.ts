@@ -102,6 +102,47 @@ async function verifiedHandle(
   return before;
 }
 
+// For a reviewed space-reclaiming removal, keep the verified library original.
+// No folder deletion, staging space or overwrite-capable rename is involved.
+export async function removeVerifiedCopy(
+  libraryRoot: string,
+  deviceRoot: string,
+  relativePath: string,
+  bytes: bigint,
+  hash: string,
+  options: CopyOptions & { beforeCommit: () => Promise<void>; ownsCopy: () => boolean },
+) {
+  await assertNoLinkComponents(libraryRoot, libraryRoot, false);
+  const source = resolveAuthorisedPath(libraryRoot, relativePath);
+  const target = resolveAuthorisedPath(deviceRoot, relativePath);
+  await assertNoLinkComponents(libraryRoot, source, false);
+  const library = await openRegularFile(source);
+  try {
+    const original = await verifiedHandle(library, bytes, hash, options, "checking-file");
+    await assertNoLinkComponents(deviceRoot, target, false);
+    const device = await openRegularFile(target);
+    try {
+      const copy = await verifiedHandle(device, bytes, hash, options, "checking-file");
+      if (copy.dev === original.dev && copy.ino === original.ino)
+        throw new Error("Removal would affect the library original.");
+      await options.beforeCommit();
+      await assertNoLinkComponents(libraryRoot, libraryRoot, false);
+      await assertNoLinkComponents(libraryRoot, source, false);
+      checkVersion(original, await fs.lstat(source));
+      await assertNoLinkComponents(deviceRoot, target, false);
+      checkVersion(copy, await fs.lstat(target));
+      checkCancelled(options.signal);
+      if (!options.ownsCopy()) throw new Error("Device copy is no longer managed.");
+      await fs.unlink(target);
+    } finally {
+      await device.close();
+    }
+    await syncDirectory(path.dirname(target));
+  } finally {
+    await library.close();
+  }
+}
+
 async function copyVerifiedFileInternal(
   sourceRoot: string,
   sourceRelativePath: string,

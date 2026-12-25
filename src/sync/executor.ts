@@ -21,6 +21,7 @@ import {
   copyVerifiedFileBetween,
   updateVerifiedFile,
   parkManaged,
+  removeVerifiedCopy,
   assertVacant,
 } from "./copy";
 
@@ -32,6 +33,7 @@ export interface ExecutePlanContext {
   incomingDirectory?: string;
   reserveBytes: bigint;
   journal: JournalStore;
+  ownsCopy?: (relativePath: string, hash: string) => boolean;
   signal?: AbortSignal;
   stopRequested?: () => boolean;
   assertCurrentDevice?: () => Promise<void>;
@@ -208,6 +210,31 @@ async function executeOperation(
       throw new Error("Managed removal target is not a regular file.");
     if (!operation.expectedDestinationSha256)
       throw new Error("Removal is missing its managed content precondition.");
+    if (operation.removeAndExclude) {
+      const hash = operation.expectedDestinationSha256;
+      if (
+        operation.direction !== "device" ||
+        !operation.requiresApproval ||
+        !operation.approved ||
+        operation.sourceSha256 !== hash ||
+        !context.ownsCopy?.(operation.relativePath, hash)
+      )
+        throw new Error("Removal needs a verified managed copy and explicit approval.");
+      await removeVerifiedCopy(
+        context.plan.libraryRoot,
+        context.plan.deviceMusicRoot,
+        operation.relativePath,
+        operation.bytes,
+        hash,
+        {
+          signal: context.signal,
+          onActivity,
+          beforeCommit,
+          ownsCopy: () => context.ownsCopy!(operation.relativePath, hash),
+        },
+      );
+      return { bytes: operation.bytes };
+    }
     const recoveryDirectory = path.join(
       context.plan.deviceMusicRoot,
       ".rocksync-recovery",

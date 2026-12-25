@@ -36,6 +36,7 @@ export function calculateCapacity(
       (operation) =>
         operation.direction === "device" &&
         operation.action === "remove" &&
+        !operation.removeAndExclude &&
         operation.method === undefined &&
         operation.approved === true,
     )
@@ -67,8 +68,15 @@ export function calculateCapacity(
       ? devicePeak - deviceBytes
       : allocate(snapshot.temporaryPeakBytes);
   const peakFreeBytes = snapshot.freeBytes - additionsBytes - temporaryBytes;
+  // Explicit removals need no staging space. Never budget their bytes for other transfers.
+  const removalOnly =
+    operations.length > 0 &&
+    operations.every(
+      (op) => op.action === "remove" && op.direction === "device" && op.removeAndExclude,
+    );
   const deviceFits =
-    projectedFreeBytes >= snapshot.reserveBytes && peakFreeBytes >= snapshot.reserveBytes;
+    removalOnly ||
+    (projectedFreeBytes >= snapshot.reserveBytes && peakFreeBytes >= snapshot.reserveBytes);
   const masterProjectedFreeBytes =
     snapshot.masterFreeBytes === undefined ? undefined : snapshot.masterFreeBytes - incomingBytes;
   const masterFits =

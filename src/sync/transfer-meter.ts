@@ -59,6 +59,7 @@ export class TransferMeter {
     const throttled = elapsedMs - this.lastSent < 500 && this.completed !== this.totals.count;
     if (throttled && phase !== "committed") return;
     const progress: SyncProgress = {
+      ...(operation.removeAndExclude ? { removing: true } : {}),
       planId: this.plan.id,
       profileId: this.plan.profileId,
       completed: this.completed,

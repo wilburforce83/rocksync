@@ -21,7 +21,7 @@ import { readDeviceMarker, registerDevice } from "../devices/registration";
 import { scanDirectory, sha256File } from "../filesystem/scan";
 import { readCapacity } from "../filesystem/space";
 import { assertNoLinkComponents } from "../filesystem/paths";
-import { validateRelativePath } from "../filesystem/path-guard";
+import { isAllowedMusicFile, validateRelativePath } from "../filesystem/path-guard";
 import { normaliseRelativePath } from "../domain/selection";
 import { buildPlan as buildDomainPlan } from "../domain/planner";
 import { isSafeAutomaticAddPlan } from "../domain/autosync";
@@ -66,7 +66,10 @@ let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
 const sessions = new SyncSessions();
 const mounts = new Mounts(() => discovery);
-const planEvidence = new Map<string, { paths: Set<string>; assertMount: () => Promise<void> }>();
+const planEvidence = new Map<
+  string,
+  { paths: Set<string>; removalScope?: Set<string>; assertMount: () => Promise<void> }
+>();
 const fileHashCache = new Map<string, { version: string; sha256: string }>();
 let autoSyncRunning = false;
 let isShuttingDown = false;
@@ -494,7 +497,7 @@ async function assertFreshPlanEvidence(plan: SyncPlan, signal: AbortSignal): Pro
     plan.deviceMusicRoot,
     deviceScan,
     plan.profileId,
-    undefined,
+    planEvidence.get(plan.id)?.removalScope,
     (progress) =>
       reportPlanProgress(
         "hashing-device",
@@ -548,6 +551,7 @@ async function buildPlanForDevice(
   profileId: string,
   volumeId: string,
   signal = shutdown.signal,
+  removalScope?: Set<string>,
 ): Promise<SyncPlan | undefined> {
   if (recovering || database.hasRecoveryJobs(profileId))
     throw new Error("Resolve the interrupted sync before preparing another transfer.");
@@ -570,7 +574,7 @@ async function buildPlanForDevice(
     musicRoot,
     deviceScan,
     profileId,
-    undefined,
+    removalScope,
     (progress) =>
       reportPlanProgress(
         "hashing-device",
@@ -584,11 +588,13 @@ async function buildPlanForDevice(
     currentScan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.relativePath),
   );
   const managedEntries = database.getManagedEntries(profileId);
-  const libraryHashPaths = new Set(
-    [...deviceFiles.keys(), ...managedEntries.map((entry) => entry.relativePath)].filter(
-      (relativePath) => libraryPaths.has(relativePath),
-    ),
-  );
+  const libraryHashPaths =
+    removalScope ??
+    new Set(
+      [...deviceFiles.keys(), ...managedEntries.map((entry) => entry.relativePath)].filter(
+        (relativePath) => libraryPaths.has(relativePath),
+      ),
+    );
   reportPlanProgress("hashing-library", 0, libraryHashPaths.size);
   const libraryFiles = await hashScanFiles(
     library.rootPath,
@@ -623,6 +629,7 @@ async function buildPlanForDevice(
     device: deviceFiles,
     baseline,
     managed,
+    removalScope,
     rules: database.getSelectionRules(profileId),
   });
   const operations: PlanOperation[] = domainResult.operations.map((operation) => ({
@@ -652,7 +659,11 @@ async function buildPlanForDevice(
         relativePath: comparison.relativePath,
         direction: "device",
         action: "remove",
-        reason: comparison.reason,
+        reason: removalScope
+          ? "Remove this device copy and exclude it from future syncs."
+          : comparison.reason,
+        removeAndExclude: Boolean(removalScope),
+        sourceSha256: libraryFiles.get(comparison.relativePath)?.sha256,
         bytes: comparison.bytes,
         requiresApproval: true,
         approved: false,
@@ -672,6 +683,28 @@ async function buildPlanForDevice(
         expectedDestinationSha256: deviceFiles.get(comparison.relativePath)?.sha256,
       });
     }
+  }
+  if (removalScope) {
+    const confirmed = new Set(
+      operations
+        .filter(
+          (op) =>
+            op.action === "remove" &&
+            op.removeAndExclude &&
+            op.sourceSha256 &&
+            op.expectedDestinationSha256 === op.sourceSha256 &&
+            database.ownsVerifiedCopy(profileId, op.relativePath, op.sourceSha256),
+        )
+        .map((op) => op.relativePath),
+    );
+    for (const file of removalScope) {
+      if (!confirmed.has(file))
+        throw new Error(
+          `Cannot remove “${file}”. Refresh the device and choose unchanged managed copies with matching library originals.`,
+        );
+    }
+    if (confirmed.size !== operations.length)
+      throw new Error("Unexpected operation in removal review.");
   }
   const deviceCaps = await describeVolume(musicRoot);
   const libraryCaps = await describeVolume(library.rootPath);
@@ -700,7 +733,9 @@ async function buildPlanForDevice(
   capacity.masterMeasured = masterCapacity.measured;
   const capacityResult = calculateCapacity(
     capacity,
-    operations.filter((op) => !op.unavailable && op.direction === "outbound"),
+    removalScope
+      ? operations
+      : operations.filter((op) => !op.unavailable && op.direction === "outbound"),
   );
   signal.throwIfAborted();
   const plan = createImmutablePlan({
@@ -729,7 +764,7 @@ async function buildPlanForDevice(
   await assertMount();
   if (currentScan !== startedScan) throw new Error("The library scan changed during planning.");
   plans.set(plan.id, plan);
-  planEvidence.set(plan.id, { paths: libraryHashPaths, assertMount });
+  planEvidence.set(plan.id, { paths: libraryHashPaths, removalScope, assertMount });
   return plan;
 }
 
@@ -798,6 +833,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
         incomingDirectory: library.rootPath,
         reserveBytes: capacity.reserveBytes,
         journal,
+        ownsCopy: (file, hash) => database.ownsVerifiedCopy(profile.id, file, hash),
         signal: session.signal,
         stopRequested: session.stopRequested,
         assertCurrentDevice: async () => {
@@ -819,7 +855,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
         },
         onTransfer: (progress) => sendToWindow("sync:progress", progress),
       });
-      database.finishSyncJob(plan.id, result.state);
+      database.finishSyncJob(plan.id, result.state, !!evidence.removalScope);
       return result;
     } catch (error) {
       database.finishSyncJob(plan.id, "failed");
@@ -1122,6 +1158,9 @@ handle("device:scan", async (event, profileId: unknown, volumeId: unknown) => {
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; scan stopped.");
   const result = await scanDirectory(musicRoot, { rootKind: "device" });
+  const managed = new Set(database.getManagedEntries(profileId).map((entry) => entry.relativePath));
+  for (const entry of result.entries)
+    if (entry.kind === "file") entry.managed = managed.has(entry.relativePath);
   return result;
 });
 handle("device:choose-music-directory", async (event, volumeId: unknown) => {
@@ -1215,7 +1254,9 @@ handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
   if (!Array.isArray(rules) || rules.some((rule) => !rule || typeof rule !== "object"))
     throw new Error("Invalid selection rules.");
   const safeRules = rules as SelectionRule[];
-  if (safeRules.length > 10000) throw new Error("Too many selection rules.");
+  // A removal can leave one file exception per track under a selected artist.
+  if (safeRules.length > 10000 + (currentScan?.fileCount ?? 0))
+    throw new Error("Too many selection rules.");
   if (
     safeRules.some(
       (rule) =>
@@ -1255,19 +1296,33 @@ handle("selection:get-rules", (event, profileId: unknown) => {
   assertKnownProfile(profileId);
   return database.getSelectionRules(profileId);
 });
-handle("plan:build", (event, profileId: unknown, volumeId: unknown) => {
+handle("plan:build", (event, profileId: unknown, volumeId: unknown, paths?: unknown) => {
   assertTrustedSender(event);
   if (typeof profileId !== "string" || typeof volumeId !== "string")
     throw new Error("Invalid plan scope.");
   assertKnownProfile(profileId);
   if (manualPlanning || autoSyncRunning || sessions.busy)
     throw new Error("Wait for the current sync check to finish.");
+  if (
+    paths !== undefined &&
+    (!Array.isArray(paths) ||
+      !paths.length ||
+      paths.some((file) => {
+        if (typeof file !== "string" || !isAllowedMusicFile(file)) return true;
+        const safe = validateRelativePath(file);
+        return !safe.ok || safe.path !== file;
+      }))
+  )
+    throw new Error("Invalid removal selection.");
+  const removalScope = paths ? new Set<string>(paths) : undefined;
   manualPlanning = new AbortController();
   const signal = manualPlanning.signal;
-  const speed = readUsbMbps(currentVolumes.find((volume) => volume.id === volumeId));
-  return buildPlanForDevice(profileId, volumeId, signal)
+  const speed = removalScope
+    ? undefined
+    : readUsbMbps(currentVolumes.find((volume) => volume.id === volumeId));
+  return buildPlanForDevice(profileId, volumeId, signal, removalScope)
     .then(async (plan) => {
-      if (!plan || plan.blocked || !plan.operations.length) return plan;
+      if (removalScope || !plan || plan.blocked || !plan.operations.length) return plan;
       const usbMbps = await speed;
       signal.throwIfAborted();
       // Display only. Estimates never enter the stored plan or its approval hash.

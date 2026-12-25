@@ -49,7 +49,11 @@ export interface RockSyncApi {
   renameDeviceProfile(profileId: string, label: string): Promise<DeviceProfile>;
   setSelectionRules(rules: SelectionRule[], profileId?: string): Promise<SelectionRule[]>;
   getSelectionRules(profileId: string): Promise<SelectionRule[]>;
-  buildPlan(profileId: string, volumeId: string): Promise<PlanPreview | undefined>;
+  buildPlan(
+    profileId: string,
+    volumeId: string,
+    removalPaths?: string[],
+  ): Promise<PlanPreview | undefined>;
   reviewPlan(planId: string, operationIds: string[]): Promise<SyncPlan>;
   executePlan(planId: string): Promise<ExecutionReport>;
   finishEmptyPlan(id: string): Promise<void>;

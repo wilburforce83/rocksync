@@ -14,6 +14,26 @@ const operation = (bytes: bigint, action: PlanOperation["action"] = "add"): Plan
 });
 
 describe("capacity model", () => {
+  it("permits verified removals on full devices without spending projected gains", () => {
+    const snapshot = {
+      capacityBytes: 10000n,
+      freeBytes: 0n,
+      measured: true,
+      temporaryPeakBytes: 0n,
+      reserveBytes: 500n,
+    };
+    const op = { ...operation(5000n, "remove"), removeAndExclude: true, approved: true };
+    const caps = { fat: false, exfat: true, exclusive: false };
+    assignMethods([op], caps, caps, false);
+    expect(op.unavailable).toBeUndefined();
+    expect(calculateCapacity(snapshot, [op])).toMatchObject({
+      fits: true,
+      releasesBytes: 0n,
+      projectedFreeBytes: 0n,
+    });
+    expect(calculateCapacity(snapshot, [op, operation(50n)]).fits).toBe(false);
+    expect(calculateCapacity({ ...snapshot, measured: false }, [op]).fits).toBe(false);
+  });
   it("budgets the extra staging file for serial no-clobber transfers on both sides", () => {
     const result = calculateCapacity(
       {

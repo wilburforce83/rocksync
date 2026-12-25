@@ -15,6 +15,30 @@ afterEach(async () => {
 });
 
 describe("local SQLite records", () => {
+  it("keeps a paused player paused after a separate removal job", () => {
+    const database = new AppDatabase(":memory:");
+    try {
+      database.setBooleanSetting("paused:player", true);
+      database.startSyncJob(
+        createImmutablePlan({
+          id: "remove",
+          profileId: "player",
+          libraryRoot: "/library",
+          deviceMusicRoot: "/device",
+          libraryScanGeneration: "library",
+          deviceScanGeneration: "device",
+          operations: [],
+          blocked: false,
+          blockReasons: [],
+        }),
+      );
+      database.finishSyncJob("remove", "completed", true);
+      expect(database.getBooleanSetting("paused:player")).toBe(true);
+    } finally {
+      database.close();
+    }
+  });
+
   it("estimates speed per profile from completed, comparable copies only", async () => {
     const database = new AppDatabase(":memory:");
     const journal = new SqliteJournal(database);

@@ -242,7 +242,44 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   expect(await fs.readFile(path.join(device, "unlisted.flac"), "utf8")).toBe("device only");
   expect(await fs.readdir(library)).toHaveLength(88);
   expect((await build()).operations.map((op) => op.action)).toEqual(["import"]);
+  // Browser removals are isolated from ordinary sync, explicit and persisted.
+  const remove = (paths: string[]) => invoke<SyncPlan>("plan:build", profile.id, volume.id, paths);
+  const scan = await invoke<{ entries: { relativePath: string; managed?: boolean }[] }>(
+    "device:scan",
+    profile.id,
+    volume.id,
+  );
+  expect(scan.entries.find((e) => e.relativePath === "24.flac")?.managed).toBe(true);
+  expect(scan.entries.find((e) => e.relativePath === "unlisted.flac")?.managed).toBe(false);
+  await expect(remove([])).rejects.toThrow(/Invalid/);
+  await expect(remove(["../24.flac"])).rejects.toThrow(/Invalid/);
+  await expect(remove(["unlisted.flac"])).rejects.toThrow(/Cannot remove/);
+  const scoped = await remove(["24.flac", "0.flac"]);
+  expect(scoped.operations.map((op) => op.action)).toEqual(["remove", "remove"]);
+  await expect(invoke("plan:execute", scoped.id)).rejects.toThrow(/approved/);
+  await expect(invoke("plan:review", scoped.id, ["import:unlisted.flac"])).rejects.toThrow(
+    /not in the plan/,
+  );
+  await invoke("plan:review", scoped.id, ["remove:24.flac"]);
+  expect(await fs.readFile(path.join(device, "24.flac"), "utf8")).toBe("fixture-24");
+  expect(await invoke("plan:execute", scoped.id)).toMatchObject({
+    state: "completed",
+    completedOperations: 1,
+  });
+  await expect(fs.stat(path.join(device, "24.flac"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(path.join(device, "0.flac"), "utf8")).toBe("fixture-0");
+  expect(await fs.readFile(path.join(library, "24.flac"), "utf8")).toBe("fixture-24");
+  expect(await invoke("selection:get-rules", profile.id)).toContainEqual({
+    relativePath: "24.flac",
+    state: "exclude",
+    scope: "file",
+  });
+  expect((await build()).operations.map((op) => op.action)).toEqual(["import"]);
+  const changed = await remove(["87.flac"]);
+  await invoke("plan:review", changed.id, ["remove:87.flac"]);
   await fs.writeFile(path.join(device, "87.flac"), "device changed independently");
+  await expect(invoke("plan:execute", changed.id)).rejects.toThrow(/changed/);
+  await expect(remove(["87.flac"])).rejects.toThrow(/Cannot remove/);
   const blocked = await build();
   expect(blocked.blocked).toBe(true);
   expect(blocked.blockReasons[0]).toMatch(/changed/);

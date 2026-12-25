@@ -6,8 +6,8 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import { Mounts } from "../../src/devices/mounts";
 import { confirmVolumes, listMountedVolumes } from "../../src/devices/volumes";
-import { scanDirectory } from "../../src/filesystem/scan";
-import { copyVerifiedFile } from "../../src/sync/copy";
+import { scanDirectory, sha256File } from "../../src/filesystem/scan";
+import { copyVerifiedFile, removeVerifiedCopy } from "../../src/sync/copy";
 import { describeVolume, readMacMount } from "../../src/sync/io";
 
 // Only enumerate the private image. Use the real OS identity, capacity,
@@ -100,6 +100,26 @@ it.runIf(process.platform === "darwin" && process.env.ROCKSYNC_MAC_IMAGES === "1
       expect(
         scan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.relativePath),
       ).toEqual(["Album/direct.flac", "Album/staged.flac"]);
+      const name = "Album/direct.flac";
+      const original = path.join(library, name);
+      const hash = await sha256File(original);
+      const free = async () => (await fs.statfs(player)).bavail;
+      const before = await free();
+      await removeVerifiedCopy(
+        library,
+        player,
+        name,
+        BigInt((await fs.stat(original)).size),
+        hash,
+        {
+          ownsCopy: () => true,
+          beforeCommit: check,
+        },
+      );
+      await expect(fs.stat(path.join(player, name))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await sha256File(original)).toBe(hash);
+      expect(await sha256File(path.join(player, "Album/staged.flac"))).toBe(hash);
+      await vi.waitFor(async () => expect(await free()).toBeGreaterThan(before));
     } finally {
       // Never traverse a still-mounted filesystem for fixture cleanup.
       await run("/usr/bin/hdiutil", ["detach", player]);

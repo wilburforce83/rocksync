@@ -3,6 +3,8 @@ export type EntryKind = "file" | "directory";
 export type EvidenceStatus = "complete" | "unreadable" | "inaccessible" | "unsupported";
 
 export interface FileEvidence {
+  /** Device browser hint only. The main process checks ownership again before removal. */
+  managed?: boolean;
   relativePath: string;
   kind: "file";
   bytes: bigint;
@@ -143,6 +145,8 @@ export interface CopyCheckpoint {
 }
 
 export interface PlanOperation {
+  /** Explicit device-browser request to reclaim space and exclude this copy from sync. */
+  removeAndExclude?: boolean;
   method?: TransferMethod;
   sourceModifiedAtMs?: number;
   sourceChangedAtMs?: number;
@@ -201,6 +205,7 @@ export interface DeviceChange {
 }
 
 export interface SyncProgress {
+  removing?: boolean;
   profileId?: string;
   changes?: DeviceChange[];
   planId: string;
