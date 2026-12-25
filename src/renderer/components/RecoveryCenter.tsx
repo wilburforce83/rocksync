@@ -148,7 +148,7 @@ export default function RecoveryCenter({
             </button>
             <button
               type="button"
-              className="recoveryCleanupAll syncButton"
+              className="recoveryCleanupAll"
               onClick={onCleanupAll}
               disabled={busy}
             >

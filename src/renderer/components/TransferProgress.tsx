@@ -67,7 +67,7 @@ export function TransferEstimate({
       <strong>
         {estimate
           ? "Estimated transfer · " + duration(estimate)
-          : "RockSync will estimate the time as it verifies files"}
+          : "Estimate available during transfer"}
       </strong>
     </span>
   );

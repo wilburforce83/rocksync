@@ -15,7 +15,21 @@ import type {
   RecoveryCleanupSummary,
 } from "./types";
 
+export type WindowCommand =
+  | "about"
+  | "settings"
+  | "library"
+  | "scan"
+  | "refresh"
+  | "review"
+  | "find"
+  | "switch"
+  | "centre"
+  | "shortcuts";
+
 export interface RockSyncApi {
+  setAppearance(theme: "light" | "dark"): Promise<void>;
+  onCommand(callback: (command: WindowCommand) => void): () => void;
   getSnapshot(): Promise<AppSnapshot>;
   chooseLibrary(): Promise<{ library?: LibraryRecord; scan?: ScanResult; cancelled: boolean }>;
   scanLibrary(): Promise<ScanResult | undefined>;

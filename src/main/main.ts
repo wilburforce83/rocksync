@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  nativeTheme,
   session,
   shell,
   type IpcMainInvokeEvent,
@@ -11,6 +12,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import started from "electron-squirrel-startup";
+import { installMenu } from "./menu";
 import { AppDatabase } from "../db/database";
 import { readUsbMbps } from "../devices/link-speed";
 import { Mounts } from "../devices/mounts";
@@ -996,6 +998,7 @@ function createWindow(): BrowserWindow {
     },
   });
 
+  installMenu(mainWindow);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
@@ -1019,6 +1022,7 @@ app
   });
 
 async function asyncStartup() {
+  nativeTheme.themeSource = "dark";
   database = new AppDatabase(path.join(app.getPath("userData"), "rocksync.sqlite"));
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
@@ -1063,6 +1067,12 @@ app.on("before-quit", (event) => {
   }
   databaseClosed = true;
   database?.close();
+});
+
+handle("window:appearance", (event, theme: unknown) => {
+  assertTrustedSender(event);
+  if (theme !== "light" && theme !== "dark") throw new Error("Invalid window appearance.");
+  nativeTheme.themeSource = theme;
 });
 
 handle("app:get-snapshot", (event) => {

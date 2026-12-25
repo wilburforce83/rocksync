@@ -60,6 +60,21 @@ async function run() {
     await waitFor(el);
     await evaluate(el + ".click()");
   }
+  async function selectDevice(label) {
+    await evaluate(`(() => {
+      const picker = document.querySelector(".volumeSelector");
+      picker.value = [...picker.options].find(option => option.text.startsWith(${JSON.stringify(label)})).value;
+      picker.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+  }
+  async function capture(name) {
+    if (process.env.ROCKSYNC_CAPTURE_SCREENSHOTS !== "1") return;
+    await delay(160);
+    const dir = path.join(root, "docs", "screenshots");
+    await mkdir(dir, { recursive: true });
+    const image = await window.capturePage();
+    await writeFile(path.join(dir, name + ".png"), image.toPNG());
+  }
   async function visible(selector) {
     await waitFor(`document.querySelector('${selector}')`);
     const rect = await evaluate(`(() => {
@@ -82,14 +97,91 @@ async function run() {
   await waitFor("document.body.textContent.includes('Synthetic Clip Zip')");
   await evaluate("window.confirm = () => true; true");
   const body = () => evaluate("document.body.textContent");
-  assert.match(await body(), /Master library/);
+  assert.match(await body(), /Library/);
   assert.doesNotMatch(await body(), /auto-adds/i);
   assert.equal(await evaluate("document.documentElement.dataset.theme"), "dark");
   assert.doesNotMatch(await body(), /Read-only image/);
-  await click("button.volumeRow", "Synthetic Clip Zip");
+  await selectDevice("Synthetic Clip Zip");
   await waitFor(
     "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
   );
+  assert.ok(!(await evaluate("document.querySelector('.appToolbar img')")));
+  await visible(".capacityStrip");
+  const key = (value, modifiers = {}) =>
+    evaluate(
+      `document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:${JSON.stringify(value)},...${JSON.stringify(modifiers)}}));true`,
+    );
+  const focus = (selector) =>
+    evaluate(`document.querySelector(${JSON.stringify(selector)}).focus();true`);
+  const type = (selector, value) =>
+    evaluate(`(()=> {
+    const field=document.querySelector(${JSON.stringify(selector)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(value)});
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  const current = () =>
+    evaluate("document.querySelector('.libraryPane [data-current=true] .treeName')?.textContent");
+  await focus(".libraryPane .folderTree");
+  await key("ArrowRight");
+  await key("ArrowDown");
+  assert.equal(await current(), "Album");
+  await key(" ");
+  await waitFor(
+    "document.querySelector('.libraryPane input[aria-label=\"Deselect Artist/Album\"]')",
+  );
+  await key(" ");
+  await key("ArrowLeft");
+  assert.equal(await current(), "Artist");
+  await key("Enter");
+  await waitFor("document.querySelectorAll('.libraryPane .treeRow').length===1");
+  await key("F6");
+  assert.ok(await evaluate("document.activeElement.matches('.deviceTree')"));
+  await key("f", { ctrlKey: true });
+  assert.ok(await evaluate("document.activeElement.matches('.devicePaneWrap input[type=search]')"));
+  await type(".devicePaneWrap input[type=search]", "bonus");
+  await waitFor("document.querySelectorAll('.deviceTree .treeRow').length===2");
+  await click('.deviceTree [aria-label="Collapse Unlisted"]');
+  await waitFor("document.querySelectorAll('.deviceTree .treeRow').length===1");
+  await type(".devicePaneWrap input[type=search]", "");
+  await waitFor("document.querySelectorAll('.deviceTree .treeRow').length===2");
+  await focus(".paneSplitter");
+  await key("ArrowLeft");
+  await waitFor("localStorage.getItem('rocksync.paneSplit')==='48'");
+  await key("Enter");
+  await waitFor("localStorage.getItem('rocksync.paneSplit')==='50'");
+  const { x, y } = await evaluate(
+    "(()=>{const r=document.querySelector('.paneSplitter').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+60)}})()",
+  );
+  for (const [event, delta] of [
+    ["mouseDown", 0],
+    ["mouseMove", 96],
+    ["mouseUp", 96],
+  ]) {
+    window.webContents.sendInputEvent({
+      type: event,
+      x: x + delta,
+      y,
+      button: "left",
+      clickCount: 1,
+      modifiers: event === "mouseMove" ? ["leftButtonDown"] : [],
+    });
+    await delay(70);
+  }
+  await waitFor("Number(localStorage.getItem('rocksync.paneSplit'))>55");
+  window.webContents.send("window:command", "centre");
+  await waitFor("localStorage.getItem('rocksync.paneSplit')==='50'");
+  window.webContents.send("window:command", "settings");
+  await visible(".settingsPanel button");
+  await type(".settingsPanel form input", "Test player");
+  await click(".settingsPanel button", "Rename");
+  await waitFor("document.querySelector('#device-heading').textContent==='Test player'");
+  await type(".settingsPanel form input", "Synthetic Clip Zip");
+  await click(".settingsPanel button", "Rename");
+  await waitFor("document.querySelector('#device-heading').textContent==='Synthetic Clip Zip'");
+  await click(".settingsPanel button", "About");
+  await visible(".aboutPanel img");
+  await click(".aboutPanel button");
+  await waitFor("!document.querySelector('dialog')");
   const badgeColour = () =>
     evaluate("getComputedStyle(document.querySelector('.libraryPane .treeStatus')).color");
   assert.equal(await badgeColour(), "rgb(240, 151, 146)");
@@ -103,27 +195,27 @@ async function run() {
   await visible(".recoveryPanel .reviewHeader button");
   await visible(".recoveryCleanupAll");
   await click(".recoveryPanel button", "Close");
-  await click(".statusBar .reviewButton");
+  await click(".syncActions .reviewButton");
   await visible(".recoveryCleanupAll");
   await evaluate("document.querySelector('dialog').requestClose()");
   await waitFor("!document.querySelector('.reviewOverlay')");
-  await click(".statusBar .syncButton");
+  await click(".syncActions .syncButton");
   await waitFor("document.body.textContent.includes('Test journal unavailable')");
   await click("button", "Try again");
   await visible(".recoveryCleanupAll");
   await click(".recoveryCleanupAll");
   await waitFor("!document.querySelector('.reviewOverlay')");
-  await click(".statusBar .syncButton");
+  await click(".syncActions .syncButton");
   await visible(".syncSummaryPanel .syncButton");
   assert.match(await body(), /USB link 480 Mb\/s/);
   assert.match(await body(), /Previous sync 2.00 MB\/s/);
   assert.match(await body(), /Estimated transfer · 2 min/);
-  await click(".syncSummaryPanel button", "Review details");
+  await click(".syncSummaryPanel button", "Review changes");
   await visible(".reviewPanel .reviewHeader button");
   await click(".reviewOperation:last-child input");
   await waitFor("document.body.textContent.includes('Estimated transfer · under 1 min')");
   await click(".reviewPanel button", "Close");
-  await click(".statusBar .syncButton");
+  await click(".syncActions .syncButton");
   await click(".syncSummaryPanel .syncButton");
   await visible(".transferStrip progress");
   await waitFor("document.querySelector('.libraryPane .treeStatus')?.textContent === 'On device'");
@@ -136,22 +228,25 @@ async function run() {
   window.setSize(900, 600);
   await waitFor("innerWidth<=900");
   await visible(".transferEta");
-  await visible(".statusBar button:not([disabled])");
-  await click(".statusBar .syncButton", "Stop after this file");
+  await capture("transfer");
+  await visible(".syncActions button:not([disabled])");
+  await click(".syncActions .syncButton", "Stop after this file");
   await waitFor("document.body.textContent.includes('Stopping…')");
-  await visible(".statusBar .syncButton");
+  await visible(".syncActions .syncButton");
   window.webContents.send("fixture:finish");
   await waitFor("document.body.textContent.includes('Sync stopped after 1 item')");
-  await click(".statusBar .syncButton", "Resume sync");
+  await click(".syncActions .syncButton", "Resume sync");
   await click(".syncSummaryPanel .syncButton");
   await visible(".transferStrip progress");
   window.webContents.send("fixture:finish");
   await waitFor("document.body.textContent.includes('Synchronised 2 items')");
   assert.ok(await evaluate("!document.querySelector('.transferStrip')"));
   window.setSize(1180, 760);
-  await click(".readOnlyToggle input");
+  await click(".settingsButton");
+  await click(".settingsPanel .readOnlyToggle input");
   assert.match(await body(), /Read-only image/);
-  await click(".readOnlyToggle input");
+  await click(".settingsPanel .readOnlyToggle input");
+  await click(".settingsPanel button", "Done");
   await click(".toolbarActions button", "Change library");
   await click(".toolbarActions button", "Scan");
   await waitFor("document.body.textContent.includes('2 songs')");
@@ -185,6 +280,7 @@ async function run() {
   await waitFor(
     "document.querySelector('.libraryPane [aria-label=\"Deselect Artist/Album/cover.jpg\"]')",
   );
+
   await click('.deviceTree [aria-label="Collapse Artist"]');
   await click('.deviceTree [aria-label="Select Unlisted for import"]');
   await waitFor(
@@ -192,8 +288,8 @@ async function run() {
   );
   await click('.libraryPane [aria-label="Collapse Artist"]');
   assert.doesNotMatch(await body(), /track\.mp3/);
-  await click(".volumeRow", "Unregistered Clip Zip");
-  await click("button", "Set up selected device");
+  await selectDevice("Unregistered Clip Zip");
+  await click("button", "Set up device");
   await waitFor("document.body.textContent.includes('Set up Unregistered Clip Zip')");
   await click("button", "Choose music folder");
   await waitFor(
@@ -201,9 +297,14 @@ async function run() {
   );
   assert.match(await body(), /Not in library/);
   const theme = await evaluate("document.documentElement.dataset.theme");
-  await click('[aria-label="Toggle light and dark theme"]');
+  await click(".settingsButton");
+  await evaluate(
+    "document.querySelector('.settingsPanel select').value='light'; document.querySelector('.settingsPanel select').dispatchEvent(new Event('change',{bubbles:true}));true",
+  );
+  await click(".settingsPanel button", "Done");
   await waitFor(`document.documentElement.dataset.theme !== "${theme}"`);
-  await click(".statusBar .reviewButton");
+
+  await click(".syncActions .reviewButton");
   await waitFor("document.querySelectorAll('.reviewOperation').length === 1763");
   await visible(".planBlock");
   assert.match(await body(), /Add or update on device/);
@@ -224,6 +325,67 @@ async function run() {
     await writeFile(path.join(screenshots, "workbench-review.png"), image.toPNG());
   }
 
+  await click(".reviewPanel .reviewHeader button");
+  await waitFor("!document.querySelector('dialog')");
+  window.webContents.send("fixture:dense");
+  window.setSize(1180, 760);
+  await click(".toolbarActions button", "Change library");
+  await waitFor(
+    "document.querySelector('.libraryPane .paneStats').textContent.includes('201 albums')",
+  );
+  await click(".devicePicker button");
+  await waitFor("document.querySelector('.deviceTree')");
+  await selectDevice("Synthetic Clip Zip");
+  await waitFor(
+    "document.querySelector('#device-heading').textContent==='Synthetic Clip Zip' && document.querySelector('.deviceTree')",
+  );
+  await click('.libraryPane [aria-label="Expand Z Archives"]');
+  await focus(".libraryPane .folderTree");
+  await key("End");
+  assert.equal(await current(), "Recording 2499.mp3");
+  assert.ok(await evaluate("document.querySelectorAll('.libraryPane .treeRow').length<75"));
+  await visible(".libraryPane [data-current=true]");
+  await key("Home");
+  await click('.libraryPane [aria-label="Collapse Z Archives"]');
+  for (const side of [".libraryPane", ".deviceTree"]) {
+    await click(side + ' [aria-label="Expand Amber Lines"]');
+    await click(side + ' [aria-label="Expand Amber Lines/Coastal Sketches"]');
+  }
+  await click(".settingsButton");
+  await click(".settingsPanel button", "Done");
+  window.webContents.sendInputEvent({ type: "mouseMove", x: 1, y: 1 });
+  await evaluate("document.activeElement.blur();true");
+  await capture("workbench-light");
+  await click(".settingsButton");
+  await evaluate(
+    "document.querySelector('.settingsPanel select').value='dark';document.querySelector('.settingsPanel select').dispatchEvent(new Event('change',{bubbles:true}));true",
+  );
+  await click(".settingsPanel button", "Done");
+  await capture("workbench-dark");
+  for (const width of [1440, 900]) {
+    window.setSize(width, width === 900 ? 600 : 900);
+    await delay(120);
+    for (const zoom of [1, 1.25, 1.5, 2]) {
+      window.webContents.setZoomFactor(zoom);
+      await delay(130);
+      const overflow = await evaluate(
+        `[...document.querySelectorAll('.appToolbar,.workbench,.paneTools,.treeRow,.statusBar,.capacityStrip,.paneHeader')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className)`,
+      );
+      assert.deepEqual(
+        overflow,
+        [],
+        "Window " + width + " at " + zoom + "x has overflow in " + overflow.join(", "),
+      );
+      await visible(".syncActions .syncButton");
+      if (zoom === 1) {
+        await visible(".capacityStrip");
+        assert.ok(
+          await evaluate("document.querySelector('.deviceTree').clientHeight > innerHeight*0.55"),
+        );
+      }
+    }
+    window.webContents.setZoomFactor(1);
+  }
   assert.deepEqual(errors, []);
   console.log("RockSync GUI tests passed");
   window.destroy();

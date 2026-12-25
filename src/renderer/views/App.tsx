@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FolderPresence } from "../folder-presence";
-import FolderTree from "../components/FolderTree";
-import DevicePane from "../components/DevicePane";
+import FileBrowser from "../components/FileBrowser";
+import Icon from "../components/Icon";
+import PaneHeader from "../components/PaneHeader";
+import Splitter from "../components/Splitter";
 import CapacityStrip from "../components/CapacityStrip";
 import TransferProgress, {
   createProgressStore,
@@ -12,7 +14,7 @@ import Modal from "../components/Modal";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
 import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
-import { selectedBytes, selectSubtree, selectionStates } from "../../domain/selection";
+import { selectSubtree, selectionStates } from "../../domain/selection";
 import { formatBytes } from "../../domain/capacity";
 import { getVisibleVolumes } from "../device-view";
 import type {
@@ -36,7 +38,7 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
 };
 
 function countLabel(count: number, singular: string): string {
-  return `${count} ${count === 1 ? singular : `${singular}s`}`;
+  return `${count.toLocaleString()} ${count === 1 ? singular : `${singular}s`}`;
 }
 
 function displayError(error: unknown, fallback: string): string {
@@ -56,22 +58,25 @@ function describePlanProgress(progress: PlanProgress): string {
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
-  const [search, setSearch] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [settingsError, setSettingsError] = useState("");
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
   const [showReadOnlyVolumes, setShowReadOnlyVolumes] = useState(false);
   const deviceRequest = useRef(0);
   const [loadingDevice, setLoadingDevice] = useState(false);
   const [importRules, setImportRules] = useState<SelectionRule[]>([]);
   const [deviceScan, setDeviceScan] = useState<import("../../shared/types").ScanResult>();
-  const [deviceSearch, setDeviceSearch] = useState("");
-  const [librarySort, setLibrarySort] = useState<"name" | "size">("name");
-  const [deviceSort, setDeviceSort] = useState<"name" | "size">("name");
-  const [libraryFilter, setLibraryFilter] = useState<"all" | "selected" | "unselected">("all");
-  const [paneSplit, setPaneSplit] = useState(
-    () => Number(localStorage.getItem("rocksync.paneSplit")) || 50,
+  const [{ message, tone }, setStatus] = useState<{
+    message: string;
+    tone: "normal" | "failed" | "success" | "warning";
+  }>({ message: "Ready", tone: "normal" });
+  const setMessage = useCallback(
+    (message: string, tone: "normal" | "failed" | "success" | "warning" = "normal") =>
+      setStatus({ message, tone }),
+    [],
   );
-  const paneResizeCleanup = useRef<(() => void) | undefined>(undefined);
-  const [message, setMessage] = useState("Ready. No library has been selected.");
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     localStorage.getItem("rocksync.theme") === "light" ? "light" : "dark",
   );
@@ -108,6 +113,7 @@ export default function App() {
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [setupError, setSetupError] = useState("");
   const [setupLabel, setSetupLabel] = useState("");
 
   useEffect(() => {
@@ -116,46 +122,20 @@ export default function App() {
       .then((next) => {
         setSnapshot(next);
         if (next.recoveryJobs.length > 0) {
-          setMessage(
-            `${next.recoveryJobs.length} previous sync job${next.recoveryJobs.length === 1 ? "" : "s"} need recovery review before another sync.`,
-          );
+          setMessage("Review the interrupted sync before continuing.", "warning");
         } else if (next.scan)
           setMessage(
             `Last scan: ${next.scan.fileCount} tracks, ${formatBytes(next.scan.totalBytes)}.`,
           );
       })
       .catch((error: unknown) =>
-        setMessage(error instanceof Error ? error.message : "Unable to load local state."),
+        setMessage(displayError(error, "Unable to load local state."), "failed"),
       );
     const volumeTimer = window.setInterval(() => void refreshVolumes(false), 5000);
     return () => {
       window.clearInterval(volumeTimer);
     };
   }, []);
-
-  useEffect(() => {
-    localStorage.setItem("rocksync.paneSplit", String(paneSplit));
-  }, [paneSplit]);
-
-  function startPaneResize(event: import("react").MouseEvent<HTMLDivElement>) {
-    event.preventDefault();
-    paneResizeCleanup.current?.();
-    const workbench = event.currentTarget.parentElement;
-    const move = (moveEvent: MouseEvent) => {
-      const bounds = workbench?.getBoundingClientRect();
-      if (!bounds) return;
-      const next = ((moveEvent.clientX - bounds.left) / bounds.width) * 100;
-      setPaneSplit(Math.max(28, Math.min(72, next)));
-    };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      paneResizeCleanup.current = undefined;
-    };
-    paneResizeCleanup.current = up;
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  }
 
   const refreshRecovery = useCallback(async () => {
     const request = ++recoveryRequest.current;
@@ -224,7 +204,7 @@ export default function App() {
       if (remaining?.length === 0) {
         setRecoveryOpen(false);
         setRecoveryMessage("");
-        setMessage("Recovery complete. You can synchronise now.");
+        setMessage("Recovery complete.", "success");
       } else if (remaining) {
         setRecoveryMessage("Item cleared. Use Clean up all to finish the remaining records.");
       }
@@ -325,7 +305,16 @@ export default function App() {
   useEffect(
     () =>
       window.rocksync.onAutomaticSyncStatus((status) => {
-        setMessage(status.message);
+        setMessage(
+          status.message,
+          status.state === "failed" || status.state === "blocked"
+            ? "failed"
+            : status.state === "completed"
+              ? "success"
+              : status.state === "paused"
+                ? "warning"
+                : "normal",
+        );
         setAutoPlanId(status.state === "syncing" ? status.planId : undefined);
         setAutomaticSyncing(status.state === "checking" || status.state === "syncing");
         if (status.state === "failed") void refreshRecovery();
@@ -346,15 +335,12 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    void window.rocksync
+      .setAppearance(theme)
+      .catch(() => setMessage("Could not update the window appearance.", "warning"));
     localStorage.setItem("rocksync.theme", theme);
   }, [theme]);
 
-  const selected = useMemo(
-    () =>
-      presence?.missingBytes(libraryStates) ??
-      (snapshot.scan ? selectedBytes(snapshot.scan.entries, snapshot.rules) : 0n),
-    [presence, libraryStates, snapshot.scan, snapshot.rules],
-  );
   const libraryStats = useMemo(
     () => getCollectionStats(snapshot.scan?.entries ?? []),
     [snapshot.scan?.entries],
@@ -368,15 +354,25 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedVolume) {
+      setPlan(undefined);
+      setSetupOpen(false);
       ++deviceRequest.current;
       setLoadingDevice(false);
       setDeviceScan(undefined);
       return;
     }
-    if (selectedVolume && !visibleVolumes.some((volume) => volume.id === selectedVolume.id)) {
+    if (
+      !visibleVolumes.some(
+        (volume) =>
+          volume.id === selectedVolume.id &&
+          volume.volumeIdentity === selectedVolume.volumeIdentity,
+      )
+    ) {
       setSelectedVolume(undefined);
       setDeviceScan(undefined);
-      setMessage("Device disconnected or hidden.");
+      setReviewOpen(false);
+      setSyncSummaryOpen(false);
+      setMessage("Device disconnected or hidden.", "warning");
     }
   }, [selectedVolume, visibleVolumes]);
 
@@ -386,10 +382,34 @@ export default function App() {
       setSnapshot((current) => ({ ...current, volumes }));
       setSelectedVolume((current) => {
         if (!current) return undefined;
-        return volumes.find((volume) => volume.id === current.id);
+        return (
+          volumes.find(
+            (volume) =>
+              volume.id === current.id && volume.volumeIdentity === current.volumeIdentity,
+          ) ?? current
+        );
       });
     } catch {
-      setMessage("Mounted-volume discovery is unavailable on this host.");
+      setMessage("Mounted-volume discovery is unavailable on this host.", "failed");
+    }
+  }
+
+  async function refreshDevices() {
+    setMessage("Refreshing devices…");
+    setBusy(true);
+    try {
+      const volumes = await window.rocksync.listVolumes(true);
+      setSnapshot((current) => ({ ...current, volumes }));
+      const match = volumes.find(
+        (item) =>
+          item.id === selectedVolume?.id && item.volumeIdentity === selectedVolume?.volumeIdentity,
+      );
+      if (selectedVolume && match && profileForSelectedVolume()) await selectVolume(match);
+      else setMessage("Device list refreshed.");
+    } catch (error) {
+      setMessage(displayError(error, "Unable to refresh devices."), "failed");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -398,6 +418,7 @@ export default function App() {
     try {
       const result = await window.rocksync.chooseLibrary();
       if (!result.cancelled && result.library) {
+        setPlan(undefined);
         setSnapshot((current) => ({ ...current, library: result.library, scan: result.scan }));
         setMessage(
           result.scan?.complete
@@ -406,13 +427,15 @@ export default function App() {
         );
       }
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Unable to choose that library.");
+      setMessage(displayError(error, "Unable to choose that library."), "failed");
     } finally {
       setBusy(false);
     }
   }
 
   async function scanLibrary() {
+    setMessage("Scanning library…");
+    setPlan(undefined);
     setBusy(true);
     try {
       const scan = await window.rocksync.scanLibrary();
@@ -427,7 +450,7 @@ export default function App() {
         setMessage("Choose a library before scanning.");
       }
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "The library scan failed.");
+      setMessage(displayError(error, "The library scan failed."), "failed");
     } finally {
       setBusy(false);
     }
@@ -445,20 +468,14 @@ export default function App() {
           ? { ...current, rules }
           : current,
       );
-      setMessage(
-        snapshot.deviceProfiles.some(
-          (profile) => profile.id === snapshot.activeProfileId && profile.autoSyncEnabled,
-        )
-          ? "Selection saved."
-          : "Selection saved. Choose Synchronise when ready.",
-      );
+      setMessage("Selection saved.");
     } catch (error: unknown) {
       setSnapshot((current) =>
         current.activeProfileId === profileId && current.rules === nextRules
           ? { ...current, rules: previous }
           : current,
       );
-      setMessage(error instanceof Error ? error.message : "Unable to save selection.");
+      setMessage(displayError(error, "Unable to save selection."), "failed");
     }
   }
 
@@ -479,6 +496,7 @@ export default function App() {
       setMessage("Read-only volumes cannot be set up for synchronisation.");
       return;
     }
+    setSetupError("");
     setSetupLabel(selectedVolume.label);
     setSetupOpen(true);
   }
@@ -531,11 +549,11 @@ export default function App() {
       setSetupOpen(false);
       setMessage(
         scan
-          ? `${profile.label} registered and scanned. Its marker was written only inside the authorised music directory.`
-          : `${profile.label} registered. Its marker was written only inside the authorised music directory; scan it again when the device is ready.`,
+          ? `${profile.label} registered and scanned.`
+          : `${profile.label} registered. Refresh the device to try scanning again.`,
       );
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Unable to register that device.");
+      setSetupError(displayError(error, "Unable to register that device."));
     } finally {
       setBusy(false);
     }
@@ -551,7 +569,7 @@ export default function App() {
   }
 
   function profileForSelectedVolume() {
-    return selectedVolume
+    return selectedVolume?.volumeIdentity
       ? snapshot.deviceProfiles.find(
           (profile) => profile.volumeId === selectedVolume.volumeIdentity,
         )
@@ -562,9 +580,12 @@ export default function App() {
     const request = ++deviceRequest.current;
     setPlan(undefined);
     setSelectedVolume(volume);
-    const profile = snapshot.deviceProfiles.find((item) => item.volumeId === volume.volumeIdentity);
+    const profile =
+      volume.volumeIdentity &&
+      snapshot.deviceProfiles.find((item) => item.volumeId === volume.volumeIdentity);
     if (!profile) {
       setDeviceScan(undefined);
+      setMessage(volume.isReadOnly ? "Read-only volume." : "Set up this device to synchronise.");
       setSnapshot((current) => ({
         ...current,
         activeProfileId: "development-device",
@@ -598,6 +619,7 @@ export default function App() {
         rulesLoaded
           ? "Could not read the device. Check the connection and select it again."
           : "Could not load the saved selection. Select the device again.",
+        "failed",
       );
     } finally {
       if (request === deviceRequest.current) setLoadingDevice(false);
@@ -608,6 +630,7 @@ export default function App() {
     const profile = profileForSelectedVolume();
     if (!profile) return;
     try {
+      setSettingsError("");
       const updated = await window.rocksync.setAutoSync(profile.id, enabled);
       setSnapshot((current) => ({
         ...current,
@@ -619,16 +642,17 @@ export default function App() {
         enabled ? "New selections will copy automatically." : "Automatic copying switched off.",
       );
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Unable to change automatic sync.");
+      setSettingsError(displayError(error, "Unable to change automatic sync."));
     }
   }
 
   async function renameSelectedProfile() {
     const profile = profileForSelectedVolume();
     if (!profile) return;
-    const label = window.prompt("Device profile name", profile.label)?.trim();
+    const label = profileName.trim();
     if (!label || label === profile.label) return;
     try {
+      setSettingsError("");
       const updated = await window.rocksync.renameDeviceProfile(profile.id, label);
       setSnapshot((current) => ({
         ...current,
@@ -638,7 +662,7 @@ export default function App() {
       }));
       setMessage(`Renamed device profile to ${updated.label}.`);
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Unable to rename the device profile.");
+      setSettingsError(displayError(error, "Unable to rename the device profile."));
     }
   }
 
@@ -684,11 +708,12 @@ export default function App() {
       setReviewOpen(true);
       setMessage(
         nextPlan.blocked
-          ? "Plan blocked; review the reasons before any write."
+          ? "Sync blocked. Review the changes."
           : `Plan ready: ${nextPlan.operations.length} proposed operation${nextPlan.operations.length === 1 ? "" : "s"}.`,
+        nextPlan.blocked ? "failed" : "normal",
       );
     } catch (error: unknown) {
-      setMessage(displayError(error, "Unable to build a plan."));
+      setMessage(displayError(error, "Unable to build a plan."), "failed");
     } finally {
       setBusy(false);
       setPlanning(false);
@@ -701,10 +726,10 @@ export default function App() {
     try {
       const approved = await window.rocksync.reviewPlan(plan.id, [...reviewedOperationIds]);
       setPlan({ ...approved, transferInfo: plan.transferInfo });
-      setMessage("Selection approved. You can synchronise whenever you are ready.");
+      setMessage("Selection approved.");
     } catch (error: unknown) {
       setReviewOpen(false);
-      setMessage(error instanceof Error ? error.message : "Unable to approve this plan.");
+      setMessage(displayError(error, "Unable to approve this plan."), "failed");
     } finally {
       setBusy(false);
     }
@@ -739,6 +764,7 @@ export default function App() {
         result.state === "completed"
           ? `Synchronised ${countLabel(result.completedOperations, "item")} · ${formatTransferSize(result.verifiedBytes)} copied.`
           : (result.error ?? "Synchronisation stopped safely."),
+        result.state === "completed" ? "success" : "failed",
       );
       if (result.state === "completed") {
         setPlan(undefined);
@@ -759,7 +785,7 @@ export default function App() {
     } catch (error: unknown) {
       transfer.update();
       setManualPlanId(undefined);
-      setMessage(displayError(error, "Synchronisation could not start."));
+      setMessage(displayError(error, "Synchronisation could not start."), "failed");
       await refreshRecovery();
     } finally {
       setPlan(undefined);
@@ -794,22 +820,23 @@ export default function App() {
           await window.rocksync.finishEmptyPlan(nextPlan.id);
           setPaused(profile.id, false);
         }
-        setMessage("Already up to date. Nothing needs to be copied.");
+        setMessage("Already up to date.", "success");
         return;
       }
       if (nextPlan.blocked || !isSafeAutomaticAddPlan(nextPlan)) {
         setReviewOpen(true);
         setMessage(
           nextPlan.blocked
-            ? "RockSync needs your attention before it can synchronise."
-            : "Some changes need a closer look before they can be applied.",
+            ? "Sync blocked. Review the changes."
+            : "Review changes before synchronising.",
+          nextPlan.blocked ? "failed" : "warning",
         );
         return;
       }
       setSyncSummaryOpen(true);
       setMessage("Ready to synchronise.");
     } catch (error: unknown) {
-      setMessage(displayError(error, "Synchronisation could not start."));
+      setMessage(displayError(error, "Synchronisation could not start."), "failed");
     } finally {
       setBusy(false);
       setPlanning(false);
@@ -829,7 +856,8 @@ export default function App() {
       setMessage("Synchronising…");
       await executeApprovedPlan(approvedPlan);
     } catch (error: unknown) {
-      setMessage(displayError(error, "Synchronisation could not start."));
+      setSyncSummaryOpen(false);
+      setMessage(displayError(error, "Synchronisation could not start."), "failed");
       setBusy(false);
     }
   }
@@ -846,7 +874,7 @@ export default function App() {
       await window.rocksync.stopPlan(activePlanId);
     } catch (error) {
       setStoppingId(undefined);
-      setMessage(displayError(error, "Could not stop sync."));
+      setMessage(displayError(error, "Could not stop sync."), "failed");
     }
   }
 
@@ -856,7 +884,7 @@ export default function App() {
       await window.rocksync.cancelPlan(activePlanId);
       setMessage("Cancellation requested; the current file will stop at the next safe boundary.");
     } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Unable to cancel synchronisation.");
+      setMessage(displayError(error, "Unable to cancel synchronisation."), "failed");
     }
   }
 
@@ -865,7 +893,7 @@ export default function App() {
     try {
       await window.rocksync.cancelPlanning();
     } catch (error) {
-      setMessage(displayError(error, "Unable to stop the file checks."));
+      setMessage(displayError(error, "Unable to stop the file checks."), "failed");
     }
   }
 
@@ -905,319 +933,536 @@ export default function App() {
   );
   const transferBusy = busy || Boolean(activePlanId) || automaticSyncing || loadingDevice;
 
+  const profile = profileForSelectedVolume();
+  const libraryFiles = useMemo(
+    () =>
+      snapshot.scan?.complete
+        ? new Set(snapshot.scan.entries.filter((e) => e.kind === "file").map((e) => e.relativePath))
+        : undefined,
+    [snapshot.scan],
+  );
+  const selection = useMemo(() => {
+    let count = 0,
+      bytes = 0n;
+    for (const entry of snapshot.scan?.entries ?? []) {
+      if (entry.kind === "file" && libraryStates.get(entry.relativePath) === "checked") {
+        count++;
+        bytes += entry.bytes;
+      }
+    }
+    return { count, bytes };
+  }, [snapshot.scan, libraryStates]);
+  const selected = useMemo(
+    () => presence?.missingBytes(libraryStates) ?? selection.bytes,
+    [presence, libraryStates, selection],
+  );
+  const needsRecovery = snapshot.recoveryJobs.length > 0;
+  const unavailable = !snapshot.library
+    ? "Choose a library first"
+    : !selectedVolume
+      ? "Choose a device first"
+      : selectedVolume.isReadOnly
+        ? "This device is read-only"
+        : !profile
+          ? "Set up the device first"
+          : "";
+  const actionDisabled = transferBusy || (!needsRecovery && !!unavailable);
+  const editingDisabled =
+    transferBusy || (!!selectedVolume && (!profile || selectedVolume.isReadOnly));
+  const savedProfile = snapshot.deviceProfiles.find((item) => item.id === snapshot.activeProfileId);
+  const lastPane = useRef<"library" | "device">("library");
+
+  useEffect(() => {
+    function command(action: import("../../shared/ipc").WindowCommand) {
+      if (document.querySelector("dialog[open]")) return;
+      const pane = (side: string) =>
+        document.querySelector<HTMLElement>(
+          side === "library" ? ".libraryPane" : ".devicePaneWrap",
+        );
+      if (action === "find") {
+        const field = pane(lastPane.current)?.querySelector(
+          "input[type=search]",
+        ) as HTMLInputElement | null;
+        if (field) {
+          field.focus();
+          field.select();
+        } else
+          document
+            .querySelector<HTMLElement>(
+              lastPane.current === "device" ? ".volumeSelector" : "[data-command=library]",
+            )
+            ?.focus();
+      } else if (action === "switch") {
+        lastPane.current = lastPane.current === "device" ? "library" : "device";
+        const target = pane(lastPane.current);
+        const list =
+          target?.querySelector<HTMLElement>(".folderTree") ??
+          target?.querySelector<HTMLElement>("button:enabled");
+        if (list) list.focus();
+        else command("find");
+      } else if (action === "centre") {
+        document
+          .querySelector(".paneSplitter")
+          ?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      } else if (action === "about") setAboutOpen(true);
+      else if (action === "shortcuts") setShortcutsOpen(true);
+      else document.querySelector<HTMLButtonElement>('[data-command="' + action + '"]')?.click();
+    }
+    const unsubscribe = window.rocksync.onCommand(command);
+    function keydown(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (event.key === "F6") command("switch");
+      else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") command("find");
+      else return;
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", keydown);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("keydown", keydown);
+    };
+  }, []);
+
   return (
     <main className="appShell">
-      <header className="appToolbar">
-        <div className="brandLockup">
-          <img className="brandMarkImage" src={brandIconUrl} alt="" aria-hidden="true" />
-          <span>
-            <strong>RockSync</strong>
-            <small>Library sync for Rockbox devices</small>
-          </span>
-        </div>
-        <div className="toolbarContext">
-          <span className="toolbarLabel">Library:</span>
-          <span className="toolbarValue">{snapshot.library?.rootPath ?? "not selected"}</span>
-        </div>
+      <header className="appToolbar" aria-label="Application controls">
         <div className="toolbarActions">
-          <button type="button" onClick={() => void chooseLibrary()} disabled={transferBusy}>
-            {snapshot.library ? "Change library" : "Choose music library"}
+          <button
+            type="button"
+            data-command="library"
+            onClick={() => void chooseLibrary()}
+            disabled={transferBusy}
+            title={snapshot.library ? "Change library…" : "Choose music library…"}
+          >
+            <Icon name="open" />
+            <span>{snapshot.library ? "Change library…" : "Open library…"}</span>
           </button>
           <button
             type="button"
+            data-command="scan"
             onClick={() => void scanLibrary()}
             disabled={transferBusy || !snapshot.library}
-            title={!snapshot.library ? "Choose a library first" : "Scan the library read-only"}
+            title={snapshot.library ? "Scan library" : "Choose a library first"}
           >
+            <Icon name="scan" />
             Scan
           </button>
+        </div>
+        <div className="devicePicker">
+          <Icon name="device" />
+          <select
+            className="volumeSelector"
+            value={selectedVolume?.id ?? ""}
+            aria-label="Choose device"
+            title={selectedVolume?.mountPath ?? "Choose a mounted device"}
+            disabled={transferBusy || !visibleVolumes.length}
+            onFocus={() => (lastPane.current = "device")}
+            onChange={(event) => {
+              const volume = visibleVolumes.find((item) => item.id === event.target.value);
+              if (volume) void selectVolume(volume);
+            }}
+          >
+            <option disabled value="">
+              {visibleVolumes.length ? "Choose device…" : "No devices"}
+            </option>
+            {visibleVolumes.map((volume) => {
+              const registered =
+                volume.volumeIdentity &&
+                snapshot.deviceProfiles.find((item) => item.volumeId === volume.volumeIdentity);
+              return (
+                <option key={volume.id} value={volume.id}>
+                  {registered ? registered.label : volume.label}
+                  {(!registered ||
+                    visibleVolumes.some(
+                      (item) => item.id !== volume.id && item.label === volume.label,
+                    )) &&
+                    " — " + volume.mountPath}
+                  {volume.isReadOnly ? " (read-only)" : !registered ? " (set up)" : ""}
+                </option>
+              );
+            })}
+          </select>
           <button
             type="button"
-            onClick={() => {
-              setTheme((current) => (current === "light" ? "dark" : "light"));
-            }}
-            aria-label="Toggle light and dark theme"
+            className="iconButton"
+            data-command="refresh"
+            disabled={transferBusy}
+            aria-label="Refresh devices"
+            title="Refresh mounted devices and rescan the selected player"
+            onClick={() => void refreshDevices()}
           >
-            {theme === "light" ? "Dark" : "Light"}
-          </button>
-          <button type="button" onClick={() => setAboutOpen(true)}>
-            About
+            <Icon name="scan" />
           </button>
         </div>
+        <button
+          type="button"
+          data-command="settings"
+          className="settingsButton"
+          title="Settings"
+          aria-label="Settings"
+          onClick={() => {
+            setSettingsError("");
+            setProfileName(profile?.label ?? "");
+            setSettingsOpen(true);
+          }}
+        >
+          <Icon name="settings" />
+          <span>Settings…</span>
+        </button>
+        <div className="syncActions">
+          {activePlanId ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void cancelSync()}
+                title="Interrupt the current copy"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="syncButton"
+                disabled={stopping}
+                onClick={() => void stopSync()}
+                title="Finish the current file and pause before ejecting"
+              >
+                {stopping
+                  ? "Stopping…"
+                  : transferringId
+                    ? "Stop after this file"
+                    : "Stop and resume later"}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-command="review"
+                className="reviewButton"
+                disabled={actionDisabled}
+                onClick={() => void openReview()}
+                title={
+                  needsRecovery
+                    ? "Review interrupted sync"
+                    : unavailable || "Compare library and device files"
+                }
+              >
+                Review changes
+              </button>
+              <button
+                type="button"
+                className="syncButton"
+                disabled={actionDisabled}
+                onClick={() => void beginSynchronise()}
+                title={
+                  needsRecovery
+                    ? "Review interrupted sync"
+                    : unavailable || "Show the transfer summary"
+                }
+              >
+                {automaticSyncing
+                  ? "Syncing…"
+                  : profile?.syncPaused
+                    ? "Resume sync"
+                    : "Synchronise"}
+              </button>
+            </>
+          )}
+        </div>
       </header>
-
-      <section
-        className="workbench"
-        aria-label="RockSync workbench"
-        style={{ gridTemplateColumns: `${paneSplit}fr 8px ${100 - paneSplit}fr` }}
-      >
-        <section className="pane libraryPane" aria-labelledby="library-heading">
-          <div className="paneHeader">
-            <div>
-              <h1 id="library-heading">Master library</h1>
-              <span>
-                {snapshot.scan
-                  ? `${countLabel(libraryStats.songs, "song")} · ${countLabel(libraryStats.albums, "album")} · ${formatBytes(snapshot.scan.totalBytes)} · last scan ${new Date(snapshot.scan.scannedAtMs).toLocaleString()}`
-                  : "Choose a folder to begin"}
-              </span>
-            </div>
-            <span className="paneBadge">Desired on device</span>
-          </div>
-          <div className="paneTools">
-            <label className="searchField">
-              <span aria-hidden="true">⌕</span>
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search folders…"
-                aria-label="Search library folders"
-              />
-            </label>
-            <label className="compactSelect">
-              <span className="srOnly">Sort library</span>
-              <select
-                value={librarySort}
-                onChange={(event) => setLibrarySort(event.target.value as "name" | "size")}
-              >
-                <option value="name">Name</option>
-                <option value="size">Size</option>
-              </select>
-            </label>
-            <label className="compactSelect">
-              <span className="srOnly">Filter library status</span>
-              <select
-                value={libraryFilter}
-                onChange={(event) => setLibraryFilter(event.target.value as typeof libraryFilter)}
-              >
-                <option value="all">All</option>
-                <option value="selected">Selected</option>
-                <option value="unselected">Unselected</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              className="librarySelectionButton"
-              onClick={selectEntireLibrary}
-              disabled={transferBusy || !snapshot.scan}
-              title="Select every supported file in the scanned library"
-            >
-              Select all
-            </button>
-            <button
-              type="button"
-              className="librarySelectionButton"
-              onClick={clearLibrarySelection}
-              disabled={transferBusy || !snapshot.scan}
-              title="Clear the library selection"
-            >
-              Clear
-            </button>
-          </div>
+      <section className="workbench" aria-label="File browsers">
+        <section
+          className="pane libraryPane"
+          aria-labelledby="library-heading"
+          onFocusCapture={() => (lastPane.current = "library")}
+        >
+          <PaneHeader
+            id="library-heading"
+            title="Library"
+            path={snapshot.library?.rootPath ?? "No folder selected"}
+            scan={snapshot.scan}
+            stats={libraryStats}
+          />
           {snapshot.scan ? (
-            <FolderTree
+            <FileBrowser
+              key={snapshot.library?.rootPath}
+              entries={snapshot.scan.entries}
+              disabled={editingDisabled}
               states={libraryStates}
               presence={presence}
-              entries={snapshot.scan.entries}
-              disabled={transferBusy}
-              search={search}
-              onToggle={transferBusy ? () => {} : handleToggle}
-              sort={librarySort}
-              statusFilter={libraryFilter}
+              onToggle={handleToggle}
+              onSelectAll={selectEntireLibrary}
+              onClear={clearLibrarySelection}
             />
           ) : (
             <div className="emptyState">
-              <strong>Choose music library</strong>
-              <span>
-                RockSync scans without changing source files. Your folder hierarchy remains the
-                source of truth.
-              </span>
-              <button type="button" onClick={() => void chooseLibrary()} disabled={busy}>
-                Choose folder…
+              <strong>{snapshot.library ? "Library scan unavailable" : "No music library"}</strong>
+              <button
+                type="button"
+                disabled={transferBusy}
+                onClick={() => void (snapshot.library ? scanLibrary() : chooseLibrary())}
+              >
+                {snapshot.library ? "Scan library" : "Choose folder…"}
               </button>
             </div>
           )}
         </section>
-        <div
-          className="paneSplitter"
-          role="separator"
-          tabIndex={0}
-          aria-label="Resize library and device panes"
-          aria-valuemin={28}
-          aria-valuemax={72}
-          aria-valuenow={Math.round(paneSplit)}
-          onMouseDown={startPaneResize}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowLeft") setPaneSplit((current) => Math.max(28, current - 2));
-            if (event.key === "ArrowRight") setPaneSplit((current) => Math.min(72, current + 2));
-          }}
-        />
-        <section className="pane devicePaneWrap" aria-labelledby="device-heading">
-          <div className="paneHeader">
-            <div>
-              <h1 id="device-heading">Device storage</h1>
-              <span>
-                {selectedVolume
-                  ? `${selectedVolume.label}${deviceScan ? ` · ${countLabel(deviceStats.songs, "song")} · ${countLabel(deviceStats.albums, "album")} · ${formatBytes(deviceScan.totalBytes)} · last scan ${new Date(deviceScan.scannedAtMs).toLocaleString()}` : ""}`
-                  : "Mounted volumes · read-only discovery"}
-              </span>
-            </div>
-            <span className="paneBadge paneBadge--cool">Actual contents</span>
-          </div>
-          <div className="paneTools">
-            <label className="searchField">
-              <span aria-hidden="true">⌕</span>
-              <input
-                value={deviceSearch}
-                onChange={(event) => setDeviceSearch(event.target.value)}
-                placeholder="Search device files…"
-                aria-label="Search device files"
-              />
-            </label>
-            <label className="compactSelect">
-              <span className="srOnly">Sort device files</span>
-              <select
-                value={deviceSort}
-                onChange={(event) => setDeviceSort(event.target.value as "name" | "size")}
-              >
-                <option value="name">Name</option>
-                <option value="size">Size</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              className="sortButton"
-              disabled={transferBusy}
-              onClick={() => void refreshVolumes()}
-            >
-              Refresh
-            </button>
-          </div>
-          <DevicePane
-            selection={
-              !transferBusy && snapshot.scan?.complete && deviceScan?.complete
-                ? {
-                    library: libraryStates,
-                    incoming: incomingStates,
-                    toggle: (path, state, scope, incoming) => {
-                      if (incoming)
-                        setImportRules((current) => selectSubtree(path, current, state, scope));
-                      else handleToggle(path, state, scope);
-                    },
-                  }
-                : undefined
-            }
-            busy={transferBusy}
-            volumes={visibleVolumes}
-            selectedId={selectedVolume?.id}
-            profiles={snapshot.deviceProfiles}
-            selectedProfile={profileForSelectedVolume()}
+        <Splitter />
+        <section
+          className="pane devicePaneWrap"
+          aria-labelledby="device-heading"
+          onFocusCapture={() => (lastPane.current = "device")}
+        >
+          <PaneHeader
+            id="device-heading"
+            title={profile?.label || selectedVolume?.label || "Device"}
+            path={deviceScan?.root ?? selectedVolume?.mountPath ?? "No device selected"}
+            stats={deviceStats}
             scan={deviceScan}
-            libraryEntries={snapshot.scan?.entries}
-            rules={snapshot.rules}
-            search={deviceSearch}
-            sort={deviceSort}
-            showReadOnly={showReadOnlyVolumes}
-            onShowReadOnlyChange={setShowReadOnlyVolumes}
-            onSelect={(volume) => void selectVolume(volume)}
-            onRegister={beginDeviceSetup}
-            onSetAutoSync={(enabled) => void setAutoSync(enabled)}
-            onRenameProfile={() => void renameSelectedProfile()}
           />
+          {profile && deviceScan ? (
+            <FileBrowser
+              device
+              key={profile.id}
+              libraryFiles={libraryFiles}
+              entries={deviceScan.entries}
+              disabled={editingDisabled || !snapshot.scan?.complete || !deviceScan.complete}
+              states={libraryStates}
+              imports={incomingStates}
+              onToggle={(path, state, scope, incoming) => {
+                if (incoming)
+                  setImportRules((current) => selectSubtree(path, current, state, scope));
+                else handleToggle(path, state, scope);
+              }}
+            />
+          ) : (
+            <div className="emptyState">
+              {loadingDevice ? (
+                <strong role="status">Reading device…</strong>
+              ) : !selectedVolume ? (
+                <>
+                  <strong>
+                    {visibleVolumes.length
+                      ? "Choose a device in the toolbar"
+                      : "Connect a player or storage device"}
+                  </strong>
+                  <label className="readOnlyToggle">
+                    <input
+                      type="checkbox"
+                      disabled={transferBusy}
+                      checked={showReadOnlyVolumes}
+                      onChange={(event) => setShowReadOnlyVolumes(event.target.checked)}
+                    />
+                    Show read-only volumes
+                  </label>
+                </>
+              ) : selectedVolume.isReadOnly ? (
+                <strong>Read-only volume</strong>
+              ) : profile ? (
+                <>
+                  <strong>Unable to read this device</strong>
+                  <button
+                    type="button"
+                    disabled={transferBusy}
+                    onClick={() => void selectVolume(selectedVolume)}
+                  >
+                    Try again
+                  </button>
+                </>
+              ) : (
+                <>
+                  <strong>Choose where to store music</strong>
+                  <button type="button" disabled={transferBusy} onClick={beginDeviceSetup}>
+                    Set up device…
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </section>
       </section>
-
-      {transferringId ? (
-        <TransferProgress store={transfer} />
-      ) : (
-        <CapacityStrip selectedBytes={selected} volume={selectedVolume} capacity={plan?.capacity} />
-      )}
-      <footer className="statusBar" aria-live="polite">
-        <span className={`statusDot ${transferBusy ? "statusDot--busy" : ""}`} aria-hidden="true" />{" "}
-        <span className="statusMessage" title={message}>
+      {transferringId && <TransferProgress store={transfer} />}
+      <CapacityStrip
+        selectedBytes={selected}
+        volume={selectedVolume}
+        capacity={plan?.capacity}
+        transferring={!!activePlanId}
+      />
+      <footer className="statusBar">
+        <span role="status" className="statusMessage" data-tone={tone} title={message}>
           {message}
         </span>
-        {!activePlanId && <span className="statusPolicy">Library changes always ask first</span>}
-        {!activePlanId && snapshot.recoveryJobs.length > 0 && (
-          <button type="button" onClick={() => void openRecovery()} disabled={busy}>
+        {needsRecovery && !activePlanId && (
+          <button type="button" onClick={() => void openRecovery()} disabled={transferBusy}>
             Resolve sync issue ({snapshot.recoveryJobs.length})
           </button>
         )}
-        {activePlanId ? (
-          <>
-            <button
-              type="button"
-              title="Stop the current copy immediately"
-              onClick={() => void cancelSync()}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="syncButton"
-              disabled={stopping}
-              onClick={() => void stopSync()}
-              title="Finish this file and save your place. You can eject the device after sync stops."
-            >
-              {stopping
-                ? "Stopping…"
-                : transferringId
-                  ? "Stop after this file"
-                  : "Stop and resume later"}
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="reviewButton"
-              disabled={transferBusy}
-              onClick={() => void openReview()}
-              title="See exactly what will happen before synchronising"
-            >
-              Review details
-            </button>
-            <button
-              type="button"
-              className="syncButton"
-              disabled={transferBusy}
-              onClick={() => void beginSynchronise()}
-              title={
-                transferBusy
-                  ? "A synchronisation is already in progress"
-                  : "Show a short transfer summary and synchronise"
-              }
-            >
-              {busy
-                ? "Working…"
-                : automaticSyncing
-                  ? "Syncing…"
-                  : profileForSelectedVolume()?.syncPaused
-                    ? "Resume sync"
-                    : "Synchronise"}
-            </button>
-          </>
+        {snapshot.scan && (
+          <span
+            className="selectionSummary"
+            title="Selected library files, including companion files"
+          >
+            {!selectedVolume && savedProfile ? savedProfile.label + " · " : ""}
+            {selection.count.toLocaleString()} selected · {formatTransferSize(selection.bytes)}
+          </span>
+        )}
+        {profile?.autoSyncEnabled && (
+          <span>{profile.syncPaused ? "Auto-copy paused" : "Auto-copy on"}</span>
         )}
       </footer>
+      {settingsOpen && (
+        <Modal titleId="settings-title" onDismiss={() => setSettingsOpen(false)}>
+          <section className="settingsPanel">
+            <header className="reviewHeader">
+              <div>
+                <h2 id="settings-title">Settings</h2>
+              </div>
+              <button type="button" onClick={() => setSettingsOpen(false)}>
+                Done
+              </button>
+            </header>
+            <div className="settingsBody">
+              <label>
+                Appearance
+                <select
+                  aria-label="Appearance"
+                  value={theme}
+                  onChange={(event) => setTheme(event.target.value as typeof theme)}
+                >
+                  <option value="dark">Dark</option>
+                  <option value="light">Light</option>
+                </select>
+              </label>
+              <label className="readOnlyToggle">
+                <input
+                  type="checkbox"
+                  disabled={transferBusy}
+                  checked={showReadOnlyVolumes}
+                  onChange={(event) => setShowReadOnlyVolumes(event.target.checked)}
+                />
+                Show read-only volumes
+              </label>
+              {profile && (
+                <>
+                  <h3>{profile.label}</h3>
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void renameSelectedProfile();
+                    }}
+                  >
+                    <label>
+                      Device name
+                      <input
+                        maxLength={100}
+                        disabled={transferBusy}
+                        value={profileName}
+                        onChange={(event) => setProfileName(event.target.value)}
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={
+                        transferBusy || !profileName.trim() || profileName.trim() === profile.label
+                      }
+                    >
+                      Rename
+                    </button>
+                  </form>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={editingDisabled}
+                      checked={profile.autoSyncEnabled}
+                      onChange={(event) => void setAutoSync(event.target.checked)}
+                    />
+                    Copy new selections automatically
+                  </label>
+                  <small>
+                    {profile.syncPaused
+                      ? "Paused until you resume sync."
+                      : "Only new files. Imports, replacements and removals always need approval."}
+                  </small>
+                </>
+              )}
+              {settingsError && (
+                <div role="alert" className="blocked">
+                  {settingsError}
+                </div>
+              )}
+            </div>
+            <footer className="reviewFooter">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setShortcutsOpen(true);
+                }}
+              >
+                Keyboard shortcuts
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setAboutOpen(true);
+                }}
+              >
+                About
+              </button>
+            </footer>
+          </section>
+        </Modal>
+      )}
+      {shortcutsOpen && (
+        <Modal titleId="shortcuts-title" onDismiss={() => setShortcutsOpen(false)}>
+          <section className="settingsPanel">
+            <header className="reviewHeader">
+              <div>
+                <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+              </div>
+              <button type="button" onClick={() => setShortcutsOpen(false)}>
+                Close
+              </button>
+            </header>
+            <dl className="shortcuts">
+              <dt>Choose library</dt>
+              <dd>Cmd / Ctrl + O</dd>
+              <dt>Scan library</dt>
+              <dd>Cmd / Ctrl + R</dd>
+              <dt>Refresh devices</dt>
+              <dd>Cmd / Ctrl + Shift + R</dd>
+              <dt>Search current pane</dt>
+              <dd>Cmd / Ctrl + F</dd>
+              <dt>Switch panes</dt>
+              <dd>F6</dd>
+              <dt>Move through files</dt>
+              <dd>↑ ↓ · Home · End</dd>
+              <dt>Collapse or expand</dt>
+              <dd>← → · Enter</dd>
+              <dt>Toggle selection</dt>
+              <dd>Space</dd>
+              <dt>Centre focused divider</dt>
+              <dd>Enter</dd>
+              <dt>Review changes</dt>
+              <dd>Cmd / Ctrl + Shift + Enter</dd>
+            </dl>
+          </section>
+        </Modal>
+      )}
       {planning && (
         <Modal titleId="planning-title" onDismiss={() => void cancelPlanning()}>
           <section className="planningPanel">
-            <h2 id="planning-title">Preparing synchronisation review</h2>
+            <h2 id="planning-title">Checking files and free space</h2>
             <div className="planningProgress" role="status">
               {message}
             </div>
-            <div className="planningTrack" aria-hidden="true">
-              <span
-                style={{
-                  width:
-                    planProgress && planProgress.total > 0
-                      ? `${Math.min(100, (planProgress.completed / planProgress.total) * 100)}%`
-                      : "8%",
-                }}
-              />
-            </div>
-            <small>
-              RockSync is reading the library and device. No files will change during these checks.
-            </small>
+            <progress
+              aria-label="Checking files"
+              max={planProgress?.total || 1}
+              value={planProgress?.total ? planProgress.completed : undefined}
+            />
+            <small>No files will change during these checks.</small>
             <button type="button" onClick={() => void cancelPlanning()}>
               Cancel
             </button>
@@ -1230,13 +1475,17 @@ export default function App() {
             <header className="reviewHeader">
               <div>
                 <h2 id="setup-title">Set up {selectedVolume.label}</h2>
-                <span>Choose the device music folder before RockSync writes its marker.</span>
               </div>
               <button type="button" onClick={() => setSetupOpen(false)} disabled={busy}>
                 Cancel
               </button>
             </header>
             <div className="setupBody">
+              {setupError && (
+                <span role="alert" className="blocked">
+                  {setupError}
+                </span>
+              )}
               <label>
                 Device name
                 <input
@@ -1248,13 +1497,12 @@ export default function App() {
                 />
               </label>
               <p>
-                RockSync will ask you to choose a directory on or below {selectedVolume.mountPath}.
-                You can also use the device root. It will create only one hidden marker inside the
-                authorised music directory; it will not scan or change other folders during setup.
+                Use {selectedVolume.mountPath} or choose a folder on this device. Setup creates one
+                hidden marker in the chosen location after confirmation.
               </p>
             </div>
             <footer className="reviewFooter">
-              <span>Setup is explicit and can be cancelled before the marker is written.</span>
+              <span />
               <div className="setupActions">
                 <button
                   type="button"
@@ -1292,31 +1540,26 @@ export default function App() {
               </button>
             </header>
             <div className="syncSummaryBody">
-              <div className="syncSummaryHero">
-                <strong>{countLabel(syncTransferSongs, "song")}</strong>
-                <span>will be copied to the device</span>
-              </div>
-              <div className="syncSummaryStats">
-                <div>
-                  <span>Transfer</span>
-                  <strong>{formatTransferSize(syncTransferBytes)}</strong>
-                </div>
-                <div>
-                  <span>Free afterwards</span>
-                  <strong>
-                    {plan.capacity?.projectedFreeBytes === undefined
-                      ? "Unknown"
-                      : formatBytes(plan.capacity.projectedFreeBytes)}
-                  </strong>
-                </div>
-                <div>
-                  <span>On device now</span>
-                  <strong>
-                    {countLabel(deviceStats.songs, "song")} ·{" "}
-                    {countLabel(deviceStats.albums, "album")}
-                  </strong>
-                </div>
-              </div>
+              <dl className="syncSummaryStats">
+                <dt>Copy to device</dt>
+                <dd>
+                  {countLabel(syncTransferSongs, "song")} ·{" "}
+                  {countLabel(plan.operations.length, "file")}
+                </dd>
+                <dt>Transfer size</dt>
+                <dd>{formatTransferSize(syncTransferBytes)}</dd>
+                <dt>Free afterwards</dt>
+                <dd>
+                  {plan.capacity?.projectedFreeBytes === undefined
+                    ? "Unknown"
+                    : formatTransferSize(plan.capacity.projectedFreeBytes)}
+                </dd>
+                <dt>On device now</dt>
+                <dd>
+                  {countLabel(deviceStats.songs, "song")} ·{" "}
+                  {countLabel(deviceStats.albums, "album")}
+                </dd>
+              </dl>
               <TransferEstimate plan={plan} selected={reviewedOperationIds} />
               <p>
                 {plan.operations.some((op) => op.method === "direct")
@@ -1333,7 +1576,7 @@ export default function App() {
                 }}
                 disabled={busy}
               >
-                Review details
+                Review changes
               </button>
               <button
                 type="button"
@@ -1352,10 +1595,10 @@ export default function App() {
           <section className="reviewPanel">
             <header className="reviewHeader">
               <div>
-                <h2 id="review-title">Review sync details</h2>
+                <h2 id="review-title">Review changes</h2>
                 <span>
-                  {plan.operations.length} item{plan.operations.length === 1 ? "" : "s"} need your
-                  decision
+                  {countLabel(plan.operations.length, "change")} ·{" "}
+                  {reviewedOperationIds.size.toLocaleString()} selected
                 </span>
               </div>
               <button type="button" onClick={() => setReviewOpen(false)} aria-label="Close review">
@@ -1365,7 +1608,7 @@ export default function App() {
             <div className="reviewList">
               {plan.blocked && (
                 <div className="planBlock">
-                  <strong>RockSync needs attention</strong>
+                  <strong>Sync blocked</strong>
                   {plan.blockReasons.map((reason) => (
                     <span key={reason}>{reason}</span>
                   ))}
@@ -1374,7 +1617,6 @@ export default function App() {
               {plan.operations.length === 0 ? (
                 <div className="emptyState compact">
                   <strong>No changes proposed</strong>
-                  <span>Existing unmanaged content is retained; no master files are deleted.</span>
                 </div>
               ) : (
                 [...operationGroups.entries()].map(([group, operations]) => (
@@ -1397,7 +1639,7 @@ export default function App() {
                           }
                           disabled={busy || plan.blocked || approved || !!operation.unavailable}
                         />
-                        <span className="operationType">
+                        <span className="operationType" data-action={operation.action}>
                           {
                             {
                               add: "Add to device",
@@ -1409,11 +1651,18 @@ export default function App() {
                             }[operation.action]
                           }
                         </span>
-                        <span className="operationPath">
+                        <span
+                          className="operationPath"
+                          title={operation.relativePath + "\n" + operation.reason}
+                        >
                           {operation.relativePath}
-                          <small>{operation.unavailable ?? operation.reason}</small>
+                          {(operation.action !== "add" || operation.unavailable) && (
+                            <small>{operation.unavailable ?? operation.reason}</small>
+                          )}
                         </span>
-                        <span className="operationBytes">{formatBytes(operation.bytes)}</span>
+                        <span className="operationBytes">
+                          {formatTransferSize(operation.bytes)}
+                        </span>
                         {approved && operation.approved && (
                           <span className="operationApproved">Approved</span>
                         )}
@@ -1430,7 +1679,7 @@ export default function App() {
                 ) : reviewedOperationIds.size ? (
                   <TransferEstimate plan={plan} selected={reviewedOperationIds} />
                 ) : (
-                  "Choose the items you want RockSync to apply."
+                  "Select changes to apply."
                 )}
               </span>
               <button
@@ -1483,7 +1732,10 @@ export default function App() {
               </button>
             </header>
             <div className="aboutBody">
-              <img className="aboutWordmark" src={brandWordmarkUrl} alt="RockSync" />
+              <div className="aboutLogo">
+                <img width="56" height="56" src={brandIconUrl} alt="" />
+                <img className="aboutWordmark" src={brandWordmarkUrl} alt="RockSync" />
+              </div>
               <p>
                 RockSync is independent, open-source software. It does not represent Rockbox or any
                 device manufacturer.

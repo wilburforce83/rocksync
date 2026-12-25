@@ -3,6 +3,15 @@ import type { RockSyncApi } from "../shared/ipc";
 import type { SelectionRule } from "../shared/types";
 
 const api: RockSyncApi = {
+  setAppearance: (theme) => ipcRenderer.invoke("window:appearance", theme),
+  onCommand: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      command: import("../shared/ipc").WindowCommand,
+    ) => callback(command);
+    ipcRenderer.on("window:command", listener);
+    return () => ipcRenderer.removeListener("window:command", listener);
+  },
   getSnapshot: () => ipcRenderer.invoke("app:get-snapshot"),
   chooseLibrary: () => ipcRenderer.invoke("library:choose"),
   scanLibrary: () => ipcRenderer.invoke("library:scan"),

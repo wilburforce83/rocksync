@@ -30,6 +30,8 @@ vi.mock("electron", () => ({
     whenReady: () => Promise.resolve(),
     quit,
   }),
+  nativeTheme: {},
+  Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: vi.fn() },
   ipcMain: {
     handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
   },
@@ -144,6 +146,8 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   db.close();
   await import("../../src/main/main");
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  await expect(invoke("window:appearance", "invalid")).rejects.toThrow(/appearance/);
+  await invoke("window:appearance", "light");
   const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
   const inspect = () => invoke<Array<{ files: unknown[] }>>("recovery:list");
   const cleanup = () =>

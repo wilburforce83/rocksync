@@ -1,0 +1,431 @@
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
+import type { TriState } from "../../domain/selection";
+import type { ScanEntry, SelectionRule } from "../../shared/types";
+import { indexTree, visibleRows, type FileNode, type Filter, type Sort } from "../file-tree";
+import type { FolderPresence } from "../folder-presence";
+import { formatTransferSize } from "./TransferProgress";
+import Icon from "./Icon";
+
+interface BrowserProps {
+  device?: boolean;
+  entries: ScanEntry[];
+  disabled: boolean;
+  libraryFiles?: Set<string>;
+  presence?: FolderPresence;
+  states: Map<string, TriState>;
+  imports?: Map<string, TriState>;
+  onToggle: (
+    path: string,
+    state: SelectionRule["state"],
+    scope: SelectionRule["scope"],
+    incoming: boolean,
+  ) => void;
+  onSelectAll?: () => void;
+  onClear?: () => void;
+}
+
+function Checkbox({
+  state,
+  label,
+  disabled,
+  onChange,
+}: {
+  state: TriState;
+  label: string;
+  disabled: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      disabled={disabled}
+      tabIndex={-1}
+      checked={state === "checked"}
+      ref={(input) => {
+        if (input) input.indeterminate = state === "mixed";
+      }}
+      onChange={onChange}
+    />
+  );
+}
+
+function Status({
+  node,
+  state,
+  device,
+  presence,
+}: {
+  node: FileNode;
+  state?: TriState;
+  device?: boolean;
+  presence?: FolderPresence;
+}) {
+  const status = useSyncExternalStore(
+    (listener) => presence?.subscribe(node.path, listener) ?? (() => {}),
+    () => presence?.status(node.path),
+  );
+  let label =
+    status ??
+    (state === "mixed"
+      ? "Partial selection"
+      : state === "checked"
+        ? presence
+          ? "Pending"
+          : "Selected"
+        : "");
+  if (device) {
+    switch (node.comparison) {
+      case "incoming":
+        label =
+          state === "checked"
+            ? "Review import"
+            : state === "mixed"
+              ? "Some for import"
+              : "Not in library";
+        break;
+      case "shared":
+        label =
+          state === "unchecked"
+            ? "Not selected"
+            : state === "mixed"
+              ? "Partial selection"
+              : "In library";
+        break;
+      case "mixed":
+        label = "Mixed contents";
+        break;
+      default:
+        label = "Uncompared";
+    }
+  }
+  return (
+    <span
+      className="treeStatus"
+      data-presence={status}
+      data-attention={
+        node.comparison === "incoming" || status === "Check file" || label === "Pending"
+      }
+      title={label}
+    >
+      {label}
+    </span>
+  );
+}
+
+const ROW = 28;
+const OVERSCAN = 8;
+
+export default function FileBrowser({
+  device,
+  entries,
+  libraryFiles,
+  disabled,
+  states,
+  imports,
+  presence,
+  onToggle,
+  onSelectAll,
+  onClear,
+}: BrowserProps) {
+  const [sort, setSort] = useState<Sort>({ by: "name", descending: false });
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const [folded, setFolded] = useState(new Set<string>());
+  const [active, setActive] = useState("");
+  const [start, setStart] = useState(0);
+  const [page, setPage] = useState(24);
+  const tree = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const roots = useMemo(
+    () => indexTree(entries, sort, libraryFiles),
+    [entries, sort, libraryFiles],
+  );
+  const rows = useMemo(
+    () => visibleRows(roots, states, filter, search, expanded, folded),
+    [roots, states, filter, search, expanded, folded],
+  );
+  const cursor = useMemo(
+    () =>
+      Math.max(
+        0,
+        rows.findIndex((row) => row.node.path === active),
+      ),
+    [rows, active],
+  );
+  useLayoutEffect(() => {
+    const element = tree.current!;
+    const observer = new ResizeObserver(() => {
+      setPage(Math.max(1, Math.floor(element.clientHeight / ROW)));
+      element.parentElement?.style.setProperty(
+        "--scrollbar",
+        element.offsetWidth - element.clientWidth + "px",
+      );
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    tree.current!.scrollTop = 0;
+    setStart(0);
+    setActive("");
+  }, [filter, search, sort]);
+
+  function stateFor(node: FileNode) {
+    if (node.comparison === "incoming") return imports?.get(node.path);
+    return states.get(node.path);
+  }
+  function toggle(node: FileNode) {
+    const state = stateFor(node);
+    if (!state || disabled) return;
+    onToggle(
+      node.path,
+      state === "checked" ? "exclude" : "include",
+      node.folder ? "folder" : "file",
+      node.comparison === "incoming",
+    );
+  }
+  function disclose(node: FileNode) {
+    if (!node.children.length) return;
+    const change = search.trim() ? setFolded : setExpanded;
+    change((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(node.path)) next.add(node.path);
+      return next;
+    });
+  }
+  function navigate(index: number) {
+    const el = tree.current!;
+    const next = Math.max(0, Math.min(rows.length - 1, index));
+    if (!rows[next]) return;
+    setActive(rows[next].node.path);
+    if (next * ROW < el.scrollTop) el.scrollTop = next * ROW;
+    if ((next + 1) * ROW > el.scrollTop + el.clientHeight)
+      el.scrollTop = (next + 1) * ROW - el.clientHeight;
+    setStart(Math.floor(el.scrollTop / ROW));
+  }
+  function keyboard(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.metaKey || event.ctrlKey || !rows.length) return;
+    const { node, expanded: open, parent } = rows[cursor];
+    switch (event.key) {
+      case "Home":
+        navigate(0);
+        break;
+      case "End":
+        navigate(rows.length - 1);
+        break;
+      case "PageDown":
+        navigate(cursor + page);
+        break;
+      case "PageUp":
+        navigate(cursor - page);
+        break;
+      case "ArrowUp":
+        navigate(cursor - 1);
+        break;
+      case "ArrowDown":
+        navigate(cursor + 1);
+        break;
+      case "ArrowLeft":
+        if (open) disclose(node);
+        else if (parent >= 0) navigate(parent);
+        break;
+      case "ArrowRight":
+        if (open === false) disclose(node);
+        else if (rows[cursor + 1]?.parent === cursor) navigate(cursor + 1);
+        break;
+      case "Enter":
+        if (node.folder) disclose(node);
+        else toggle(node);
+        break;
+      case " ":
+        toggle(node);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
+  function sortButton(by: Sort["by"], label: string) {
+    const current = sort.by === by;
+    return (
+      <button
+        type="button"
+        className={"sortButton sort-" + by}
+        aria-label={`Sort by ${label}${current ? (sort.descending ? ", descending" : ", ascending") : ""}`}
+        onClick={() => setSort({ by, descending: current ? !sort.descending : by === "size" })}
+      >
+        {label}
+        {current && <Icon name={sort.descending ? "down" : "up"} />}
+      </button>
+    );
+  }
+  const first = Math.max(0, Math.min(start, Math.max(0, rows.length - page)) - OVERSCAN);
+  const end = Math.min(rows.length, first + page + 2 * OVERSCAN + 2);
+  function renderRow(index: number) {
+    const { node, depth, expanded: open } = rows[index];
+    const state = stateFor(node);
+    const incoming = node.comparison === "incoming";
+    const label =
+      (state === "checked" ? "Deselect " : "Select ") +
+      node.path +
+      (device ? (incoming ? " for import" : " for sync") : "");
+    return (
+      <div
+        key={node.path}
+        id={id + index}
+        role="treeitem"
+        aria-level={depth + 1}
+        aria-expanded={open}
+        aria-checked={
+          state === undefined ? undefined : state === "mixed" ? "mixed" : state === "checked"
+        }
+        aria-disabled={disabled || !state}
+        data-current={index === cursor}
+        data-stripe={index % 2 === 1}
+        className="treeRow"
+        style={{ top: index * ROW, height: ROW }}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          tree.current?.focus({ preventScroll: true });
+          setActive(node.path);
+        }}
+        onDoubleClick={(event) => {
+          if (!(event.target as HTMLElement).closest("input,button")) disclose(node);
+        }}
+      >
+        <div className="treeItem">
+          <span className="treeIndent" style={{ width: depth * 15 }} />
+          {open !== undefined ? (
+            <button
+              className="treeCollapseButton"
+              type="button"
+              tabIndex={-1}
+              aria-expanded={open}
+              aria-label={(open ? "Collapse " : "Expand ") + node.path}
+              onClick={() => disclose(node)}
+            >
+              <Icon name={open ? "down" : "next"} />
+            </button>
+          ) : (
+            <span className="treeLeaf" />
+          )}
+          {state && (
+            <Checkbox
+              state={state}
+              disabled={disabled}
+              label={label}
+              onChange={() => toggle(node)}
+            />
+          )}
+          <Icon name={node.folder ? "folder" : "file"} />
+          <span className="treeName" title={node.path}>
+            {node.name}
+          </span>
+        </div>
+        <Status node={node} state={state} device={device} presence={presence} />
+        <span className="treeBytes">{formatTransferSize(node.bytes)}</span>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="paneTools">
+        <label className="searchField">
+          <Icon name="search" />
+          <input
+            type="search"
+            value={search}
+            aria-label={device ? "Search device files" : "Search library folders"}
+            placeholder={device ? "Search device" : "Search library"}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setFolded(new Set());
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "Enter") {
+                event.preventDefault();
+                tree.current?.focus();
+                navigate(0);
+              }
+            }}
+          />
+        </label>
+        <select
+          value={filter}
+          aria-label={device ? "Filter device files" : "Filter library status"}
+          onChange={(event) => setFilter(event.target.value as Filter)}
+        >
+          <option value="all">All files</option>
+          {device ? (
+            <>
+              <option value="shared">In library</option>
+              <option value="incoming">Device only</option>
+            </>
+          ) : (
+            <>
+              <option value="selected">Selected</option>
+              <option value="unselected">Unselected</option>
+            </>
+          )}
+        </select>
+        {!device && (
+          <div className="selectionTools">
+            <button
+              type="button"
+              onClick={onSelectAll}
+              disabled={disabled || !entries.length}
+              title="Select the entire library, including hidden files in this view"
+            >
+              Select all
+            </button>
+            <button
+              type="button"
+              onClick={onClear}
+              disabled={disabled || !entries.length}
+              title="Clear the entire library selection"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="columnHead">
+        {sortButton("name", "Name")}
+        <span>Status</span>
+        {sortButton("size", "Size")}
+      </div>
+      <div
+        className={"folderTree" + (device ? " deviceTree" : "")}
+        role="tree"
+        ref={tree}
+        aria-label={device ? "Actual device files" : "Master library folders"}
+        tabIndex={0}
+        aria-activedescendant={rows.length ? id + cursor : undefined}
+        onKeyDown={keyboard}
+        onScroll={(event) => setStart(Math.floor(event.currentTarget.scrollTop / ROW))}
+      >
+        {rows.length ? (
+          <div className="treeContent" role="presentation" style={{ height: rows.length * ROW }}>
+            {Array.from({ length: end - first }, (_, i) => renderRow(i + first))}
+            {(cursor < first || cursor >= end) && renderRow(cursor)}
+          </div>
+        ) : (
+          <div className="emptyTree">
+            {entries.length ? "No matching files" : "No supported files found"}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

@@ -70,7 +70,10 @@ export class FolderPresence {
   }
 
   status(relativePath: string) {
-    const folder = this.folders.get(key(relativePath));
+    const path = key(relativePath);
+    if (this.wanted.has(path) && this.present.has(path))
+      return this.matches(path, this.present.get(path)) ? "On device" : "Check file";
+    const folder = this.folders.get(path);
     if (!folder?.exists) return undefined;
     return folder.matches === folder.total ? "On device" : "Partially on device";
   }
@@ -92,6 +95,7 @@ export class FolderPresence {
       const path = key(item.relativePath);
       this.changes.set(path, item);
       if (!this.wanted.has(path)) continue;
+      changed.add(path);
       const before = this.matches(path, this.present.get(path));
       const entry: FileEvidence | undefined = item.removed
         ? undefined

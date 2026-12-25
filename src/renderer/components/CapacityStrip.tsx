@@ -1,72 +1,72 @@
-import { formatBytes } from "../../domain/capacity";
 import type { CapacityResult, MountedVolume } from "../../shared/types";
+import { formatTransferSize as size } from "./TransferProgress";
 
 interface CapacityStripProps {
   selectedBytes: bigint;
   volume?: MountedVolume;
   capacity?: CapacityResult;
+  transferring: boolean;
 }
 
-export default function CapacityStrip({ selectedBytes, volume, capacity }: CapacityStripProps) {
-  const free = volume?.freeBytes;
-  const total = volume?.totalBytes;
-  const projected =
-    capacity?.projectedFreeBytes ?? (free === undefined ? undefined : free - selectedBytes);
-  const percent =
-    free !== undefined && total && total > 0n
-      ? Math.max(0, Math.min(100, Number(((total - projected!) * 100n) / total)))
-      : 0;
-  const hasCapacity = projected !== undefined && projected >= 0n && (capacity?.fits ?? true);
-  const existing = capacity?.existingManagedBytes ?? 0n;
-  const unmanaged = capacity?.unmanagedMusicBytes ?? 0n;
-  const other =
-    capacity?.otherBytes ??
-    (total !== undefined && free !== undefined ? total - free - existing - unmanaged : 0n);
+export default function CapacityStrip({
+  selectedBytes,
+  volume,
+  capacity,
+  transferring,
+}: CapacityStripProps) {
+  const total = capacity?.totalBytes ?? volume?.totalBytes;
+  const free = capacity?.freeBytes ?? volume?.freeBytes;
+  if (!volume || free === undefined || !total)
+    return (
+      <section className="capacityStrip muted" aria-label="Device storage">
+        {volume ? "Storage information unavailable" : "No device selected"}
+      </section>
+    );
+  const add = capacity?.additionsBytes ?? selectedBytes;
+  const projected = capacity?.projectedFreeBytes ?? free - add;
+  const blocked = capacity ? !capacity.fits : projected < 0n;
+  const percentage = (bytes: bigint) =>
+    Math.min(100, Math.max(0, (100 * Number(bytes)) / Number(total)));
+  const used = percentage(total - free);
+  const delta = Math.min(100 - used, percentage(free - projected));
+  const detail = [
+    size(total - free) + " used of " + size(total),
+    size(free) + " free before sync",
+    ...(capacity
+      ? [
+          "Managed " + size(capacity.existingManagedBytes ?? 0n),
+          "Unmanaged " + size(capacity.unmanagedMusicBytes ?? 0n),
+          "Other " + size(capacity.otherBytes ?? 0n),
+          "Incoming " + size(capacity.incomingBytes ?? 0n),
+          "Reserve " + size(capacity.reserveBytes ?? 0n),
+          "Peak overhead " + size(capacity.temporaryBytes ?? 0n),
+          ...(capacity.masterProjectedFreeBytes !== undefined
+            ? ["Library after import " + size(capacity.masterProjectedFreeBytes)]
+            : []),
+        ]
+      : []),
+  ].join("\n");
   return (
-    <section className="capacityStrip" aria-label="Device storage projection" aria-live="polite">
-      <div className="capacityHeading">
-        <span>Device storage</span>
-        <span className="capacityLegend">
-          <i className="legendOther" /> Other <i className="legendSelected" /> Selected{" "}
-          <i className="legendFree" /> Free
-        </span>
-      </div>
+    <section className="capacityStrip" aria-label="Device storage projection" title={detail}>
+      <span>
+        {size(total - free)} of {size(total)} used
+      </span>
       <div className="capacityBar" aria-hidden="true">
-        <span style={{ width: `${percent}%` }} />
+        <span style={{ width: used + "%" }} />
+        <span className="capacityNew" style={{ width: delta + "%" }} />
       </div>
-      <div className="capacityDetails">
-        {volume && free !== undefined && total !== undefined ? (
-          <span>
-            {formatBytes(total - projected!)} of {formatBytes(total)} projected ·{" "}
-            {hasCapacity ? `${formatBytes(projected!)} free` : "Over capacity or reserve breach"}
-          </span>
-        ) : capacity ? (
-          <span>
-            {capacity.fits
-              ? `${formatBytes(capacity.projectedFreeBytes)} projected free`
-              : "Capacity check blocked"}
-          </span>
-        ) : (
-          <span>Register a mounted device to calculate projected free space.</span>
-        )}
-        <span className="capacityDelta">
-          Add {formatBytes(capacity?.additionsBytes ?? selectedBytes)} · Remove{" "}
-          {formatBytes(capacity?.releasesBytes ?? 0n)}
-        </span>
-      </div>
-      {capacity && (
-        <div className="capacityBreakdown">
-          <span>Managed {formatBytes(existing)}</span>
-          <span>Unmanaged {formatBytes(unmanaged)}</span>
-          <span>Other {formatBytes(other > 0n ? other : 0n)}</span>
-          <span>Incoming {formatBytes(capacity.incomingBytes ?? 0n)}</span>
-          <span>Reserve {formatBytes(capacity.reserveBytes ?? 0n)}</span>
-          <span>Peak overhead {formatBytes(capacity.temporaryBytes ?? 0n)}</span>
-          {capacity.masterProjectedFreeBytes !== undefined && (
-            <span>Library after import {formatBytes(capacity.masterProjectedFreeBytes)}</span>
-          )}
-        </div>
-      )}
+      <span className="capacityDelta">
+        {transferring ? "Planned" : "To add"} {size(add)}
+        {!!capacity?.releasesBytes && " · Remove " + size(capacity.releasesBytes)}
+        {!!capacity?.incomingBytes && " · Import " + size(capacity.incomingBytes)}
+      </span>
+      <span className={blocked ? "blocked" : ""}>
+        {projected < 0n
+          ? size(-projected) + " over capacity"
+          : size(projected) + " free after sync"}
+        {blocked && projected >= 0n && " · Space check failed"}
+      </span>
+      <span className="srOnly">{detail}</span>
     </section>
   );
 }

@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { setTimeout: delay } = require("node:timers/promises");
-const { app } = require("electron");
+const { app, Menu, nativeTheme } = require("electron");
 
 const directory = process.argv.find((arg) => arg.startsWith("--user-data-dir="))?.split("=")[1];
 assert.ok(directory && path.basename(directory).startsWith("rocksync-electron-e2e-"));
@@ -104,9 +104,30 @@ async function exercise(window) {
     await worker.terminate();
   }
   await waitFor("document.querySelector('.statusBar').textContent.includes('Resolve sync issue')");
-  for (const button of ["Resolve sync issue", "Synchronise", "Review details"]) {
+  assert.equal(nativeTheme.themeSource, "dark");
+  await evaluate("window.rocksync.setAppearance('light')");
+  assert.equal(nativeTheme.themeSource, "light");
+  await evaluate("window.rocksync.setAppearance('dark')");
+  const menu = Menu.getApplicationMenu();
+  for (const command of [
+    "library",
+    "scan",
+    "refresh",
+    "review",
+    "find",
+    "switch",
+    "settings",
+    "about",
+  ]) {
+    assert.ok(menu.getMenuItemById(command), "Missing menu item " + command);
+  }
+  menu.getMenuItemById("settings").click();
+  await waitFor("document.querySelector('.settingsPanel')");
+  await evaluate("document.querySelector('dialog').requestClose()");
+  await waitFor("!document.querySelector('dialog')");
+  for (const button of ["Resolve sync issue", "Synchronise", "Review changes"]) {
     await evaluate(
-      `[...document.querySelectorAll('.statusBar button')].find(b=>b.textContent.includes("${button}")).click()`,
+      `[...document.querySelectorAll('.statusBar button, .appToolbar button')].find(b=>b.textContent.includes("${button}")).click()`,
     );
     await waitFor("document.querySelector('.recoveryCleanupAll')");
     await evaluate(

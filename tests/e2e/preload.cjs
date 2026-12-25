@@ -176,7 +176,88 @@ const manyOperations = Array.from({ length: 1763 }, (_, index) => ({
   id: "add:" + index,
   relativePath: "Album/Track " + index + ".mp3",
 }));
+
+// Metadata only. Exercise scrolling past thousands of files without touching a library.
+let dense = false;
+ipcRenderer.once("fixture:dense", () => {
+  dense = true;
+  volume.totalBytes = 64n * 1024n ** 3n;
+  volume.freeBytes = 32n * 1024n ** 3n;
+  const artists = [
+    "Alder Vale",
+    "Amber Lines",
+    "Atlas Parade",
+    "Canal House",
+    "Cloud Studies",
+    "East Quay",
+    "Fallow Field",
+    "Grey Hours",
+    "Harbour Radio",
+    "Inland Sea",
+    "Juniper Hill",
+    "Lantern Rooms",
+    "Low Tide",
+    "Northbound",
+    "Orchard Lane",
+    "Quiet Maps",
+    "Silver Birch",
+    "The Estuary",
+    "West Pier",
+    "Winter Light",
+  ];
+  const tracks = [
+    "First light",
+    "Ferry crossing",
+    "Signal box",
+    "Over the bridge",
+    "Shoreline",
+    "Distant stations",
+    "Last tram",
+    "Returning",
+  ];
+  const local = [],
+    player = [];
+  for (const [i, artist] of artists.entries()) {
+    for (let album = 0; album < 10; album++) {
+      for (const [index, song] of tracks.entries()) {
+        const title =
+          album === 0 ? "Coastal Sketches" : album === 1 ? "Passing Trains" : "Session " + album;
+        const relativePath = artist + "/" + title + "/0" + (index + 1) + " " + song + ".flac";
+        const file = {
+          ...scan.entries[0],
+          relativePath,
+          bytes: BigInt(24 + ((i * 3 + album + index * 7) % 20)) * 1048576n,
+        };
+        local.push(file);
+        if (i % 4 === 0 || (i % 4 === 1 && (album > 0 || index < 5))) player.push(file);
+      }
+    }
+  }
+  for (let i = 0; i < 2500; i++)
+    local.push({
+      ...scan.entries[0],
+      relativePath: "Z Archives/Recording " + i + ".mp3",
+      bytes: 3145728n,
+    });
+  player.push({ ...scan.entries[0], relativePath: "Field Recordings/Walk.flac", bytes: 23914242n });
+  for (const [data, entries] of [
+    [scan, local],
+    [deviceScan, player],
+  ]) {
+    data.entries = entries;
+    data.fileCount = entries.length;
+    data.totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0n);
+  }
+  deviceScan.root = "/Volumes/Player/Music";
+  scan.root = "/Volumes/Media library/Music";
+});
 contextBridge.exposeInMainWorld("rocksync", {
+  setAppearance: async () => {},
+  onCommand: (callback) => {
+    const listener = (_, command) => callback(command);
+    ipcRenderer.on("window:command", listener);
+    return () => ipcRenderer.removeListener("window:command", listener);
+  },
   getSnapshot: async () => ({
     library: {
       id: "primary-library",
@@ -206,7 +287,21 @@ contextBridge.exposeInMainWorld("rocksync", {
   setAutoSync: async (_id, enabled) => ({ ...profile, autoSyncEnabled: enabled }),
   renameDeviceProfile: async (_id, label) => ({ ...profile, label }),
   setSelectionRules: async (rules) => rules,
-  getSelectionRules: async () => [],
+  getSelectionRules: async () =>
+    dense
+      ? [
+          "Alder Vale",
+          "Amber Lines",
+          "Atlas Parade",
+          "Canal House",
+          "Cloud Studies",
+          "East Quay",
+          "Harbour Radio",
+          "Low Tide",
+          "Quiet Maps",
+          "Winter Light",
+        ].map((relativePath) => ({ relativePath, state: "include", scope: "folder" }))
+      : [],
   buildPlan: async (profileId) => {
     if (pending) throw new Error("Unexpected plan during recovery");
     return profileId === profile.id
