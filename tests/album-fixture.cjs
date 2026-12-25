@@ -1,5 +1,11 @@
 // FLAC STREAMINFO and Vorbis comments only. No recording or frame data.
-exports.tagged = function tagged(artist, albumArtist = "", album = "Record", compilation = false) {
+exports.tagged = function tagged(
+  artist,
+  albumArtist = "",
+  album = "Record",
+  compilation = false,
+  extra = [],
+) {
   function field(data) {
     const bytes = Buffer.from(data);
     const size = Buffer.alloc(4);
@@ -9,6 +15,7 @@ exports.tagged = function tagged(artist, albumArtist = "", album = "Record", com
   const tags = ["ARTIST=" + artist, "ALBUM=" + album];
   if (albumArtist) tags.push("ALBUMARTIST=" + albumArtist);
   if (compilation) tags.push("COMPILATION=1");
+  tags.push(...extra);
   const payload = Buffer.concat([
     field("fixture"),
     Buffer.from([tags.length, 0, 0, 0]),

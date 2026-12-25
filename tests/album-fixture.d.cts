@@ -3,4 +3,5 @@ export function tagged(
   albumArtist?: string,
   album?: string,
   compilation?: boolean,
+  extra?: string[],
 ): Buffer;

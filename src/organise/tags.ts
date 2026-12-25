@@ -29,20 +29,44 @@ export interface Credits {
   album?: string;
 }
 
-export async function readCredits(filename: string, signal: AbortSignal): Promise<Credits> {
+export interface TrackTags extends Credits {
+  title?: string;
+  track?: number;
+  disc?: number;
+  discs?: number;
+  year?: number;
+  genres?: string[];
+}
+
+export async function readCredits(filename: string, signal: AbortSignal): Promise<TrackTags> {
   const tokenizer = await ReadOnlyTags.open(filename, signal);
   try {
-    const { common } = await parseFromTokenizer(tokenizer, {
+    const { common, format } = await parseFromTokenizer(tokenizer, {
       duration: false,
       skipCovers: true,
       maxMemoryAllocation: 8 * 1024 * 1024,
       signal,
     });
+    // Some parsers return an empty result for an unrecognisable stream.
+    // A valid untagged file still has a recognised container or audio.
+    if (
+      !format.hasAudio &&
+      !format.container &&
+      !format.tagTypes.length &&
+      !Object.keys(common).length
+    )
+      throw new Error("No audio format or tags recognised.");
     return {
       artist: common.getArtist(),
       albumArtist: common.albumArtists?.join(", ") || common.albumArtist,
       compilation: common.compilation,
       album: common.album,
+      title: common.title,
+      track: common.trackNumber,
+      disc: common.discNumber,
+      discs: common.discTotal,
+      year: common.year,
+      genres: common.genres,
     };
   } finally {
     await tokenizer.close();
@@ -50,7 +74,7 @@ export async function readCredits(filename: string, signal: AbortSignal): Promis
 }
 
 export const key = (value: string) => value.normalize("NFC").toLowerCase();
-const clean = (value?: string) => value?.normalize("NFC").trim().replace(/\s+/gu, " ") || "";
+export const clean = (value?: string) => value?.normalize("NFC").trim().replace(/\s+/gu, " ") || "";
 function distinct(values: string[]) {
   return new Map(values.filter(Boolean).map((value) => [key(value), value]));
 }
@@ -64,6 +88,8 @@ export function albumFolder(file: string) {
   return folder;
 }
 
+export const hasGuest = (artist: string) => /\b(?:feat(?:uring)?|ft)\.?\s/i.test(artist);
+
 export function chooseArtist(tags: Credits[]) {
   const artists = tags.map((t) => clean(t.artist));
   const albums = distinct(
@@ -72,7 +98,7 @@ export function chooseArtist(tags: Credits[]) {
   if (albums.size > 1) throw new Error("Different album titles in this folder");
   const albumArtists = distinct(tags.map((t) => clean(t.albumArtist)));
   const useAlbum =
-    artists.some((a) => !a || /\b(?:feat(?:uring)?|ft)\.?\s/i.test(a)) ||
+    artists.some((a) => !a || hasGuest(a)) ||
     distinct(artists).size !== 1 ||
     tags.some((t) => t.compilation) ||
     [...albumArtists.keys()].some((a) => /^(?:various(?: artists)?|v\.?a\.?)$/i.test(a));
