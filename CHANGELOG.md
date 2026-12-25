@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Fixed false disconnects during macOS transfers when a busy player delayed `diskutil`. RockSync now checks the mounted volume through Disk Arbitration. Failed identity checks, a read-only device and a changed library each have a distinct message.
+
 - Added **Restore all** for missing device copies. Review changes by action, folder or file, adjust the selection before copying and mark device-only files for import in bulk.
 - Added **Restore all backups** for each interrupted sync with progress, stop and retry controls. Conflicts and unverifiable backups remain available for inspection.
 

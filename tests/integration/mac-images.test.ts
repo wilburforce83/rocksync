@@ -1,0 +1,111 @@
+import { execFile } from "node:child_process";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { expect, it, vi } from "vitest";
+import { Mounts } from "../../src/devices/mounts";
+import { confirmVolumes, listMountedVolumes } from "../../src/devices/volumes";
+import { scanDirectory } from "../../src/filesystem/scan";
+import { copyVerifiedFile } from "../../src/sync/copy";
+import { describeVolume, readMacMount } from "../../src/sync/io";
+
+// Only enumerate the private image. Use the real OS identity, capacity,
+// worker, filesystem and publication checks without a physical player.
+const list = vi.hoisted(() => vi.fn());
+vi.mock("drivelist", () => ({ list }));
+const run = promisify(execFile);
+
+it.runIf(process.platform === "darwin" && process.env.ROCKSYNC_MAC_IMAGES === "1").each([
+  ["MS-DOS FAT32", "fat"],
+  ["ExFAT", "exfat"],
+] as const)(
+  "copies during volume polls on a temporary %s image",
+  async (format, family) => {
+    const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "rocksync-image-"));
+    const image = path.join(root, "player.dmg");
+    const player = path.join(root, "mount");
+    const library = path.join(root, "source");
+    await fs.mkdir(library);
+    await fs.mkdir(player);
+    await run("/usr/bin/hdiutil", [
+      "create",
+      "-size",
+      "512m",
+      "-fs",
+      format,
+      "-layout",
+      "MBRSPUD",
+      "-volname",
+      "RSFIXTURE",
+      "-nospotlight",
+      image,
+    ]);
+    await run("/usr/bin/hdiutil", [
+      "attach",
+      "-nobrowse",
+      "-noautoopen",
+      "-mountpoint",
+      player,
+      image,
+    ]);
+    try {
+      const mount = await readMacMount(player);
+      expect(mount?.readOnly).toBe(false);
+      expect(mount?.uuid).toMatch(/^[A-F0-9-]{36}$/);
+      const { stdout } = await run("/usr/sbin/diskutil", ["info", player]);
+      expect(stdout.match(/Volume UUID:\s*([A-F0-9-]+)/)?.[1]).toBe(mount?.uuid);
+      expect((await describeVolume(player))[family]).toBe(true);
+      list.mockResolvedValue([
+        { device: "fixture", mountpoints: [{ path: player }], isReadOnly: false },
+      ]);
+      const [volume] = await listMountedVolumes();
+      expect(volume.volumeIdentity).toBe("uuid:" + mount?.uuid);
+      let poll: Promise<void> | undefined;
+      const mounts = new Mounts(() => poll);
+      mounts.observe([volume]);
+      const check = await mounts.bind(volume, player, library);
+      const refresh = async () => {
+        const fresh = await confirmVolumes([volume], await listMountedVolumes());
+        mounts.observe(fresh);
+      };
+      for (const method of ["direct", "staged"] as const) {
+        const name = "Album/" + method + ".flac";
+        const data = Buffer.alloc(32 * 1024 * 1024 + 19, 37);
+        await fs.mkdir(path.join(library, "Album"), { recursive: true });
+        await fs.writeFile(path.join(library, name), data);
+        poll = undefined;
+        await copyVerifiedFile(library, player, name, {
+          method,
+          assertCurrentDevice: check,
+          onActivity() {
+            if (!poll) poll = refresh();
+          },
+          async onCheckpoint(copy) {
+            if (copy.step === "flushed") {
+              await poll;
+              await refresh();
+            }
+          },
+        });
+        expect(poll).toBeDefined();
+        expect((await fs.readFile(path.join(player, name))).equals(data)).toBe(true);
+      }
+      // macOS can create AppleDouble metadata alongside files on FAT volumes.
+      // The scanner must ignore it, and no private RockSync stage may remain.
+      const files = await fs.readdir(path.join(player, "Album"));
+      expect(files.some((file) => file.includes(".rocksync-tmp-"))).toBe(false);
+      const scan = await scanDirectory(player, { rootKind: "device" });
+      expect(scan.complete).toBe(true);
+      expect(
+        scan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.relativePath),
+      ).toEqual(["Album/direct.flac", "Album/staged.flac"]);
+    } finally {
+      // Never traverse a still-mounted filesystem for fixture cleanup.
+      await run("/usr/bin/hdiutil", ["detach", player]);
+      expect(await readMacMount(player)).toBeUndefined();
+      await fs.rm(root, { recursive: true });
+    }
+  },
+  90_000,
+);
