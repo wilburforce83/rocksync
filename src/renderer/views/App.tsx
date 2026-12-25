@@ -86,6 +86,7 @@ export default function App() {
     localStorage.getItem("rocksync.theme") === "light" ? "light" : "dark",
   );
   const [busy, setBusy] = useState(false);
+  const [autoChecking, setAutoChecking] = useState(false);
   const [automaticSyncing, setAutomaticSyncing] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [planProgress, setPlanProgress] = useState<PlanProgress>();
@@ -126,18 +127,35 @@ export default function App() {
   useEffect(() => {
     void window.rocksync
       .getSnapshot()
-      .then((next) => {
-        setSnapshot(next);
+      .then(async (initial) => {
+        if (initial.refreshing) {
+          setSnapshot(initial);
+          setMessage(initial.library ? "Refreshing library file details…" : "Finding devices…");
+        }
+        const next = initial.refreshing ? await window.rocksync.getSnapshot(true) : initial;
+        // A player may have been chosen while the cached tree was visible.
+        setSnapshot((current) =>
+          initial.refreshing && current.activeProfileId !== initial.activeProfileId
+            ? { ...next, activeProfileId: current.activeProfileId, rules: current.rules }
+            : next,
+        );
         if (next.recoveryJobs.length > 0) {
           setMessage("Review the interrupted sync before continuing.", "warning");
-        } else if (next.scan)
+        } else if (next.library && !next.scan?.complete) {
+          setMessage(
+            "Library unavailable or incomplete. Check the drive and choose Scan.",
+            "warning",
+          );
+        } else if (!next.scan) setMessage("Choose a library to get started.");
+        else
           setMessage(
             `Last scan: ${next.scan.fileCount} tracks, ${formatBytes(next.scan.totalBytes)}.`,
           );
       })
-      .catch((error: unknown) =>
-        setMessage(displayError(error, "Unable to load local state."), "failed"),
-      );
+      .catch((error: unknown) => {
+        setSnapshot(EMPTY_SNAPSHOT);
+        setMessage(displayError(error, "Unable to load local state."), "failed");
+      });
     const volumeTimer = window.setInterval(() => void refreshVolumes(false), 5000);
     return () => {
       window.clearInterval(volumeTimer);
@@ -383,6 +401,46 @@ export default function App() {
 
   useEffect(
     () =>
+      window.rocksync.onAutomaticInventory(
+        ({ profileId, volumeId, volumes, scan, library, rules }) => {
+          if (snapshot.library?.rootPath !== library.root || removals || importRules.length) return;
+          const visible = getVisibleVolumes(volumes, library.root, showReadOnlyVolumes);
+          const volume = visible.find((item) => item.id === volumeId);
+          const registered = snapshot.deviceProfiles.filter((profile) =>
+            visible.some((item) => item.volumeIdentity && profile.volumeId === item.volumeIdentity),
+          );
+          const showPlayer =
+            volume &&
+            (selectedVolume
+              ? selectedVolume.id === volumeId &&
+                selectedVolume.volumeIdentity === volume.volumeIdentity
+              : registered.length === 1 && registered[0].id === profileId);
+          setSnapshot((current) => ({
+            ...current,
+            volumes,
+            scan: current.scan?.generationId === library.generationId ? current.scan : library,
+            ...(showPlayer ? { activeProfileId: profileId, rules } : {}),
+          }));
+          if (showPlayer) {
+            ++deviceRequest.current;
+            setLoadingDevice(false);
+            setSelectedVolume(volume);
+            setDeviceScan(scan);
+          }
+        },
+      ),
+    [
+      snapshot.library,
+      snapshot.deviceProfiles,
+      selectedVolume,
+      showReadOnlyVolumes,
+      removals,
+      importRules,
+    ],
+  );
+
+  useEffect(
+    () =>
       window.rocksync.onAutomaticSyncStatus((status) => {
         setMessage(
           status.message,
@@ -395,7 +453,8 @@ export default function App() {
                 : "normal",
         );
         setAutoPlanId(status.state === "syncing" ? status.planId : undefined);
-        setAutomaticSyncing(status.state === "checking" || status.state === "syncing");
+        setAutoChecking(status.state === "checking");
+        setAutomaticSyncing(status.state === "syncing");
         if (status.state === "failed") void refreshRecovery();
         if (
           status.state === "paused" ||
@@ -1040,7 +1099,8 @@ export default function App() {
       (plan?.operations ?? []).filter((operation) => isAudioPath(operation.relativePath)).length,
     [plan],
   );
-  const transferBusy = busy || Boolean(activePlanId) || automaticSyncing || loadingDevice;
+  const deviceBusy = busy || Boolean(activePlanId) || automaticSyncing || loadingDevice;
+  const transferBusy = deviceBusy || autoChecking || Boolean(snapshot.refreshing);
 
   const profile = profileForSelectedVolume();
   const selection = useMemo(() => {
@@ -1061,13 +1121,15 @@ export default function App() {
   const needsRecovery = snapshot.recoveryJobs.length > 0;
   const unavailable = !snapshot.library
     ? "Choose a library first"
-    : !selectedVolume
-      ? "Choose a device first"
-      : selectedVolume.isReadOnly
-        ? "This device is read-only"
-        : !profile
-          ? "Set up the device first"
-          : "";
+    : !snapshot.scan?.complete
+      ? "Scan the library first"
+      : !selectedVolume
+        ? "Choose a device first"
+        : selectedVolume.isReadOnly
+          ? "This device is read-only"
+          : !profile
+            ? "Set up the device first"
+            : "";
   const actionDisabled = transferBusy || !!removals || (!needsRecovery && !!unavailable);
   const editingDisabled =
     transferBusy || (!!selectedVolume && (!profile || selectedVolume.isReadOnly));
@@ -1157,7 +1219,7 @@ export default function App() {
             value={selectedVolume?.id ?? ""}
             aria-label="Choose device"
             title={selectedVolume?.mountPath ?? "Choose a mounted device"}
-            disabled={transferBusy || !visibleVolumes.length}
+            disabled={deviceBusy || !visibleVolumes.length}
             onFocus={() => (lastPane.current = "device")}
             onChange={(event) => {
               const volume = visibleVolumes.find((item) => item.id === event.target.value);
@@ -1262,11 +1324,13 @@ export default function App() {
                     : unavailable || "Show the transfer summary"
                 }
               >
-                {automaticSyncing
-                  ? "Syncing…"
-                  : profile?.syncPaused
-                    ? "Resume sync"
-                    : "Synchronise"}
+                {autoChecking
+                  ? "Checking…"
+                  : automaticSyncing
+                    ? "Syncing…"
+                    : profile?.syncPaused
+                      ? "Resume sync"
+                      : "Synchronise"}
               </button>
             </>
           )}
@@ -1301,7 +1365,13 @@ export default function App() {
             />
           ) : (
             <div className="emptyState">
-              <strong>{snapshot.library ? "Library scan unavailable" : "No music library"}</strong>
+              <strong>
+                {snapshot.refreshing
+                  ? "Reading library…"
+                  : snapshot.library
+                    ? "Library scan unavailable"
+                    : "No music library"}
+              </strong>
               <button
                 type="button"
                 disabled={transferBusy}

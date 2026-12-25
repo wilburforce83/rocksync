@@ -102,7 +102,23 @@ async function run() {
   assert.doesNotMatch(await body(), /auto-adds/i);
   assert.equal(await evaluate("document.documentElement.dataset.theme"), "dark");
   assert.doesNotMatch(await body(), /Read-only image/);
-  await selectDevice("Synthetic Clip Zip");
+  await waitFor("document.body.textContent.includes('Refreshing library file details')");
+  assert.ok(
+    await evaluate(
+      "document.querySelector('.libraryPane .treeRow') && document.querySelector('.syncButton').disabled",
+    ),
+  );
+  window.webContents.send("fixture:ready");
+  await waitFor("document.body.textContent.includes('Review the interrupted sync')");
+  window.webContents.send("fixture:auto", "checking");
+  await waitFor("document.querySelector('.syncButton')?.textContent === 'Checking…'");
+  assert.equal(await evaluate("document.querySelector('.volumeSelector').disabled"), false);
+  assert.doesNotMatch(await body(), /Syncing…/);
+  window.webContents.send("fixture:inventory");
+  window.webContents.send("fixture:auto", "waiting");
+  await waitFor(
+    "document.querySelector('.volumeSelector')?.selectedOptions[0].text.startsWith('Synthetic Clip Zip')",
+  );
   await waitFor(
     "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
   );
@@ -457,6 +473,17 @@ async function run() {
   await type(".devicePaneWrap input[type=search]", "");
   await waitFor("document.querySelector('.deviceTree').textContent.includes('Artist')");
   await selectDevice("Unregistered Clip Zip");
+  await waitFor(
+    "document.querySelector('.volumeSelector')?.selectedOptions[0].text.startsWith('Unregistered Clip Zip')",
+  );
+  window.webContents.send("fixture:inventory");
+  await delay(80);
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.volumeSelector').selectedOptions[0].text.startsWith('Unregistered Clip Zip')",
+    ),
+    true,
+  );
   await waitFor("document.querySelector('.capacityStrip').innerText.includes('free')");
   assert.doesNotMatch(
     await evaluate("document.querySelector('.capacityStrip').innerText"),

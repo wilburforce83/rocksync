@@ -12,7 +12,7 @@ const api: RockSyncApi = {
     ipcRenderer.on("window:command", listener);
     return () => ipcRenderer.removeListener("window:command", listener);
   },
-  getSnapshot: () => ipcRenderer.invoke("app:get-snapshot"),
+  getSnapshot: (waitForRefresh) => ipcRenderer.invoke("app:get-snapshot", waitForRefresh),
   chooseLibrary: () => ipcRenderer.invoke("library:choose"),
   scanLibrary: () => ipcRenderer.invoke("library:scan"),
   listVolumes: (refresh = true) => ipcRenderer.invoke("device:list-volumes", refresh),
@@ -52,6 +52,14 @@ const api: RockSyncApi = {
     };
     ipcRenderer.on("plan:progress", listener);
     return () => ipcRenderer.removeListener("plan:progress", listener);
+  },
+  onAutomaticInventory: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      inventory: Parameters<typeof callback>[0],
+    ) => callback(inventory);
+    ipcRenderer.on("sync:inventory", listener);
+    return () => ipcRenderer.removeListener("sync:inventory", listener);
   },
   onAutomaticSyncStatus: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => {

@@ -18,6 +18,8 @@ Hardware support is not claimed until the documented physical-device matrix has 
 
 Use the toolbar to open or scan a library, choose a mounted device, refresh the player or review changes. **Settings** contains the theme, read-only volume filter, device name and automatic copying options. Dark is the default. The application remembers a manual theme choice and the pane widths.
 
+On opening, RockSync shows the saved library listing while it checks file details in the background. A cached listing cannot authorise a transfer. With **Copy new selections automatically** enabled, connecting the player checks names, sizes and file details for new selections. RockSync verifies each new copy. Use **Review changes** for a content comparison, including edits that leave the file size unchanged. On FAT32 and exFAT that can involve reading every track.
+
 Click a folder name or its arrow to open or close it. Use the double arrows beside either search field to expand or collapse the entire tree. The player pane refreshes in batches as files finish copying.
 
 The library’s **All files** menu includes three views for the selected player.

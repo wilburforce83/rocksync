@@ -62,13 +62,21 @@ if (started) app.quit();
 
 let database: AppDatabase;
 let currentScan: ScanResult | undefined;
+// Cached rows are for browsing only. Only a live scan can populate currentScan.
+let startupCache: ScanResult | undefined;
+let startupRefresh: Promise<void> | undefined;
 let currentVolumes: MountedVolume[] = [];
 const plans = new Map<string, SyncPlan>();
 const sessions = new SyncSessions();
 const mounts = new Mounts(() => discovery);
 const planEvidence = new Map<
   string,
-  { paths: Set<string>; removalScope?: Set<string>; assertMount: () => Promise<void> }
+  {
+    paths: Set<string>;
+    devicePaths?: Set<string>;
+    removalOnly: boolean;
+    assertMount: () => Promise<void>;
+  }
 >();
 const fileHashCache = new Map<string, { version: string; sha256: string }>();
 let autoSyncRunning = false;
@@ -96,9 +104,14 @@ function handle(channel: string, handler: Parameters<typeof ipcMain.handle>[1]):
   });
 }
 
-function requestAutoSync(): void {
+interface AutoCheck {
+  profileIds?: Set<string>;
+  refreshLibrary?: boolean;
+}
+
+function requestAutoSync(check: AutoCheck = {}): void {
   if (!isShuttingDown)
-    void track(runAutoSync()).catch((error) => {
+    void track(runAutoSync(check)).catch((error) => {
       reportAutomaticSync(
         "failed",
         error instanceof Error ? error.message : "Automatic sync failed.",
@@ -157,6 +170,23 @@ async function listVolumesSafely(): Promise<MountedVolume[] | undefined> {
   return undefined;
 }
 
+function mountSignature(volumes: MountedVolume[]) {
+  return JSON.stringify(
+    volumes
+      .map((v) =>
+        JSON.stringify([
+          v.id,
+          v.volumeIdentity,
+          v.mountPath,
+          v.identityConfidence,
+          v.isReadOnly,
+          v.isRemovable,
+        ]),
+      )
+      .sort(),
+  );
+}
+
 function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]> {
   if (isShuttingDown) return Promise.resolve(currentVolumes);
   if (discovery) return discovery;
@@ -165,19 +195,28 @@ function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]>
       if (isShuttingDown) return currentVolumes;
       const next = discovered && (await confirmVolumes(currentVolumes, discovered));
       if (isShuttingDown) return currentVolumes;
+      const previous = currentVolumes;
       mounts.observe(next);
       currentVolumes = next ?? [];
       // Free space changes during every copy. Only a mount/identity change should
       // start another automatic comparison. Scan and selection changes trigger their own.
-      const signature = JSON.stringify(
-        currentVolumes
-          .map((v) => JSON.stringify([v.id, v.identityConfidence, v.isReadOnly, v.isRemovable]))
-          .sort(),
-      );
+      const signature = mountSignature(currentVolumes);
       if (signature !== lastMounts) fileHashCache.clear();
-      if (triggerAutoSync && signature !== lastMounts) {
+      if (triggerAutoSync && !startupRefresh && signature !== lastMounts) {
+        const initial = lastMounts === undefined;
         lastMounts = signature;
-        requestAutoSync();
+        const profileIds = new Set<string>();
+        let refreshLibrary = false;
+        for (const profile of database.getDeviceProfiles()) {
+          if (!profile.autoSyncEnabled || !profile.volumeId || profile.syncPaused) continue;
+          const matches = (v: MountedVolume) => v.volumeIdentity === profile.volumeId;
+          const attached = currentVolumes.filter(matches);
+          if (!attached.length) continue;
+          const changed = mountSignature(attached) !== mountSignature(previous.filter(matches));
+          if (initial || changed) profileIds.add(profile.id);
+          if (changed) refreshLibrary = true;
+        }
+        if (profileIds.size) requestAutoSync({ profileIds, refreshLibrary });
       }
       return currentVolumes;
     }),
@@ -236,7 +275,8 @@ function getSnapshot(): AppSnapshot {
   const activeProfileId = deviceProfiles[0]?.id ?? "development-device";
   return {
     library: database.getLibrary(),
-    scan: currentScan,
+    scan: currentScan ?? startupCache,
+    refreshing: Boolean(startupRefresh),
     rules: database.getSelectionRules(activeProfileId),
     volumes: currentVolumes,
     deviceProfiles,
@@ -412,6 +452,9 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
   const result = await scanDirectory(library.rootPath, {
     rootKind: "library",
     signal: shutdown.signal,
+  }).catch((error) => {
+    currentScan = undefined;
+    throw error;
   });
   currentScan = result;
   database.upsertLibrary({
@@ -434,6 +477,12 @@ async function hashScanFiles(
 ): Promise<Map<string, FileEvidence>> {
   if (!scan.complete) throw new Error("A complete scan is required before a plan can be built.");
   const files = new Map<string, FileEvidence>();
+  if (pathsToHash?.size === 0) {
+    signal.throwIfAborted();
+    for (const entry of scan.entries)
+      if (entry.kind === "file") files.set(entry.relativePath, entry);
+    return files;
+  }
   const caps = await describeVolume(root);
   const canReuse = caps.exclusive && !caps.fat && !caps.exfat;
   const prior = new Map(
@@ -497,7 +546,7 @@ async function assertFreshPlanEvidence(plan: SyncPlan, signal: AbortSignal): Pro
     plan.deviceMusicRoot,
     deviceScan,
     plan.profileId,
-    planEvidence.get(plan.id)?.removalScope,
+    planEvidence.get(plan.id)?.devicePaths,
     (progress) =>
       reportPlanProgress(
         "hashing-device",
@@ -551,8 +600,9 @@ async function buildPlanForDevice(
   profileId: string,
   volumeId: string,
   signal = shutdown.signal,
-  removalScope?: Set<string>,
+  { removalScope, automatic = false }: { removalScope?: Set<string>; automatic?: boolean } = {},
 ): Promise<SyncPlan | undefined> {
+  if (startupRefresh) throw new Error("Wait for the library refresh to finish.");
   if (recovering || database.hasRecoveryJobs(profileId))
     throw new Error("Resolve the interrupted sync before preparing another transfer.");
   const library = database.getLibrary();
@@ -567,14 +617,30 @@ async function buildPlanForDevice(
     throw new Error("This device marker is duplicated or ambiguous; writes are disabled.");
   const assertMount = await mounts.bind(volume, musicRoot, library.rootPath);
   const startedScan = currentScan;
-  reportPlanProgress("scanning-device", 0, 1);
-  const deviceScan = await scanDirectory(musicRoot, { rootKind: "device", signal });
-  reportPlanProgress("scanning-device", 1, 1);
+  if (!startedScan.complete)
+    throw new Error("A complete library scan is required before planning.");
+  if (!automatic) reportPlanProgress("scanning-device", 0, 1);
+  const deviceScan = await scanDirectory(musicRoot, {
+    rootKind: "device",
+    signal,
+    onProgress: automatic
+      ? (count) =>
+          reportAutomaticSync(
+            "checking",
+            `Reading file details on ${profile.label} · ${count.toLocaleString()} found`,
+            profile.id,
+          )
+      : undefined,
+  });
+  if (!automatic) reportPlanProgress("scanning-device", 1, 1);
+  // An empty set retains every path in the evidence and collision checks
+  // but reads no song bodies. Preflight must use exactly the same scope.
+  const devicePaths = automatic ? new Set<string>() : removalScope;
   const deviceFiles = await hashScanFiles(
     musicRoot,
     deviceScan,
     profileId,
-    removalScope,
+    devicePaths,
     (progress) =>
       reportPlanProgress(
         "hashing-device",
@@ -584,21 +650,22 @@ async function buildPlanForDevice(
       ),
     signal,
   );
-  const libraryPaths = new Set(
-    currentScan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.relativePath),
-  );
   const managedEntries = database.getManagedEntries(profileId);
-  const libraryHashPaths =
-    removalScope ??
-    new Set(
-      [...deviceFiles.keys(), ...managedEntries.map((entry) => entry.relativePath)].filter(
-        (relativePath) => libraryPaths.has(relativePath),
-      ),
-    );
-  reportPlanProgress("hashing-library", 0, libraryHashPaths.size);
+  const managed = new Set(managedEntries.map((entry) => entry.relativePath));
+  const libraryHashPaths = devicePaths ?? new Set<string>();
+  if (!devicePaths) {
+    for (const entry of startedScan.entries) {
+      if (
+        entry.kind === "file" &&
+        (deviceFiles.has(entry.relativePath) || managed.has(entry.relativePath))
+      )
+        libraryHashPaths.add(entry.relativePath);
+    }
+  }
+  if (!automatic) reportPlanProgress("hashing-library", 0, libraryHashPaths.size);
   const libraryFiles = await hashScanFiles(
     library.rootPath,
-    currentScan,
+    startedScan,
     profileId,
     libraryHashPaths,
     (progress) =>
@@ -610,7 +677,6 @@ async function buildPlanForDevice(
       ),
     signal,
   );
-  const managed = new Set(managedEntries.map((entry) => entry.relativePath));
   const baseline = new Map<string, FileEvidence>(
     managedEntries.map((entry) => [
       entry.relativePath,
@@ -624,13 +690,17 @@ async function buildPlanForDevice(
       },
     ]),
   );
+  const rules = database.getSelectionRules(profileId);
   const domainResult = buildDomainPlan({
     library: libraryFiles,
     device: deviceFiles,
     baseline,
     managed,
+    automatic: automatic
+      ? new Map(managedEntries.map((entry) => [entry.relativePath, entry]))
+      : undefined,
     removalScope,
-    rules: database.getSelectionRules(profileId),
+    rules,
   });
   const operations: PlanOperation[] = domainResult.operations.map((operation) => ({
     ...operation,
@@ -708,7 +778,7 @@ async function buildPlanForDevice(
   }
   const deviceCaps = await describeVolume(musicRoot);
   const libraryCaps = await describeVolume(library.rootPath);
-  assignMethods(operations, deviceCaps, libraryCaps, autoSyncRunning);
+  assignMethods(operations, deviceCaps, libraryCaps, automatic);
   for (const op of operations) {
     const source = (op.direction === "inbound" ? deviceFiles : libraryFiles).get(op.relativePath);
     op.sourceModifiedAtMs = source?.modifiedAtMs;
@@ -743,7 +813,7 @@ async function buildPlanForDevice(
     profileId,
     libraryRoot: library.rootPath,
     deviceMusicRoot: musicRoot,
-    libraryScanGeneration: currentScan.generationId,
+    libraryScanGeneration: startedScan.generationId,
     deviceScanGeneration: deviceScan.generationId,
     operations,
     blocked: domainResult.blocked || !capacityResult.fits,
@@ -755,16 +825,35 @@ async function buildPlanForDevice(
     libraryEvidenceHash: hashEvidence(libraryFiles),
     deviceEvidenceHash: hashEvidence(deviceFiles),
   });
+  await assertMount();
+  if (currentScan !== startedScan) throw new Error("The library scan changed during planning.");
+  if (automatic) {
+    // Share the verified mount's listing with the browser. No second device walk.
+    for (const entry of deviceScan.entries)
+      if (entry.kind === "file") entry.managed = managed.has(entry.relativePath);
+    sendToWindow("sync:inventory", {
+      profileId,
+      volumeId,
+      volumes: currentVolumes,
+      scan: deviceScan,
+      library: startedScan,
+      rules,
+    });
+    if (!isSafeAutomaticAddPlan(plan)) return plan;
+  }
   for (const stored of plans.values()) {
     if (stored.profileId === profileId && !sessions.has(stored.id)) {
       plans.delete(stored.id);
       planEvidence.delete(stored.id);
     }
   }
-  await assertMount();
-  if (currentScan !== startedScan) throw new Error("The library scan changed during planning.");
   plans.set(plan.id, plan);
-  planEvidence.set(plan.id, { paths: libraryHashPaths, removalScope, assertMount });
+  planEvidence.set(plan.id, {
+    paths: libraryHashPaths,
+    devicePaths,
+    removalOnly: !!removalScope,
+    assertMount,
+  });
   return plan;
 }
 
@@ -855,7 +944,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
         },
         onTransfer: (progress) => sendToWindow("sync:progress", progress),
       });
-      database.finishSyncJob(plan.id, result.state, !!evidence.removalScope);
+      database.finishSyncJob(plan.id, result.state, evidence.removalOnly);
       return result;
     } catch (error) {
       database.finishSyncJob(plan.id, "failed");
@@ -874,10 +963,11 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
   }
 }
 
-async function runAutoSync(): Promise<void> {
+async function runAutoSync({ profileIds, refreshLibrary }: AutoCheck): Promise<void> {
   if (
     isShuttingDown ||
     autoSyncRunning ||
+    startupRefresh ||
     manualPlanning ||
     recovering ||
     !database ||
@@ -889,7 +979,8 @@ async function runAutoSync(): Promise<void> {
   try {
     for (const profile of database.getDeviceProfiles().filter((item) => item.autoSyncEnabled)) {
       if (isShuttingDown) return;
-      if (profile.syncPaused || sessions.busy) continue;
+      if (profile.syncPaused || sessions.busy || (profileIds && !profileIds.has(profile.id)))
+        continue;
       if (recovering || database.hasRecoveryJobs(profile.id)) {
         reportAutomaticSync(
           "waiting",
@@ -913,22 +1004,18 @@ async function runAutoSync(): Promise<void> {
         );
         continue;
       }
-      const markerCount = await countMatchingMarkers(profile);
-      if (markerCount !== 1) {
-        reportAutomaticSync(
-          "blocked",
-          "Automatic sync is blocked because the device marker is missing or ambiguous.",
-          profile.id,
-        );
-        continue;
-      }
+      // buildPlanForDevice verifies the marker and rejects duplicates before
+      // reading the inventory. Execution independently checks the marker again.
       try {
-        reportAutomaticSync(
-          "checking",
-          "Checking the library and device for safe additions…",
-          profile.id,
-        );
-        const plan = await buildPlanForDevice(profile.id, matchingVolumes[0].id);
+        if (refreshLibrary) {
+          reportAutomaticSync("checking", "Refreshing library file details…", profile.id);
+          await scanCurrentLibrary();
+          refreshLibrary = false;
+        }
+        reportAutomaticSync("checking", `Looking for new files for ${profile.label}…`, profile.id);
+        const plan = await buildPlanForDevice(profile.id, matchingVolumes[0].id, shutdown.signal, {
+          automatic: true,
+        });
         if (!plan) {
           reportAutomaticSync(
             "waiting",
@@ -944,6 +1031,8 @@ async function runAutoSync(): Promise<void> {
             .getDeviceProfiles()
             .some((item) => item.id === profile.id && item.autoSyncEnabled && !item.syncPaused)
         ) {
+          plans.delete(plan.id);
+          planEvidence.delete(plan.id);
           reportAutomaticSync("waiting", "Automatic sync is paused.", profile.id);
           continue;
         }
@@ -953,7 +1042,7 @@ async function runAutoSync(): Promise<void> {
             plan.blocked
               ? `Automatic sync is blocked: ${plan.blockReasons[0] ?? "the plan needs review"}`
               : plan.operations.length === 0
-                ? "No new eligible outbound additions were found; the device is already up to date."
+                ? "No new files to copy. Use Review changes to verify existing tracks."
                 : "Automatic sync found changes that require explicit review.",
             profile.id,
           );
@@ -1086,13 +1175,21 @@ async function asyncStartup() {
       },
     });
   });
-  currentScan = database.getScanCache("library:primary");
-  await scanCurrentLibrary().catch(() => undefined);
   database.markInterruptedJobs();
-  await refreshMountedVolumes(false);
+  const cached = database.getScanCache("library:primary");
+  if (cached?.rootKind === "library" && cached.root === database.getLibrary()?.rootPath)
+    startupCache = cached;
+  startupRefresh = Promise.all([
+    scanCurrentLibrary().catch(() => undefined),
+    refreshMountedVolumes(false),
+  ]).then(() => {
+    startupCache = undefined;
+    startupRefresh = undefined;
+  });
+  mainWindow = createWindow();
+  await startupRefresh;
   if (isShuttingDown) return;
   volumePollTimer = setInterval(() => void refreshMountedVolumes(), 5000);
-  mainWindow = createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow();
   });
@@ -1127,16 +1224,22 @@ handle("window:appearance", (event, theme: unknown) => {
   nativeTheme.themeSource = theme;
 });
 
-handle("app:get-snapshot", (event) => {
+handle("app:get-snapshot", async (event, waitForRefresh: unknown) => {
   assertTrustedSender(event);
+  if (waitForRefresh === true && startupRefresh) await startupRefresh;
   return getSnapshot();
 });
 handle("library:choose", (event) => {
   assertTrustedSender(event);
+  if (startupRefresh || autoSyncRunning || sessions.busy)
+    throw new Error("Wait for the current check or transfer to finish.");
   return chooseLibrary();
 });
 handle("library:scan", (event) => {
   assertTrustedSender(event);
+  if (startupRefresh) return startupRefresh.then(() => currentScan);
+  if (autoSyncRunning || sessions.busy)
+    throw new Error("Wait for the current check or transfer to finish.");
   return scanCurrentLibrary().then((scan) => {
     if (scan) requestAutoSync();
     return scan;
@@ -1235,7 +1338,7 @@ handle("device:set-auto-sync", (event, profileId: unknown, enabled: unknown) => 
     throw new Error("Automatic sync is disabled for fixed volumes; use explicit review instead.");
   database.upsertDeviceProfile({ ...profile, autoSyncEnabled: enabled });
   if (enabled) database.setBooleanSetting("paused:" + profile.id, false);
-  if (enabled) requestAutoSync();
+  if (enabled) requestAutoSync({ profileIds: new Set([profileId]) });
   return database.getDeviceProfiles().find((item) => item.id === profileId);
 });
 handle("device:rename-profile", (event, profileId: unknown, label: unknown) => {
@@ -1287,7 +1390,7 @@ handle("selection:set-rules", (event, rules: unknown, profileId: unknown) => {
       plans.delete(id);
       planEvidence.delete(id);
     }
-  requestAutoSync();
+  requestAutoSync({ profileIds: new Set([safeProfileId]) });
   return database.getSelectionRules(safeProfileId);
 });
 handle("selection:get-rules", (event, profileId: unknown) => {
@@ -1320,7 +1423,7 @@ handle("plan:build", (event, profileId: unknown, volumeId: unknown, paths?: unkn
   const speed = removalScope
     ? undefined
     : readUsbMbps(currentVolumes.find((volume) => volume.id === volumeId));
-  return buildPlanForDevice(profileId, volumeId, signal, removalScope)
+  return buildPlanForDevice(profileId, volumeId, signal, { removalScope })
     .then(async (plan) => {
       if (removalScope || !plan || plan.blocked || !plan.operations.length) return plan;
       const usbMbps = await speed;

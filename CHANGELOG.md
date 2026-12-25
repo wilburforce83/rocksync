@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- RockSync opens the saved library while refreshing file details. Automatic checks on connection look for new paths without rereading existing songs. The toolbar distinguishes checking from copying, and a single recognised player can display its contents from the same check.
+
 - Added **Not on device**, **Pending sync** and **On device** library views, one-click folder browsing, expand and collapse controls, live player contents and compact grouped desktop buttons.
 - Added a separate **Remove…** review for artists, albums and tracks. Verified device copies can be removed even on a full player. Library originals stay intact and each successful removal updates the player’s saved selection.
 

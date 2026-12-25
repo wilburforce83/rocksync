@@ -295,22 +295,26 @@ contextBridge.exposeInMainWorld("rocksync", {
     ipcRenderer.on("window:command", listener);
     return () => ipcRenderer.removeListener("window:command", listener);
   },
-  getSnapshot: async () => ({
-    library: {
-      id: "primary-library",
-      rootPath: scan.root,
-      lastScanGeneration: scan.generationId,
-      lastScanComplete: true,
-      lastScanAtMs: scan.scannedAtMs,
-    },
-    scan,
-    rules: [],
-    volumes: [volume, setupVolume, readOnlyVolume],
-    deviceProfiles: [profile],
-    activeProfileId: profile.id,
-    writePolicy: "review-required",
-    recoveryJobs: pending ? [job] : [],
-  }),
+  getSnapshot: async (waitForRefresh) => {
+    if (waitForRefresh) await new Promise((resolve) => ipcRenderer.once("fixture:ready", resolve));
+    return {
+      refreshing: !waitForRefresh,
+      library: {
+        id: "primary-library",
+        rootPath: scan.root,
+        lastScanGeneration: scan.generationId,
+        lastScanComplete: true,
+        lastScanAtMs: scan.scannedAtMs,
+      },
+      scan,
+      rules: [],
+      volumes: [volume, setupVolume, readOnlyVolume],
+      deviceProfiles: [profile],
+      activeProfileId: profile.id,
+      writePolicy: "review-required",
+      recoveryJobs: pending ? [job] : [],
+    };
+  },
   chooseLibrary: async () => ({
     library: { id: "primary-library", rootPath: scan.root },
     scan,
@@ -438,7 +442,25 @@ contextBridge.exposeInMainWorld("rocksync", {
     };
   },
   onPlanProgress: () => () => undefined,
-  onAutomaticSyncStatus: () => () => undefined,
+  onAutomaticInventory: (callback) => {
+    const listener = () =>
+      callback({
+        profileId: profile.id,
+        volumeId: volume.id,
+        volumes: [volume, setupVolume, readOnlyVolume],
+        scan: deviceScan,
+        library: scan,
+        rules: [],
+      });
+    ipcRenderer.on("fixture:inventory", listener);
+    return () => ipcRenderer.removeListener("fixture:inventory", listener);
+  },
+  onAutomaticSyncStatus: (callback) => {
+    const listener = (_, state) =>
+      callback({ state, profileId: profile.id, message: "Checking player files" });
+    ipcRenderer.on("fixture:auto", listener);
+    return () => ipcRenderer.removeListener("fixture:auto", listener);
+  },
   getRecoveryDetails: async () => {
     attempts++;
     if (attempts === 3) throw new Error("Test journal unavailable");

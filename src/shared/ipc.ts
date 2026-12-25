@@ -32,7 +32,7 @@ export type WindowCommand =
 export interface RockSyncApi {
   setAppearance(theme: "light" | "dark"): Promise<void>;
   onCommand(callback: (command: WindowCommand) => void): () => void;
-  getSnapshot(): Promise<AppSnapshot>;
+  getSnapshot(waitForRefresh?: boolean): Promise<AppSnapshot>;
   chooseLibrary(): Promise<{ library?: LibraryRecord; scan?: ScanResult; cancelled: boolean }>;
   scanLibrary(): Promise<ScanResult | undefined>;
   listVolumes(refresh?: boolean): Promise<MountedVolume[]>;
@@ -62,6 +62,16 @@ export interface RockSyncApi {
   cancelPlanning(): Promise<void>;
   onSyncProgress(callback: (progress: SyncProgress) => void): () => void;
   onPlanProgress(callback: (progress: PlanProgress) => void): () => void;
+  onAutomaticInventory(
+    callback: (inventory: {
+      profileId: string;
+      volumeId: string;
+      volumes: MountedVolume[];
+      scan: ScanResult;
+      library: ScanResult;
+      rules: SelectionRule[];
+    }) => void,
+  ): () => void;
   onAutomaticSyncStatus(callback: (status: AutomaticSyncStatus) => void): () => void;
   getRecoveryDetails(): Promise<RecoveryDetail[]>;
   restoreRecovery(jobId: string, operationId: string): Promise<RecoveryDetail>;

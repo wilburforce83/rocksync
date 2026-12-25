@@ -17,6 +17,7 @@ export interface ScanOptions {
   rootKind: ScanRootKind;
   includeAllFiles?: boolean;
   signal?: AbortSignal;
+  onProgress?: (filesFound: number) => void;
 }
 
 function checkCancelled(signal?: AbortSignal): void {
@@ -28,6 +29,7 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
   const generationId = randomUUID();
   const entries: ScanEntry[] = [];
   const errors: Array<{ relativePath: string; message: string }> = [];
+  let lastReport = Date.now();
   let fileCount = 0;
   let folderCount = 0;
   let totalBytes = 0n;
@@ -117,6 +119,10 @@ export async function scanDirectory(root: string, options: ScanOptions): Promise
         entries.push(file);
         fileCount += 1;
         totalBytes += file.bytes;
+        if (options.onProgress && Date.now() - lastReport >= 250) {
+          lastReport = Date.now();
+          options.onProgress(fileCount);
+        }
       } catch (error) {
         errors.push({
           relativePath: childRelative,

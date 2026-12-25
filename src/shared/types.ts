@@ -342,6 +342,7 @@ export interface CapacityResult {
 }
 
 export interface AppSnapshot {
+  refreshing?: boolean;
   library?: LibraryRecord;
   scan?: ScanResult;
   rules: SelectionRule[];

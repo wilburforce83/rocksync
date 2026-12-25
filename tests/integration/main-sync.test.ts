@@ -8,8 +8,8 @@ import { fileIdentity } from "../../src/sync/copy";
 import { AppDatabase } from "../../src/db/database";
 import { registerDevice, DEVICE_MARKER_NAME } from "../../src/devices/registration";
 import { createImmutablePlan } from "../../src/domain/plan";
-import { sha256File } from "../../src/filesystem/scan";
-import type { MountedVolume, SyncPlan } from "../../src/shared/types";
+import { scanDirectory, sha256File } from "../../src/filesystem/scan";
+import type { AppSnapshot, MountedVolume, SyncPlan } from "../../src/shared/types";
 
 // Only Electron's window and the OS volume list are simulated. Exercise the actual
 // main-process handlers with SQLite, marker checks and exclusively temporary roots.
@@ -17,9 +17,11 @@ const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const app = new EventEmitter();
 const list = vi.fn<() => Promise<MountedVolume[]>>();
 const loaded = vi.fn();
+const sent = vi.fn();
 const quit = vi.fn(() => app.emit("before-quit", { preventDefault: vi.fn() }));
 let root: string;
 
+vi.mock("../../src/filesystem/scan", { spy: true });
 vi.mock("electron-squirrel-startup", () => ({ default: false }));
 vi.mock("../../src/devices/volumes", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/devices/volumes")>()),
@@ -39,7 +41,7 @@ vi.mock("electron", () => ({
   session: { defaultSession: { webRequest: { onHeadersReceived: vi.fn() } } },
   BrowserWindow: class extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
-      send: vi.fn(),
+      send: sent,
       setWindowOpenHandler: vi.fn(),
       isDestroyed: () => false,
     });
@@ -61,8 +63,172 @@ afterEach(async () => {
   app.emit("before-quit", { preventDefault });
   // Wait for outstanding handlers to release SQLite before removing the fixture on Windows.
   if (preventDefault.mock.calls.length) await vi.waitFor(() => expect(quit).toHaveBeenCalled());
+  app.removeAllListeners();
+  handlers.clear();
+  vi.clearAllMocks();
+  vi.resetModules();
   vi.unstubAllGlobals();
   if (root) await fs.rm(root, { recursive: true, force: true });
+});
+
+it("opens from cache and limits automatic checks to inventory, including preflight after reattachment", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-automatic-"));
+  const library = path.join(root, "library");
+  const device = path.join(root, "device");
+  await fs.mkdir(library);
+  await fs.mkdir(device);
+  const volume: MountedVolume = {
+    id: "player",
+    label: "Player",
+    mountPath: device,
+    volumeIdentity: "uuid:fixture",
+    identityConfidence: "high",
+    isRemovable: true,
+    isSystem: false,
+    isReadOnly: false,
+    rockboxIndicator: "not-found",
+  };
+  list.mockResolvedValue([volume]);
+  const profile = await registerDevice({
+    volumeRoot: device,
+    musicRelativePath: "",
+    label: "Player",
+    volumeId: volume.volumeIdentity,
+  });
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.saveScanCache("library:primary", await scanDirectory(library, { rootKind: "library" }));
+  db.upsertDeviceProfile({ ...profile, autoSyncEnabled: true });
+  db.replaceSelectionRules([{ relativePath: "", scope: "folder", state: "include" }], profile.id);
+  const count = process.env.ROCKSYNC_BENCH === "1" ? 1764 : 24;
+  const fixture = Buffer.alloc(2048, 7);
+  await fs.writeFile(path.join(library, "0.flac"), fixture);
+  const hash = await sha256File(path.join(library, "0.flac"));
+  for (let index = 0; index < count; index++) {
+    const relativePath = index + ".flac";
+    await fs.writeFile(path.join(library, relativePath), fixture);
+    await fs.writeFile(path.join(device, relativePath), fixture);
+    db.upsertManagedEntry({
+      profileId: profile.id,
+      relativePath,
+      sourceSha256: hash,
+      deviceSha256: hash,
+      bytes: BigInt(fixture.length),
+      verifiedAtMs: Date.now(),
+    });
+  }
+  db.close();
+  vi.mocked(sha256File).mockClear();
+  const original = await vi.importActual<typeof import("../../src/filesystem/scan")>(
+    "../../src/filesystem/scan",
+  );
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(scanDirectory).mockImplementationOnce(async (...args) => {
+    await gate;
+    return original.scanDirectory(...args);
+  });
+  await import("../../src/main/main");
+  try {
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+    expect(await invoke("app:get-snapshot")).toMatchObject({
+      refreshing: true,
+      scan: { fileCount: 0 },
+    });
+    await expect(invoke("plan:build", profile.id, volume.id)).rejects.toThrow(/refresh/);
+  } finally {
+    release();
+  }
+  const initial = await invoke<AppSnapshot>("app:get-snapshot", true);
+  expect(initial.refreshing).toBe(false);
+  expect(initial.scan?.fileCount).toBe(count);
+  const waitForStatus = (state: string) =>
+    vi.waitFor(
+      () =>
+        expect(
+          sent.mock.calls
+            .filter(([channel]) => channel === "sync:auto-status")
+            .map(([, status]) => status.state),
+        ).toContain(state),
+      { timeout: 10000 },
+    );
+  const discover = () => invoke("device:list-volumes", true);
+  const started = performance.now();
+  await discover();
+  await waitForStatus("waiting");
+  expect(sent).toHaveBeenCalledWith(
+    "sync:inventory",
+    expect.objectContaining({
+      profileId: profile.id,
+      scan: expect.objectContaining({ fileCount: count }),
+    }),
+  );
+  expect(sha256File).not.toHaveBeenCalled();
+  if (process.env.ROCKSYNC_BENCH === "1")
+    console.log(
+      "Automatic check",
+      count,
+      "files",
+      Math.round(performance.now() - started),
+      "ms, no content reads",
+    );
+  vi.mocked(scanDirectory).mockClear();
+  list.mockResolvedValueOnce([
+    { ...volume, freeBytes: 512n },
+    { ...volume, id: "other", volumeIdentity: "uuid:other", mountPath: path.join(root, "other") },
+  ]);
+  await discover();
+  await discover();
+  expect(scanDirectory).not.toHaveBeenCalled();
+  list.mockResolvedValueOnce([]);
+  await discover();
+  await fs.writeFile(path.join(library, "new.flac"), "new file");
+  await discover();
+  await waitForStatus("completed");
+  expect(await fs.readFile(path.join(device, "new.flac"), "utf8")).toBe("new file");
+  expect(sha256File).not.toHaveBeenCalled();
+  expect(sent.mock.calls.filter(([name]) => name === "sync:inventory")).toHaveLength(2);
+  // Same size and timestamp are not proof. Only an explicit comparison may
+  // evaluate this existing pair, and must recognise the changed contents.
+  const target = path.join(device, "0.flac");
+  const stat = await fs.stat(target);
+  await fs.writeFile(target, Buffer.alloc(fixture.length, 8));
+  await fs.utimes(target, stat.atime, stat.mtime);
+  sent.mockClear();
+  await invoke("library:scan");
+  await waitForStatus("waiting");
+  expect(sha256File).not.toHaveBeenCalled();
+  const manual = await invoke<SyncPlan>("plan:build", profile.id, volume.id);
+  expect(manual.blocked).toBe(true);
+  expect(manual.blockReasons.join(" ")).toMatch(/0.flac.*changed/);
+  expect(vi.mocked(sha256File).mock.calls.some(([file]) => file === target)).toBe(true);
+  expect(await fs.readFile(target)).toEqual(Buffer.alloc(fixture.length, 8));
+}, 30000);
+
+it("discards the cached library when its root is offline", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-offline-"));
+  const library = path.join(root, "library");
+  await fs.mkdir(library);
+  await fs.writeFile(path.join(library, "cached.mp3"), "synthetic");
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.saveScanCache("library:primary", await scanDirectory(library, { rootKind: "library" }));
+  db.close();
+  await fs.rename(library, path.join(root, "offline"));
+  list.mockResolvedValue([]);
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  const snapshot = await invoke<AppSnapshot>("app:get-snapshot", true);
+  expect(snapshot.refreshing).toBe(false);
+  expect(snapshot.scan).toBeUndefined();
+  expect(sent.mock.calls.some(([name]) => name === "sync:inventory")).toBe(false);
+  expect(await invoke("plan:build", "development-device", "player")).toBeUndefined();
 });
 
 // This exercises 88 journal entries, multiple full scans, a remount, transfer and
@@ -164,6 +330,7 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   db.close();
   await import("../../src/main/main");
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  await invoke("app:get-snapshot", true);
   await expect(invoke("window:appearance", "invalid")).rejects.toThrow(/appearance/);
   await invoke("window:appearance", "light");
   const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
