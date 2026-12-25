@@ -2,7 +2,7 @@ import type { CapacityResult, MountedVolume } from "../../shared/types";
 import { formatTransferSize as size } from "./TransferProgress";
 
 interface CapacityStripProps {
-  selectedBytes: bigint;
+  selectedBytes?: bigint;
   volume?: MountedVolume;
   capacity?: CapacityResult;
   transferring: boolean;
@@ -22,7 +22,10 @@ export default function CapacityStrip({
         {volume ? "Storage information unavailable" : "No device selected"}
       </section>
     );
-  const add = capacity?.additionsBytes ?? selectedBytes;
+  // New free-space readings during automatic copying already include committed files.
+  // Only an actual plan can give a stable projection while a transfer is in progress.
+  const showProjection = !!capacity || selectedBytes !== undefined;
+  const add = capacity?.additionsBytes ?? selectedBytes ?? 0n;
   const projected = capacity?.projectedFreeBytes ?? free - add;
   const blocked = capacity ? !capacity.fits : projected < 0n;
   const percentage = (bytes: bigint) =>
@@ -31,7 +34,7 @@ export default function CapacityStrip({
   const delta = Math.min(100 - used, percentage(free - projected));
   const detail = [
     size(total - free) + " used of " + size(total),
-    size(free) + " free before sync",
+    size(free) + (showProjection ? " free before sync" : " free"),
     ...(capacity
       ? [
           "Managed " + size(capacity.existingManagedBytes ?? 0n),
@@ -55,15 +58,19 @@ export default function CapacityStrip({
         <span style={{ width: used + "%" }} />
         <span className="capacityNew" style={{ width: delta + "%" }} />
       </div>
-      <span className="capacityDelta">
-        {transferring ? "Planned" : "To add"} {size(add)}
-        {!!capacity?.releasesBytes && " · Remove " + size(capacity.releasesBytes)}
-        {!!capacity?.incomingBytes && " · Import " + size(capacity.incomingBytes)}
-      </span>
+      {showProjection && (
+        <span className="capacityDelta">
+          {transferring ? "Planned" : "To add"} {size(add)}
+          {!!capacity?.releasesBytes && " · Remove " + size(capacity.releasesBytes)}
+          {!!capacity?.incomingBytes && " · Import " + size(capacity.incomingBytes)}
+        </span>
+      )}
       <span className={blocked ? "blocked" : ""}>
-        {projected < 0n
-          ? size(-projected) + " over capacity"
-          : size(projected) + " free after sync"}
+        {!showProjection
+          ? size(free) + " free"
+          : projected < 0n
+            ? size(-projected) + " over capacity"
+            : size(projected) + " free after sync"}
         {blocked && projected >= 0n && " · Space check failed"}
       </span>
       <span className="srOnly">{detail}</span>

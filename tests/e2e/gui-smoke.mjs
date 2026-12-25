@@ -228,6 +228,8 @@ async function run() {
   window.setSize(900, 600);
   await waitFor("innerWidth<=900");
   await visible(".transferEta");
+  await visible(".capacityStrip");
+  assert.match(await evaluate("document.querySelector('.capacityStrip').innerText"), /after sync/);
   await capture("transfer");
   await visible(".syncActions button:not([disabled])");
   await click(".syncActions .syncButton", "Stop after this file");
@@ -289,6 +291,11 @@ async function run() {
   await click('.libraryPane [aria-label="Collapse Artist"]');
   assert.doesNotMatch(await body(), /track\.mp3/);
   await selectDevice("Unregistered Clip Zip");
+  await waitFor("document.querySelector('.capacityStrip').innerText.includes('free')");
+  assert.doesNotMatch(
+    await evaluate("document.querySelector('.capacityStrip').innerText"),
+    /after sync/,
+  );
   await click("button", "Set up device");
   await waitFor("document.body.textContent.includes('Set up Unregistered Clip Zip')");
   await click("button", "Choose music folder");

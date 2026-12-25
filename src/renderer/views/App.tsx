@@ -1283,9 +1283,15 @@ export default function App() {
       </section>
       {transferringId && <TransferProgress store={transfer} />}
       <CapacityStrip
-        selectedBytes={selected}
+        selectedBytes={
+          presence && !selectedVolume?.isReadOnly && !activePlanId ? selected : undefined
+        }
         volume={selectedVolume}
-        capacity={plan?.capacity}
+        capacity={
+          profile && plan?.profileId === profile.id && (!activePlanId || plan.id === activePlanId)
+            ? plan.capacity
+            : undefined
+        }
         transferring={!!activePlanId}
       />
       <footer className="statusBar">
