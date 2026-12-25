@@ -54,11 +54,16 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 afterEach(async () => {
-  app.emit("before-quit", { preventDefault: vi.fn() });
+  const preventDefault = vi.fn();
+  app.emit("before-quit", { preventDefault });
+  // Wait for outstanding handlers to release SQLite before removing the fixture on Windows.
+  if (preventDefault.mock.calls.length) await vi.waitFor(() => expect(quit).toHaveBeenCalled());
   vi.unstubAllGlobals();
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 
+// This exercises 88 journal entries, multiple full scans, a remount, transfer and
+// restore on disk. Give hosted Windows runners more than the unit-test default.
 it("recovers on restart, blocks the wrong device, clears the journal, transfers and verifies a repeat sync", async () => {
   vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
   vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
@@ -212,4 +217,4 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await Promise.all([discovery, other]);
   await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
   await expect(invoke("device:list-volumes", true)).rejects.toThrow(/closing/);
-});
+}, 30_000);
