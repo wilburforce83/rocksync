@@ -86,9 +86,10 @@ async function run() {
     console.log(selector, rect);
     assert.ok(
       rect.top >= 0 &&
-        rect.bottom <= rect.vh &&
+        // DOM rectangles use fractional CSS pixels. The viewport is integer-valued.
+        rect.bottom < rect.vh + 1 &&
         rect.left >= 0 &&
-        rect.right <= rect.vw &&
+        rect.right < rect.vw + 1 &&
         rect.hit,
       selector + " must be visible and hit-testable",
     );
@@ -546,12 +547,22 @@ async function run() {
   await capture("manage-device");
   await click(".devicePaneWrap button", "Cancel");
   await libraryView("all");
+  // A hidden window on X11 and Windows can coalesce multiple resizes. Give
+  // CI a mapped window and verify the actual renderer viewport at each zoom.
+  if (process.env.CI && process.platform !== "darwin") window.showInactive();
   for (const width of [1440, 900]) {
-    window.setSize(width, width === 900 ? 600 : 900);
-    await delay(120);
+    window.setBounds({ x: 0, y: 0, width, height: width === 900 ? 600 : 900 });
+    await window.webContents.capturePage();
+    const [contentWidth, contentHeight] = window.getContentSize();
+    assert.ok(
+      Math.abs(contentWidth - width) < 40,
+      `Expected ${width}px window, got ${contentWidth}px content`,
+    );
     for (const zoom of [1, 1.25, 1.5, 2]) {
       window.webContents.setZoomFactor(zoom);
-      await delay(130);
+      await waitFor(`Math.abs(innerWidth - ${contentWidth / zoom}) <= 1 &&
+        Math.abs(innerHeight - ${contentHeight / zoom}) <= 1`);
+      await window.webContents.capturePage();
       const overflow = await evaluate(
         `[...document.querySelectorAll('.appToolbar,.workbench,.paneTools,.treeRow,.statusBar,.capacityStrip,.paneHeader')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className)`,
       );
