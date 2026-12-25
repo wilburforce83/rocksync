@@ -342,6 +342,7 @@ export interface CapacityResult {
 }
 
 export interface AppSnapshot {
+  pendingAlbums?: Record<string, number>;
   refreshing?: boolean;
   library?: LibraryRecord;
   scan?: ScanResult;

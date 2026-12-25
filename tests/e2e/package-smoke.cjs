@@ -118,6 +118,7 @@ async function exercise(window) {
   for (const command of [
     "library",
     "scan",
+    "organise",
     "refresh",
     "review",
     "find",
@@ -153,6 +154,32 @@ async function exercise(window) {
     await evaluate("document.querySelector('.recoveryPanel .reviewHeader button').click()");
     await waitFor("!document.querySelector('dialog')");
   }
+  // Check the lazy parser, native directory rename and SQLite checkpoint in the actual ASAR.
+  const { tagged } = require("../album-fixture.cjs");
+  const library = path.join(directory, "organiser-fixture");
+  const bytes = tagged("Test");
+  fs.mkdirSync(path.join(library, "Album"), { recursive: true });
+  fs.writeFileSync(path.join(library, "Album", "track.flac"), bytes);
+  const state = new DatabaseSync(databaseFile);
+  try {
+    state.exec("UPDATE sync_job SET state='completed' WHERE job_id='fixture'");
+    state.prepare("INSERT INTO library(id,root_path) VALUES ('primary-library',?)").run(library);
+  } finally {
+    state.close();
+  }
+  await evaluate("window.rocksync.getSnapshot(true)");
+  const albums = await evaluate("window.rocksync.previewAlbums()");
+  assert.equal(albums.rows[0]?.to, "Test/Album", JSON.stringify(albums.rows));
+  const moved = await evaluate(
+    "window.rocksync.applyAlbums(" +
+      JSON.stringify(albums.id) +
+      "," +
+      JSON.stringify([albums.rows[0].id]) +
+      ")",
+  );
+  assert.deepEqual(moved, { completed: 1 });
+  assert.deepEqual(fs.readFileSync(path.join(library, "Test/Album/track.flac")), bytes);
+  console.log("Packaged offline tag reading and album move verified.");
   assert.ok(Array.isArray(await bundled("drivelist").list()));
   console.log(
     "Packaged main, native discovery, SQLite, preload and all three recovery entry points passed.",

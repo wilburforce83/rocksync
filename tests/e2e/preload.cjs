@@ -172,6 +172,8 @@ const job = {
   operations: files,
 };
 let pending = true;
+let ready = false,
+  pendingAlbums = 0;
 let reportBackup;
 let stopBackup;
 let unavailable = false;
@@ -298,10 +300,35 @@ contextBridge.exposeInMainWorld("rocksync", {
     ipcRenderer.on("window:command", listener);
     return () => ipcRenderer.removeListener("window:command", listener);
   },
+  previewAlbums: async (scope) => ({
+    id: scope ? "device" : "library",
+    rows: [
+      { id: "first", from: "Record", to: "Band/Record", reason: "Album Artist", tracks: 12 },
+      {
+        id: "skip",
+        from: "Other",
+        to: "",
+        reason: "",
+        tracks: 2,
+        blocked: "No shared Album Artist",
+      },
+    ],
+  }),
+  onAlbumProgress: () => () => {},
+  stopAlbums: async () => {},
+  applyAlbums: async (id, items) => {
+    if (items.length !== 1 || items[0] !== "first") throw new Error("Wrong album selection");
+    pendingAlbums = id === "library" ? 1 : 0;
+    return { completed: 1 };
+  },
   getSnapshot: async (waitForRefresh) => {
-    if (waitForRefresh) await new Promise((resolve) => ipcRenderer.once("fixture:ready", resolve));
+    if (waitForRefresh && !ready) {
+      await new Promise((resolve) => ipcRenderer.once("fixture:ready", resolve));
+      ready = true;
+    }
     return {
-      refreshing: !waitForRefresh,
+      pendingAlbums: { [profile.id]: pendingAlbums },
+      refreshing: !ready,
       library: {
         id: "primary-library",
         rootPath: scan.root,

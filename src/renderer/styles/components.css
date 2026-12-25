@@ -365,3 +365,70 @@ progress[value]::-webkit-progress-value {
     grid-template-columns: 1fr;
   }
 }
+
+.albumPanel .reviewHeader > div {
+  min-width: 0;
+}
+.albumBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.albumTools,
+.albumTools label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.albumTools {
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--line);
+}
+.albumTools label {
+  margin-left: auto;
+}
+.albumList {
+  overflow: auto;
+}
+.albumRow {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 20px minmax(0, 1.25fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+}
+.albumRow:nth-child(even) {
+  background: var(--stripe);
+}
+.albumRow:hover {
+  background: var(--row-hover);
+}
+.albumRow:focus-within {
+  background: var(--surface-selected);
+}
+.albumRow small,
+.albumRow span:last-child {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.albumSkipped {
+  color: var(--warning);
+}
+.albumNotice {
+  padding: 18px;
+  align-self: center;
+  text-align: center;
+  user-select: text;
+}
+.albumNotice progress {
+  display: block;
+  width: min(360px, 100%);
+  margin: 10px auto;
+  accent-color: var(--accent);
+}
+.albumNotice[role="alert"] {
+  color: var(--error);
+}

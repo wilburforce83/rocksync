@@ -46,6 +46,10 @@
   position: relative;
   z-index: 1;
 }
+.toolbarActions button:not(:first-child):not(:last-child) {
+  border-radius: 0;
+  border-right: 0;
+}
 .toolbarActions .icon,
 .settingsButton .icon,
 .devicePicker .icon {
@@ -424,7 +428,7 @@
     padding-inline: 2px;
   }
 }
-@media (max-width: 940px) {
+@media (max-width: 1030px) {
   .appToolbar {
     gap: 6px;
     padding-inline: 7px;
@@ -436,13 +440,14 @@
     padding-left: 8px;
   }
 }
-@media (max-width: 800px) {
+@media (max-width: 920px) {
   .appToolbar {
     flex-wrap: wrap;
     row-gap: 4px;
   }
   .devicePicker {
-    flex: 1;
+    flex: 1 1 190px;
+    min-width: 190px;
   }
   .devicePicker select {
     flex: 1;

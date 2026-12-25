@@ -13,6 +13,7 @@ import TransferProgress, {
 import ReviewList from "../components/ReviewList";
 import { initialReviewSelection, setReviewSelection } from "../review-selection";
 import Modal from "../components/Modal";
+import AlbumOrganiser, { type AlbumTarget } from "../components/AlbumOrganiser";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
 import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
@@ -61,6 +62,7 @@ function describePlanProgress(progress: PlanProgress): string {
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
+  const [organising, setOrganising] = useState<AlbumTarget>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [profileName, setProfileName] = useState("");
@@ -579,7 +581,13 @@ export default function App() {
       const result = await window.rocksync.chooseLibrary();
       if (!result.cancelled && result.library) {
         setPlan(undefined);
-        setSnapshot((current) => ({ ...current, library: result.library, scan: result.scan }));
+        const { pendingAlbums } = await window.rocksync.getSnapshot();
+        setSnapshot((current) => ({
+          ...current,
+          library: result.library,
+          scan: result.scan,
+          pendingAlbums,
+        }));
         setMessage(
           result.scan?.complete
             ? `Scanned ${result.scan.fileCount} tracks in ${result.scan.folderCount} folders.`
@@ -1131,6 +1139,39 @@ export default function App() {
     [presence, libraryStates, selection],
   );
   const needsRecovery = snapshot.recoveryJobs.length > 0;
+  const pendingAlbums = profile ? (snapshot.pendingAlbums?.[profile.id] ?? 0) : 0;
+  function reviewAlbums() {
+    if (profile && selectedVolume)
+      setOrganising({
+        label: profile.label,
+        scope: { profileId: profile.id, volumeId: selectedVolume.id },
+      });
+  }
+  async function refreshAlbums(result: import("../../shared/organise").AlbumResult) {
+    setPlan(undefined);
+    setReviewApproval(undefined);
+    setReviewedOperationIds(new Set());
+    const fresh = await window.rocksync.getSnapshot(true);
+    const activeProfileId = snapshot.activeProfileId;
+    const rules = await window.rocksync.getSelectionRules(activeProfileId);
+    setSnapshot({ ...fresh, activeProfileId, rules });
+    if (
+      organising?.scope &&
+      selectedVolume &&
+      fresh.volumes.some(
+        (v) => v.id === selectedVolume.id && v.volumeIdentity === selectedVolume.volumeIdentity,
+      )
+    )
+      await selectVolume(selectedVolume);
+    const pending = profile && fresh.pendingAlbums?.[profile.id];
+    setMessage(
+      result.stopped ||
+        countLabel(result.completed, "album") +
+          " processed." +
+          (pending ? " Review folder moves on " + profile.label + "." : ""),
+      result.stopped ? "warning" : "success",
+    );
+  }
   const unavailable = !snapshot.library
     ? "Choose a library first"
     : !snapshot.scan?.complete
@@ -1222,6 +1263,27 @@ export default function App() {
           >
             <Icon name="scan" />
             Scan
+          </button>
+          <button
+            type="button"
+            data-command="organise"
+            title={
+              needsRecovery
+                ? "Resolve the interrupted sync first"
+                : importRules.length || removals
+                  ? "Finish the import or removal selection first"
+                  : "Organise library folders using local artist tags"
+            }
+            disabled={
+              transferBusy ||
+              !snapshot.library ||
+              needsRecovery ||
+              !!removals ||
+              !!importRules.length
+            }
+            onClick={() => setOrganising({ label: snapshot.library!.rootPath })}
+          >
+            Organise…
           </button>
         </div>
         <div className="devicePicker">
@@ -1316,7 +1378,9 @@ export default function App() {
                 data-command="review"
                 className="reviewButton"
                 disabled={actionDisabled}
-                onClick={() => void openReview()}
+                onClick={() =>
+                  pendingAlbums && !needsRecovery ? reviewAlbums() : void openReview()
+                }
                 title={
                   needsRecovery
                     ? "Review interrupted sync"
@@ -1329,7 +1393,9 @@ export default function App() {
                 type="button"
                 className="syncButton"
                 disabled={actionDisabled}
-                onClick={() => void beginSynchronise()}
+                onClick={() =>
+                  pendingAlbums && !needsRecovery ? reviewAlbums() : void beginSynchronise()
+                }
                 title={
                   needsRecovery
                     ? "Review interrupted sync"
@@ -1494,6 +1560,11 @@ export default function App() {
         <span role="status" className="statusMessage" data-tone={tone} title={message}>
           {message}
         </span>
+        {pendingAlbums > 0 && !needsRecovery && !activePlanId && (
+          <button type="button" disabled={actionDisabled} onClick={reviewAlbums}>
+            Review folder moves ({pendingAlbums})
+          </button>
+        )}
         {needsRecovery && !activePlanId && (
           <button type="button" onClick={() => void openRecovery()} disabled={recoveryBusy}>
             Resolve sync issue ({snapshot.recoveryJobs.length})
@@ -1512,6 +1583,17 @@ export default function App() {
           <span>{profile.syncPaused ? "Auto-copy paused" : "Auto-copy on"}</span>
         )}
       </footer>
+      {organising && (
+        <AlbumOrganiser
+          target={organising}
+          close={() => setOrganising(undefined)}
+          refresh={refreshAlbums}
+          reviewOther={() => {
+            setOrganising(undefined);
+            void openReview();
+          }}
+        />
+      )}
       {settingsOpen && (
         <Modal titleId="settings-title" onDismiss={() => setSettingsOpen(false)}>
           <section className="settingsPanel">
@@ -1632,6 +1714,8 @@ export default function App() {
               <dd>Cmd / Ctrl + O</dd>
               <dt>Scan library</dt>
               <dd>Cmd / Ctrl + R</dd>
+              <dt>Organise albums</dt>
+              <dd>Cmd / Ctrl + Shift + O</dd>
               <dt>Refresh devices</dt>
               <dd>Cmd / Ctrl + Shift + R</dd>
               <dt>Search current pane</dt>

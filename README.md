@@ -42,11 +42,23 @@ Click **Name** or **Size** to sort either pane. Drag the divider or focus it and
 | ← / → | Collapse or expand a folder, move to its parent or enter its children |
 | Space | Toggle the current selection |
 | Delete / Backspace | Mark the focused device item for removal review |
+| Cmd/Ctrl + Shift + O | Organise albums |
 | Cmd/Ctrl + Shift + Enter | Review changes |
 | Cmd/Ctrl + , | Open Settings |
 | Esc | Dismiss a dialogue or cancel preparation |
 
 The capacity strip shows used space and projected changes when a complete comparison is available. During a transfer it shows the plan projection when available, otherwise it shows the measured free space. The status bar counts selected library files including companion files.
+
+## Organising albums by artist
+
+**Organise…** (File → Organise Albums) reads local tags on demand. Opening the app, scanning and connecting a player do not run the tag reader. Back up your library before moving folders.
+
+1. Check the preview. Each proposed path keeps the existing album folder name under an artist folder at the library root. Consistent track credits use **Artist**. Different credits, featured guests and compilations use **Album Artist** when there is a clear shared value. Common disc folders such as `CD 1` and `Disc 2` stay inside the album.
+2. Use **Show skipped** for loose tracks, unclear tags, unsafe paths, existing destinations and albums already in place. Unsupported filename punctuation in an artist name becomes a hyphen. RockSync never merges two albums.
+3. Select the albums to change and choose **Move in library**. This renames whole folders, including artwork, cue sheets and any other files inside them. Audio and tags stay intact. External playlists or other applications using the old paths may need updating. **Stop** keeps completed moves. Reopen the preview to continue.
+4. Select each previously synced player, now or after reconnecting. Choose **Review folder moves** and **Apply to device**. RockSync reads and checks managed copies before moving their folders on the player. Verification can take time on a slow connection. A partial album stays partial. A missing copy is eligible for the usual restore review. A changed file, unknown file or conflicting destination needs attention first.
+
+Saved choices follow the new paths for every profile. Automatic copying waits for pending moves on that player. **Review other files** lets you sync unrelated music in the meantime. After a move, refresh the Rockbox database if you browse by tags.
 
 ## Choosing music and stopping a large sync
 

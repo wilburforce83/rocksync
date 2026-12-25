@@ -1,3 +1,4 @@
+import type { AlbumPreview, AlbumScope, AlbumResult, AlbumProgress } from "./organise";
 import type {
   AppSnapshot,
   AutomaticSyncStatus,
@@ -22,6 +23,7 @@ export type WindowCommand =
   | "settings"
   | "library"
   | "scan"
+  | "organise"
   | "refresh"
   | "review"
   | "find"
@@ -30,6 +32,10 @@ export type WindowCommand =
   | "shortcuts";
 
 export interface RockSyncApi {
+  previewAlbums(scope?: AlbumScope): Promise<AlbumPreview>;
+  applyAlbums(id: string, items: string[]): Promise<AlbumResult>;
+  stopAlbums(): Promise<void>;
+  onAlbumProgress(callback: (value: AlbumProgress) => void): () => void;
   setAppearance(theme: "light" | "dark"): Promise<void>;
   onCommand(callback: (command: WindowCommand) => void): () => void;
   getSnapshot(waitForRefresh?: boolean): Promise<AppSnapshot>;

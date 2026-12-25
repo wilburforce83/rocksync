@@ -1,3 +1,5 @@
+import { tagged } from "../album-fixture.cjs";
+import type { AlbumPreview } from "../../src/shared/organise";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -476,3 +478,84 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
   await expect(invoke("device:list-volumes", true)).rejects.toThrow(/closing/);
 }, 30_000);
+
+it("carries a synced album through independent library and player approvals without another transfer", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-organise-"));
+  const library = path.join(root, "source");
+  const device = path.join(root, "player");
+  const relativePath = "Record/track.flac";
+  const bytes = tagged("Band");
+  for (const dir of [library, device]) {
+    await fs.mkdir(path.join(dir, "Record"), { recursive: true });
+    await fs.writeFile(path.join(dir, relativePath), bytes);
+  }
+  const volume: MountedVolume = {
+    id: "player",
+    label: "Player",
+    mountPath: device,
+    volumeIdentity: "uuid:fixture",
+    identityConfidence: "high",
+    isRemovable: true,
+    isSystem: false,
+    isReadOnly: false,
+    rockboxIndicator: "not-found",
+  };
+  list.mockResolvedValue([volume]);
+  const profile = await registerDevice({
+    volumeRoot: device,
+    musicRelativePath: "",
+    label: "Player",
+    volumeId: volume.volumeIdentity,
+  });
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.upsertDeviceProfile({ ...profile, autoSyncEnabled: false });
+  db.replaceSelectionRules(
+    [{ relativePath: "Record", scope: "folder", state: "include" }],
+    profile.id,
+  );
+  const hash = await sha256File(path.join(library, relativePath));
+  db.upsertManagedEntry({
+    profileId: profile.id,
+    relativePath,
+    sourceSha256: hash,
+    deviceSha256: hash,
+    bytes: BigInt(bytes.length),
+    verifiedAtMs: 1,
+  });
+  db.close();
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  const snapshot = () => invoke<AppSnapshot>("app:get-snapshot", true);
+  const plan = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
+  await snapshot();
+  const preview = () => invoke<AlbumPreview>("organise:preview");
+  const apply = (p: AlbumPreview) => invoke("organise:apply", p.id, [p.rows[0].id]);
+  const rejected = await preview();
+  await expect(invoke("organise:apply", rejected.id, ["forged"])).rejects.toThrow();
+  expect(await fs.readFile(path.join(library, relativePath))).toEqual(bytes);
+  expect(await apply(await preview())).toEqual({ completed: 1 });
+  const pending = await snapshot();
+  expect(pending.pendingAlbums).toEqual({ [profile.id]: 1 });
+  expect(pending.rules[0].relativePath).toBe("Band/Record");
+  expect((await plan()).operations).toHaveLength(0);
+  expect(await fs.readFile(path.join(device, relativePath))).toEqual(bytes);
+  const playerPreview = () =>
+    invoke<AlbumPreview>("organise:preview", { profileId: profile.id, volumeId: volume.id });
+  const stale = await playerPreview();
+  const marker = path.join(device, DEVICE_MARKER_NAME);
+  const original = await fs.readFile(marker);
+  await fs.writeFile(marker, "{}");
+  expect(await apply(stale)).toMatchObject({ completed: 0 });
+  expect(await fs.readFile(path.join(device, relativePath))).toEqual(bytes);
+  await fs.writeFile(marker, original);
+  expect(await apply(await playerPreview())).toEqual({ completed: 1 });
+  expect((await snapshot()).pendingAlbums).toEqual({});
+  expect((await plan()).operations).toHaveLength(0);
+  for (const dir of [library, device]) {
+    expect(await fs.readFile(path.join(dir, "Band", relativePath))).toEqual(bytes);
+    await expect(fs.stat(path.join(dir, relativePath))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+});

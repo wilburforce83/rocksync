@@ -283,6 +283,26 @@ async function run() {
   assert.doesNotMatch(await body(), /Restore all backups/);
   await click(".recoveryCleanupAll");
   await waitFor("!document.querySelector('.reviewOverlay')");
+  await click(".toolbarActions button", "Organise");
+  await visible(".albumPanel .syncButton");
+  await click(".albumTools button", "Clear");
+  await waitFor("document.querySelector('.albumPanel .syncButton:disabled')");
+  await click(".albumTools button", "Select all");
+  await click(".albumTools input");
+  await waitFor("document.querySelector('.albumSkipped')");
+  await capture("album-organiser");
+  await click(".albumPanel .syncButton", "Move in library");
+  await waitFor(
+    "!document.querySelector('dialog') && document.body.innerText.includes('Review folder moves (1)')",
+  );
+  await click(".syncActions .reviewButton");
+  await visible(".albumPanel .syncButton");
+  await click(".albumPanel button", "Close");
+  await click(".syncActions .syncButton");
+  await click(".albumPanel .syncButton", "Apply to device");
+  await waitFor(
+    "!document.querySelector('dialog') && !document.body.innerText.includes('Review folder moves')",
+  );
   await click(".syncActions .syncButton");
   await visible(".syncSummaryPanel .syncButton");
   assert.match(await body(), /USB link 480 Mb\/s/);

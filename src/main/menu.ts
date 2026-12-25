@@ -43,6 +43,7 @@ export function installMenu(window: BrowserWindow) {
       submenu: [
         command("Choose Library…", "library", "CmdOrCtrl+O"),
         command("Scan Library", "scan", "CmdOrCtrl+R"),
+        command("Organise Albums…", "organise", "CmdOrCtrl+Shift+O"),
         command("Refresh Devices", "refresh", "CmdOrCtrl+Shift+R"),
         separator,
         command("Review Changes…", "review", "CmdOrCtrl+Shift+Return"),

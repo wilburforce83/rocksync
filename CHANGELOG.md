@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Added **Organise…** to preview and move album folders using local Artist and Album Artist tags. Saved selections follow the new layout. A separate review moves verified folders on each previously synced player when it reconnects.
+
 - RockSync opens the saved library while refreshing file details. Automatic checks on connection look for new paths without rereading existing songs. The toolbar distinguishes checking from copying, and a single recognised player can display its contents from the same check.
 
 - Added **Not on device**, **Pending sync** and **On device** library views, one-click folder browsing, expand and collapse controls, live player contents and compact grouped desktop buttons.

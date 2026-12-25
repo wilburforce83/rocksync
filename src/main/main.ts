@@ -12,6 +12,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import started from "electron-squirrel-startup";
+import type { Organiser, Context as AlbumContext } from "../organise/service";
 import { installMenu } from "./menu";
 import { AppDatabase } from "../db/database";
 import { readUsbMbps } from "../devices/link-speed";
@@ -23,7 +24,7 @@ import { readCapacity } from "../filesystem/space";
 import { assertNoLinkComponents } from "../filesystem/paths";
 import { isAllowedMusicFile, validateRelativePath } from "../filesystem/path-guard";
 import { normaliseRelativePath } from "../domain/selection";
-import { buildPlan as buildDomainPlan } from "../domain/planner";
+import { isDeferred, buildPlan as buildDomainPlan } from "../domain/planner";
 import { isSafeAutomaticAddPlan } from "../domain/autosync";
 import { createImmutablePlan, hashEvidence } from "../domain/plan";
 import { describeVolume } from "../sync/io";
@@ -90,6 +91,17 @@ const pending = new Set<Promise<unknown>>();
 let discovery: Promise<MountedVolume[]> | undefined;
 let lastMounts: string | undefined;
 let manualPlanning: AbortController | undefined;
+let activeCommands = 0;
+let albumController: AbortController | undefined;
+let albumPlan: { organiser: Organiser; device: boolean } | undefined;
+const albumSafeChannels = new Set([
+  "organise:stop",
+  "app:get-snapshot",
+  "device:list-volumes",
+  "window:appearance",
+  "recovery:list",
+  "selection:get-rules",
+]);
 
 function track<T>(task: Promise<T>): Promise<T> {
   pending.add(task);
@@ -99,8 +111,21 @@ function track<T>(task: Promise<T>): Promise<T> {
 function handle(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
   ipcMain.handle(channel, (event, ...args) => {
     if (isShuttingDown) throw new Error("RockSync is closing.");
+    if (!albumSafeChannels.has(channel)) {
+      if (albumController) throw new Error("Wait for the album operation to finish.");
+      if (channel !== "organise:apply") albumPlan = undefined;
+    }
     const result = handler(event, ...args);
-    return result instanceof Promise ? track(result) : result;
+    if (!(result instanceof Promise)) return result;
+    if (albumSafeChannels.has(channel)) return track(result);
+    // Also exclude commands already in flight when a preview or move starts,
+    // including folder pickers, device registration and manual rescans.
+    activeCommands++;
+    return track(
+      result.finally(() => {
+        activeCommands--;
+      }),
+    );
   });
 }
 
@@ -273,8 +298,15 @@ async function countMatchingMarkers(profile: DeviceProfile): Promise<number> {
 function getSnapshot(): AppSnapshot {
   const deviceProfiles = database.getDeviceProfiles();
   const activeProfileId = deviceProfiles[0]?.id ?? "development-device";
+  const library = database.getLibrary();
+  const pendingAlbums: Record<string, number> = {};
+  if (library)
+    for (const { profile } of database.pendingAlbums(library.rootPath)) {
+      if (profile) pendingAlbums[profile] = (pendingAlbums[profile] ?? 0) + 1;
+    }
   return {
-    library: database.getLibrary(),
+    library,
+    pendingAlbums,
     scan: currentScan ?? startupCache,
     refreshing: Boolean(startupRefresh),
     rules: database.getSelectionRules(activeProfileId),
@@ -451,6 +483,11 @@ function assertKnownProfile(profileId: string): void {
 async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
   const library = database.getLibrary();
   if (!library) return undefined;
+  if (database.albumMoves(library.rootPath).length) {
+    currentScan = undefined;
+    const { reconcileLibrary } = await import("../organise/service");
+    await reconcileLibrary(database, library.rootPath, shutdown.signal);
+  }
   const result = await scanDirectory(library.rootPath, {
     rootKind: "library",
     signal: shutdown.signal,
@@ -637,7 +674,24 @@ async function buildPlanForDevice(
   if (!automatic) reportPlanProgress("scanning-device", 1, 1);
   // An empty set retains every path in the evidence and collision checks
   // but reads no song bodies. Preflight must use exactly the same scope.
-  const devicePaths = automatic ? new Set<string>() : removalScope;
+  if (database.albumMoves(library.rootPath).length)
+    throw new Error("Open Organise to resolve the interrupted album move first.");
+  const deferredFolders = new Set(
+    database
+      .albumMoves(library.rootPath, profileId)
+      .flatMap(({ from, to }) => [from, to])
+      .map((p) => p.normalize("NFC").toLowerCase()),
+  );
+  let devicePaths = automatic ? new Set<string>() : removalScope;
+  if (!devicePaths && deferredFolders.size) {
+    // Keep pending paths in collision and inventory evidence without reading
+    // their audio again when the user chooses Review other files.
+    devicePaths = new Set(
+      deviceScan.entries
+        .filter((e) => e.kind === "file" && !isDeferred(e.relativePath, deferredFolders))
+        .map((e) => e.relativePath),
+    );
+  }
   const deviceFiles = await hashScanFiles(
     musicRoot,
     deviceScan,
@@ -654,11 +708,12 @@ async function buildPlanForDevice(
   );
   const managedEntries = database.getManagedEntries(profileId);
   const managed = new Set(managedEntries.map((entry) => entry.relativePath));
-  const libraryHashPaths = devicePaths ?? new Set<string>();
-  if (!devicePaths) {
+  const libraryHashPaths = automatic ? new Set<string>() : (removalScope ?? new Set<string>());
+  if (!automatic && !removalScope) {
     for (const entry of startedScan.entries) {
       if (
         entry.kind === "file" &&
+        !isDeferred(entry.relativePath, deferredFolders) &&
         (deviceFiles.has(entry.relativePath) || managed.has(entry.relativePath))
       )
         libraryHashPaths.add(entry.relativePath);
@@ -694,6 +749,7 @@ async function buildPlanForDevice(
   );
   const rules = database.getSelectionRules(profileId);
   const domainResult = buildDomainPlan({
+    deferredFolders,
     library: libraryFiles,
     device: deviceFiles,
     baseline,
@@ -969,6 +1025,7 @@ async function runAutoSync({ profileIds, refreshLibrary }: AutoCheck): Promise<v
   if (
     isShuttingDown ||
     autoSyncRunning ||
+    albumController ||
     startupRefresh ||
     manualPlanning ||
     recovering ||
@@ -983,6 +1040,15 @@ async function runAutoSync({ profileIds, refreshLibrary }: AutoCheck): Promise<v
       if (isShuttingDown) return;
       if (profile.syncPaused || sessions.busy || (profileIds && !profileIds.has(profile.id)))
         continue;
+      const root = database.getLibrary()?.rootPath;
+      if (root && database.albumMoves(root, profile.id).length) {
+        reportAutomaticSync(
+          "waiting",
+          "Review the pending album folders on " + profile.label + " before automatic copying.",
+          profile.id,
+        );
+        continue;
+      }
       if (recovering || database.hasRecoveryJobs(profile.id)) {
         reportAutomaticSync(
           "waiting",
@@ -1015,6 +1081,7 @@ async function runAutoSync({ profileIds, refreshLibrary }: AutoCheck): Promise<v
           refreshLibrary = false;
         }
         reportAutomaticSync("checking", `Looking for new files for ${profile.label}…`, profile.id);
+        albumPlan = undefined;
         const plan = await buildPlanForDevice(profile.id, matchingVolumes[0].id, shutdown.signal, {
           automatic: true,
         });
@@ -1208,6 +1275,7 @@ app.on("before-quit", (event) => {
   if (volumePollTimer) clearInterval(volumePollTimer);
   shutdown.abort();
   manualPlanning?.abort();
+  albumController?.abort();
   sessions.cancelAll();
   // Keep Node and SQLite alive until the native drive worker has returned and
   // cancelled transfers have recorded their final journal state.
@@ -1625,4 +1693,137 @@ handle("shell:show-path", (event, value: unknown) => {
   if (!knownRoots.some((root) => rootsOverlap(root, value)))
     throw new Error("Path is outside RockSync roots.");
   return shell.openPath(value);
+});
+
+// Album changes have their own approval. Renderer input can only select opaque
+// IDs from the last preview, never paths, tags or a filesystem operation.
+async function withAlbums<T>(work: (signal: AbortSignal) => Promise<T>) {
+  if (
+    startupRefresh ||
+    activeCommands ||
+    sessions.busy ||
+    manualPlanning ||
+    recovering ||
+    autoSyncRunning ||
+    database.getRecoveryJobs().length
+  )
+    throw new Error("Finish the current scan, transfer or recovery before organising.");
+  albumController = new AbortController();
+  try {
+    const signal = albumController.signal;
+    return await work(signal);
+  } finally {
+    albumController = undefined;
+  }
+}
+
+handle("organise:stop", (event) => {
+  assertTrustedSender(event);
+  albumPlan = undefined;
+  albumController?.abort();
+});
+
+handle("organise:preview", (event, scope: unknown) => {
+  assertTrustedSender(event);
+  return withAlbums(async (signal) => {
+    const library = database.getLibrary()?.rootPath;
+    if (!library) throw new Error("Choose a library first.");
+    assertLibraryDoesNotOverlapRegisteredDevices(library);
+    let last = 0;
+    const ctx: AlbumContext = {
+      db: database,
+      library,
+      root: library,
+      guard: async () => {
+        if (database.getLibrary()?.rootPath !== library)
+          throw new Error("Library changed. Review again.");
+        assertLibraryDoesNotOverlapRegisteredDevices(library);
+      },
+      progress: (value) => {
+        const now = Date.now();
+        if (now - last >= 100 || value.current === value.total) {
+          last = now;
+          sendToWindow("organise:progress", value);
+        }
+      },
+    };
+    if (scope !== undefined) {
+      if (
+        !scope ||
+        typeof scope !== "object" ||
+        !("profileId" in scope) ||
+        typeof scope.profileId !== "string" ||
+        !("volumeId" in scope) ||
+        typeof scope.volumeId !== "string"
+      )
+        throw new Error("Invalid device.");
+      const { profile, volume, musicRoot } = getMountedProfile(scope.profileId, scope.volumeId);
+      assertRootsDoNotOverlap(library, musicRoot);
+      await assertNoLinkComponents(volume.mountPath, musicRoot, false);
+      const check = await mounts.bind(volume, musicRoot, library);
+      ctx.root = musicRoot;
+      ctx.profile = profile.id;
+      let checkedVolumes: MountedVolume[] | undefined;
+      ctx.guard = async () => {
+        await check();
+        getMountedProfile(profile.id, volume.id);
+        if (checkedVolumes !== currentVolumes) {
+          const seen = currentVolumes;
+          if ((await countMatchingMarkers(profile)) !== 1)
+            throw new Error("The player marker is no longer unique.");
+          checkedVolumes = seen;
+        }
+        await assertNoLinkComponents(volume.mountPath, musicRoot, false);
+        if (
+          database.getLibrary()?.rootPath !== library ||
+          (await readDeviceMarker(musicRoot))?.markerId !== profile.markerId
+        )
+          throw new Error("The library or player changed. Review again.");
+      };
+    }
+    const { Organiser } = await import("../organise/service");
+    const organiser = await Organiser.create(ctx, signal);
+    signal.throwIfAborted();
+    albumPlan = { organiser, device: !!ctx.profile };
+    return organiser.preview();
+  });
+});
+
+handle("organise:apply", (event, id: unknown, items: unknown) => {
+  assertTrustedSender(event);
+  return withAlbums(async (signal) => {
+    const prepared = albumPlan;
+    albumPlan = undefined;
+    if (
+      !prepared ||
+      typeof id !== "string" ||
+      !Array.isArray(items) ||
+      items.some((item) => typeof item !== "string")
+    )
+      throw new Error("Preview the album folders again.");
+    plans.clear();
+    planEvidence.clear();
+    fileHashCache.clear();
+    const result = await prepared.organiser.apply(id, items, signal);
+    if (!prepared.device && !isShuttingDown) {
+      currentScan = startupCache = undefined;
+      sendToWindow("organise:progress", {
+        phase: "Refreshing the library",
+        current: 0,
+        total: 0,
+        path: "",
+      });
+      try {
+        await scanCurrentLibrary();
+      } catch (error) {
+        return {
+          ...result,
+          stopped:
+            "Scan the library before syncing. " +
+            (error instanceof Error ? error.message : "Refresh failed."),
+        };
+      }
+    }
+    return result;
+  });
 });
