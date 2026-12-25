@@ -4,6 +4,9 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Added **Not on device**, **Pending sync** and **On device** library views, one-click folder browsing, expand and collapse controls, live player contents and compact grouped desktop buttons.
+- Added a separate **Remove…** review for artists, albums and tracks. Verified device copies can be removed even on a full player. Library originals stay intact and each successful removal updates the player’s saved selection.
+
 - Fixed false disconnects during macOS transfers when a busy player delayed `diskutil`. RockSync now checks the mounted volume through Disk Arbitration. Failed identity checks, a read-only device and a changed library each have a distinct message.
 
 - Added **Restore all** for missing device copies. Review changes by action, folder or file, adjust the selection before copying and mark device-only files for import in bulk.

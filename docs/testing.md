@@ -2,9 +2,11 @@
 
 ## Verified in this workspace
 
-On 25 December 2026 the Apple Silicon host passed `ROCKSYNC_MAC_IMAGES=1 ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 npm run check` with 109 tests in 25 files, including the optional scan of 50,000 generated files, mounted disk images and the isolated transfer comparison. TypeScript, Oxlint, formatting, Electron GUI and isolated unsigned packaging passed. The test library and player contain synthetic data only.
+On 25 December 2026 the Apple Silicon host passed `ROCKSYNC_MAC_IMAGES=1 ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 npm run check` with 117 tests in 25 files, including the optional scan of 50,000 generated files, mounted disk images and the isolated transfer comparison. TypeScript, Oxlint, formatting, Electron GUI and isolated unsigned packaging passed. The test library and player contain synthetic data only.
 
-The [dark](screenshots/workbench-dark.png) and [light](screenshots/workbench-light.png) previews come from Electron using `ROCKSYNC_CAPTURE_SCREENSHOTS=1 npm run test:e2e:gui`. The test expands a 2,500-file folder in a 4,100-song inventory and checks keyboard access to the last file with fewer than 75 rows rendered. It checks resizing with pointer input and keyboard commands, search, appearance, device renaming, availability of the primary action and horizontal overflow at 900 × 600 and 1440 × 900 with 100%, 125%, 150% and 200% zoom.
+The [dark](screenshots/workbench-dark.png) and [light](screenshots/workbench-light.png) previews come from Electron using `ROCKSYNC_CAPTURE_SCREENSHOTS=1 npm run test:e2e:gui`. The test expands a 2,500-file folder in a 4,100-song inventory and checks keyboard access to the last file with fewer than 75 rows rendered. It exercises all three device-presence filters and selection inside a filtered tree. The [removal view](screenshots/manage-device.png) uses synthetic tracks. The tests mark a nested artist, exclude a subfolder, cancel, then confirm a search-limited removal. They also check that committed files appear while the transfer is still running.
+
+The suite checks resizing with pointer input and keyboard commands, search, appearance, device renaming, availability of the primary action and horizontal overflow at 900 × 600 and 1440 × 900 with 100%, 125%, 150% and 200% zoom.
 
 ## Recovery and sync regression tests
 
@@ -18,7 +20,7 @@ The original grey window came from an implicit CSS grid track that grew to the h
 
 The busy-player regression injects a volume poll after the temporary file is flushed and forces the command-line UUID lookup to time out. The previous code reported a mount change. With an independent, matching macOS volume identity the restore completes. Separate cases reject a changed or missing volume, duplicate identity, read-only mount and unresolved lookup before publication.
 
-On macOS, `ROCKSYNC_MAC_IMAGES=1 npm test -- tests/integration/mac-images.test.ts` creates and attaches private 512 MiB FAT32 and exFAT images in turn. The test limits discovery to its own image, compares the native volume ID with the existing command-line format, polls during direct and staged copies, checks the bytes and rescans for exactly two tracks. It detaches each image before cleanup. This covers the host filesystem drivers. USB behaviour, physical ejection and player firmware still need separate testing.
+On macOS, `ROCKSYNC_MAC_IMAGES=1 npm test -- tests/integration/mac-images.test.ts` creates and attaches private 512 MiB FAT32 and exFAT images in turn. The test limits discovery to its own image, compares the native volume ID with the existing command-line format, polls during direct and staged copies, checks the bytes and rescans for exactly two tracks. On each image the test removes one verified copy, checks the original and sibling hashes, and waits for measured free space to rise. It detaches each image before cleanup. This covers the host filesystem drivers. USB behaviour, physical ejection and player firmware still need separate testing.
 
 The suite covers no-clobber races, marker changes during a transfer, independent changes during replacement and removal, interrupted commits, cancellation, ambiguous backups, link substitution, capacity reserves, filename collisions, protected files, approval rules and persistent profiles.
 

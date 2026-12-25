@@ -14,9 +14,21 @@ Hardware support is not claimed until the documented physical-device matrix has 
 
 ## Desktop workbench
 
-[Dark preview](docs/screenshots/workbench-dark.png) · [Light preview](docs/screenshots/workbench-light.png) · Both show a synthetic library.
+[Dark preview](docs/screenshots/workbench-dark.png) · [Light preview](docs/screenshots/workbench-light.png) · [Managing device music](docs/screenshots/manage-device.png) · All previews use synthetic files.
 
 Use the toolbar to open or scan a library, choose a mounted device, refresh the player or review changes. **Settings** contains the theme, read-only volume filter, device name and automatic copying options. Dark is the default. The application remembers a manual theme choice and the pane widths.
+
+Click a folder name or its arrow to open or close it. Use the double arrows beside either search field to expand or collapse the entire tree. The player pane refreshes in batches as files finish copying.
+
+The library’s **All files** menu includes three views for the selected player.
+
+| View | Files shown |
+| --- | --- |
+| Not on device | Missing files and copies that need checking, including unselected music |
+| Pending sync | Selected files that are missing or need checking |
+| On device | Files that match the current device inventory |
+
+In these three views, folder sizes, folder ticks, **Select all** and **Clear** apply only to matching files, including those inside collapsed folders. Choose **All files** to select a whole artist or album including future additions.
 
 Click **Name** or **Size** to sort either pane. Drag the divider or focus it and use the left and right arrows. Double-click the divider or press Enter on it to restore equal widths. At narrow zoomed widths the browsers stack vertically.
 
@@ -27,6 +39,7 @@ Click **Name** or **Size** to sort either pane. Drag the divider or focus it and
 | ↑ / ↓ · Home / End · Page Up / Page Down | Move through visible items |
 | ← / → | Collapse or expand a folder, move to its parent or enter its children |
 | Space | Toggle the current selection |
+| Delete / Backspace | Mark the focused device item for removal review |
 | Cmd/Ctrl + Shift + Enter | Review changes |
 | Cmd/Ctrl + , | Open Settings |
 | Esc | Dismiss a dialogue or cancel preparation |
@@ -40,6 +53,14 @@ Expand an artist, album or disc in either pane to reach its songs. A folder chec
 The library shows **On device** in green for complete folders and **Partially on device** in red for incomplete ones. This compares the last complete scans by relative path, size and any available hashes, including supported companion files. It updates after committed copies. A badge describes the inventory. RockSync still checks contents before synchronising. On the right, shared items control the same selection. Device-only items can be marked for import and require a separate review.
 
 Use **Stop after this file** to finish the current item. Wait for the stopped message, then eject the player through your operating system. Reconnect, select the player and choose **Resume sync**. RockSync rebuilds the plan, checks what is already present and asks again about imports and destructive changes. **Cancel** interrupts the current copy and may require recovery. **Copy new selections automatically** is an opt-in setting for each player. A stopped player stays paused across restarts.
+
+## Making room on the player
+
+1. In the device pane choose **Remove…**. Tick artists, albums or individual tracks. A search limits new folder ticks to matching files. The count includes earlier choices even if a new search hides them.
+2. Choose **Review removal…** to check the player, paths and total size. Expand folders to make exceptions. Closing the review or cancelling leaves both the player and the sync selection unchanged.
+3. Confirm **Remove…** with the file count. This permanently deletes only the reviewed device copies. Each must still match its managed record and the library original. Device-only and unmanaged music stays protected. Empty directories may remain.
+
+RockSync excludes each removed file from this player’s selection, keeps the library originals and reads the available space again. To copy something back, tick it in the library. Removing copies has its own review so you can free space even when the rest of your selected library would exceed the player’s capacity.
 
 ## Restoring missing music
 
