@@ -5,6 +5,7 @@ import type {
   CapacitySnapshot,
   ComparisonResult,
   FileEvidence,
+  ManagedEntry,
   PlanOperation,
   SelectionRule,
 } from "../shared/types";
@@ -19,6 +20,8 @@ export interface PlannerInput {
   capacity?: CapacitySnapshot;
   importApproved?: Set<string>;
   removalApproved?: Set<string>;
+  /** In an automatic check, leave existing managed pairs out of content comparison. */
+  automatic?: ReadonlyMap<string, ManagedEntry>;
   /** Compare just the requested files, keeping possible path aliases in the collision check. */
   removalScope?: ReadonlySet<string>;
 }
@@ -73,6 +76,37 @@ export function buildPlan(input: PlannerInput): PlanResult {
   for (const relativePath of [...paths].sort()) {
     if (input.removalScope && !input.removalScope.has(relativePath)) continue;
     const selected = !input.removalScope && isSelected(relativePath);
+    if (input.automatic) {
+      const library = input.library.get(relativePath);
+      const device = input.device.get(relativePath);
+      const previous = input.automatic.get(relativePath);
+      // Only brand new selected paths are candidates. An occupied path can
+      // never be verified, adopted, overwritten or removed by this check.
+      if (
+        device ||
+        previous ||
+        input.managed.has(relativePath) ||
+        input.baseline.has(relativePath)
+      ) {
+        if (!selected && !device && library) continue;
+        if (
+          !selected ||
+          !library ||
+          !device ||
+          !previous ||
+          library.status !== "complete" ||
+          device.status !== "complete" ||
+          previous.sourceSha256 !== previous.deviceSha256 ||
+          previous.bytes !== device.bytes ||
+          previous.bytes !== library.bytes ||
+          (previous.sourceVersion && previous.sourceVersion !== library.version) ||
+          (previous.deviceVersion && previous.deviceVersion !== device.version)
+        ) {
+          blockReasons.push(`Check “${relativePath}” in Review changes before copying new files.`);
+        }
+        continue;
+      }
+    }
     const comparison = comparePath(relativePath, {
       library: input.library.get(relativePath),
       device: input.device.get(relativePath),
