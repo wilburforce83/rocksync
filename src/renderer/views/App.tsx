@@ -10,6 +10,8 @@ import TransferProgress, {
   formatTransferSize,
   TransferEstimate,
 } from "../components/TransferProgress";
+import ReviewList from "../components/ReviewList";
+import { initialReviewSelection, setReviewSelection } from "../review-selection";
 import Modal from "../components/Modal";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
@@ -87,6 +89,8 @@ export default function App() {
   const [plan, setPlan] = useState<PlanPreview>();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [syncSummaryOpen, setSyncSummaryOpen] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewApproval, setReviewApproval] = useState<string>();
   const [reviewedOperationIds, setReviewedOperationIds] = useState<Set<string>>(new Set());
   const [transfer] = useState(createProgressStore);
   const [manualPlanId, setManualPlanId] = useState<string>();
@@ -260,11 +264,24 @@ export default function App() {
     () => selectionStates(snapshot.scan?.entries ?? [], snapshot.rules),
     [snapshot.scan, snapshot.rules],
   );
-  const incomingStates = useMemo(
-    () => selectionStates(deviceScan?.entries ?? [], importRules),
-    [deviceScan, importRules],
+  const libraryFiles = useMemo(
+    () =>
+      snapshot.scan?.complete
+        ? new Set(snapshot.scan.entries.filter((e) => e.kind === "file").map((e) => e.relativePath))
+        : undefined,
+    [snapshot.scan],
   );
-  useEffect(() => setImportRules([]), [deviceScan, snapshot.library?.rootPath]);
+  const incomingStates = useMemo(
+    () =>
+      selectionStates(
+        deviceScan?.entries.filter(
+          (entry) => entry.kind === "file" && libraryFiles && !libraryFiles.has(entry.relativePath),
+        ) ?? [],
+        importRules,
+      ),
+    [deviceScan, libraryFiles, importRules],
+  );
+  useEffect(() => setImportRules([]), [deviceScan, snapshot.scan]);
   const displayedProfile = profileForSelectedVolume()?.id;
   const presence = useMemo(
     () =>
@@ -668,19 +685,9 @@ export default function App() {
 
   function preparePlan(nextPlan: PlanPreview) {
     setPlan(nextPlan);
-    setReviewedOperationIds(
-      new Set(
-        nextPlan.operations
-          .filter((operation) => !operation.unavailable)
-          .filter(
-            (operation) =>
-              (operation.direction === "outbound" && operation.action === "add") ||
-              (operation.action === "import" &&
-                incomingStates.get(operation.relativePath) === "checked"),
-          )
-          .map((operation) => operation.id),
-      ),
-    );
+    setReviewError("");
+    setReviewApproval(undefined);
+    setReviewedOperationIds(initialReviewSelection(nextPlan, incomingStates));
   }
 
   async function openReview() {
@@ -721,15 +728,16 @@ export default function App() {
   }
 
   async function approvePlan() {
-    if (!plan) return;
+    if (!plan || plan.blocked || !reviewedOperationIds.size) return;
+    setReviewError("");
     setBusy(true);
     try {
       const approved = await window.rocksync.reviewPlan(plan.id, [...reviewedOperationIds]);
       setPlan({ ...approved, transferInfo: plan.transferInfo });
+      setReviewApproval(approved.immutableHash);
       setMessage("Selection approved.");
     } catch (error: unknown) {
-      setReviewOpen(false);
-      setMessage(displayError(error, "Unable to approve this plan."), "failed");
+      setReviewError(displayError(error, "Unable to approve this plan."));
     } finally {
       setBusy(false);
     }
@@ -899,29 +907,13 @@ export default function App() {
 
   const approved = Boolean(
     plan &&
+    reviewApproval === plan.immutableHash &&
     !plan.blocked &&
     reviewedOperationIds.size > 0 &&
     plan.operations.every(
       (operation) => Boolean(operation.approved) === reviewedOperationIds.has(operation.id),
     ),
   );
-  const operationGroups = useMemo(() => {
-    const groups = new Map<string, SyncPlan["operations"]>();
-    for (const operation of plan?.operations ?? []) {
-      const label =
-        operation.direction === "outbound"
-          ? "Add or update on device"
-          : operation.direction === "inbound"
-            ? "Import to library"
-            : operation.action === "remove"
-              ? "Remove from device"
-              : "Adopt existing device files";
-      const group = groups.get(label);
-      if (group) group.push(operation);
-      else groups.set(label, [operation]);
-    }
-    return groups;
-  }, [plan]);
   const syncTransferBytes = useMemo(
     () => (plan?.operations ?? []).reduce((total, operation) => total + operation.bytes, 0n),
     [plan],
@@ -934,13 +926,6 @@ export default function App() {
   const transferBusy = busy || Boolean(activePlanId) || automaticSyncing || loadingDevice;
 
   const profile = profileForSelectedVolume();
-  const libraryFiles = useMemo(
-    () =>
-      snapshot.scan?.complete
-        ? new Set(snapshot.scan.entries.filter((e) => e.kind === "file").map((e) => e.relativePath))
-        : undefined,
-    [snapshot.scan],
-  );
   const selection = useMemo(() => {
     let count = 0,
       bytes = 0n;
@@ -1229,6 +1214,10 @@ export default function App() {
               disabled={editingDisabled || !snapshot.scan?.complete || !deviceScan.complete}
               states={libraryStates}
               imports={incomingStates}
+              onSelectAll={() =>
+                setImportRules([{ relativePath: "", state: "include", scope: "folder" }])
+              }
+              onClear={() => setImportRules([])}
               onToggle={(path, state, scope, incoming) => {
                 if (incoming)
                   setImportRules((current) => selectSubtree(path, current, state, scope));
@@ -1597,90 +1586,44 @@ export default function App() {
         </Modal>
       )}
       {reviewOpen && plan && (
-        <Modal titleId="review-title" onDismiss={() => setReviewOpen(false)}>
+        <Modal titleId="review-title" onDismiss={busy ? undefined : () => setReviewOpen(false)}>
           <section className="reviewPanel">
             <header className="reviewHeader">
               <div>
                 <h2 id="review-title">Review changes</h2>
-                <span>
+                <span role="status">
                   {countLabel(plan.operations.length, "change")} ·{" "}
-                  {reviewedOperationIds.size.toLocaleString()} selected
+                  {reviewedOperationIds.size.toLocaleString()} {approved ? "approved" : "selected"}
                 </span>
               </div>
-              <button type="button" onClick={() => setReviewOpen(false)} aria-label="Close review">
+              <button
+                type="button"
+                onClick={() => setReviewOpen(false)}
+                aria-label="Close review"
+                disabled={busy}
+              >
                 Close
               </button>
             </header>
-            <div className="reviewList">
-              {plan.blocked && (
-                <div className="planBlock">
-                  <strong>Sync blocked</strong>
-                  {plan.blockReasons.map((reason) => (
-                    <span key={reason}>{reason}</span>
-                  ))}
-                </div>
-              )}
-              {plan.operations.length === 0 ? (
-                <div className="emptyState compact">
-                  <strong>No changes proposed</strong>
-                </div>
-              ) : (
-                [...operationGroups.entries()].map(([group, operations]) => (
-                  <div className="reviewGroup" key={group}>
-                    <h3>
-                      {group} <span>{operations.length}</span>
-                    </h3>
-                    {operations.map((operation) => (
-                      <label className="reviewOperation" key={operation.id}>
-                        <input
-                          type="checkbox"
-                          checked={reviewedOperationIds.has(operation.id)}
-                          onChange={() =>
-                            setReviewedOperationIds((current) => {
-                              const next = new Set(current);
-                              if (next.has(operation.id)) next.delete(operation.id);
-                              else next.add(operation.id);
-                              return next;
-                            })
-                          }
-                          disabled={busy || plan.blocked || approved || !!operation.unavailable}
-                        />
-                        <span className="operationType" data-action={operation.action}>
-                          {
-                            {
-                              add: "Add to device",
-                              update: "Replace on device",
-                              restore: "Restore to device",
-                              import: "Import to library",
-                              remove: "Remove from device",
-                              adopt: "Adopt",
-                            }[operation.action]
-                          }
-                        </span>
-                        <span
-                          className="operationPath"
-                          title={operation.relativePath + "\n" + operation.reason}
-                        >
-                          {operation.relativePath}
-                          {(operation.action !== "add" || operation.unavailable) && (
-                            <small>{operation.unavailable ?? operation.reason}</small>
-                          )}
-                        </span>
-                        <span className="operationBytes">
-                          {formatTransferSize(operation.bytes)}
-                        </span>
-                        {approved && operation.approved && (
-                          <span className="operationApproved">Approved</span>
-                        )}
-                      </label>
-                    ))}
-                  </div>
-                ))
-              )}
-            </div>
+            <ReviewList
+              key={plan.immutableHash}
+              plan={plan}
+              selected={reviewedOperationIds}
+              disabled={transferBusy || plan.blocked || approved}
+              onSelect={(operations, include) => {
+                setReviewError("");
+                setReviewedOperationIds((current) =>
+                  setReviewSelection(current, operations, include),
+                );
+              }}
+            />
             <footer className="reviewFooter">
               <span>
-                {plan.blocked ? (
+                {reviewError ? (
+                  <span className="blocked" role="alert">
+                    {reviewError}
+                  </span>
+                ) : plan.blocked ? (
                   "Resolve the issue above before synchronising."
                 ) : reviewedOperationIds.size ? (
                   <TransferEstimate plan={plan} selected={reviewedOperationIds} />
@@ -1688,13 +1631,23 @@ export default function App() {
                   "Select changes to apply."
                 )}
               </span>
-              <button
-                type="button"
-                onClick={() => void approvePlan()}
-                disabled={busy || plan.blocked || !reviewedOperationIds.size || approved}
-              >
-                Continue with selected
-              </button>
+              {approved ? (
+                <button
+                  type="button"
+                  onClick={() => setReviewApproval(undefined)}
+                  disabled={transferBusy}
+                >
+                  Edit selection
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void approvePlan()}
+                  disabled={transferBusy || plan.blocked || !reviewedOperationIds.size}
+                >
+                  Continue with selected
+                </button>
+              )}
               <button
                 type="button"
                 className="syncButton"

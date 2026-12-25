@@ -177,6 +177,38 @@ const manyOperations = Array.from({ length: 1763 }, (_, index) => ({
   relativePath: "Album/Track " + index + ".mp3",
 }));
 
+const restores = Array.from({ length: 1764 }, (_, i) => {
+  const relativePath = "Artist/Album " + Math.floor(i / 14) + "/Track " + i + ".flac";
+  return {
+    ...plan.operations[0],
+    relativePath,
+    id: "restore:" + relativePath,
+    action: "restore",
+    reason: "The managed device copy is missing.",
+  };
+});
+const mixed = [
+  ...restores.slice(0, 2),
+  { ...restores[2], unavailable: "File too large for FAT32." },
+  ...["add", "update", "remove", "import", "adopt"].map((action) => ({
+    ...plan.operations[0],
+    relativePath: action + ".flac",
+    id: action + ":" + action + ".flac",
+    action,
+    direction:
+      action === "import"
+        ? "inbound"
+        : ["remove", "adopt"].includes(action)
+          ? "device"
+          : "outbound",
+  })),
+];
+let reviewPlan = plan;
+let approvedIds = [];
+ipcRenderer.on("fixture:review", (_, mode) => {
+  reviewPlan = { ...plan, id: mode, operations: mode === "restore" ? restores : mixed };
+});
+
 // Metadata only. Exercise scrolling past thousands of files without touching a library.
 let dense = false;
 ipcRenderer.once("fixture:dense", () => {
@@ -305,7 +337,7 @@ contextBridge.exposeInMainWorld("rocksync", {
   buildPlan: async (profileId) => {
     if (pending) throw new Error("Unexpected plan during recovery");
     return profileId === profile.id
-      ? plan
+      ? reviewPlan
       : {
           ...plan,
           profileId,
@@ -314,14 +346,28 @@ contextBridge.exposeInMainWorld("rocksync", {
           blockReasons: ["Not enough space"],
         };
   },
-  reviewPlan: async (_id, operationIds) => ({
-    ...plan,
-    operations: plan.operations.map((operation) => ({
-      ...operation,
-      approved: operationIds.includes(operation.id),
-    })),
-  }),
-  executePlan: async () => {
+  reviewPlan: async (id, operationIds) => {
+    if (id !== reviewPlan.id) throw new Error("Unexpected plan ID");
+    approvedIds = new Set(operationIds);
+    return {
+      ...reviewPlan,
+      operations: reviewPlan.operations.map((operation) => ({
+        ...operation,
+        approved: approvedIds.has(operation.id),
+      })),
+    };
+  },
+  executePlan: async (id) => {
+    if (id === "restore") {
+      if (approvedIds.size !== restores.length || !restores.every((op) => approvedIds.has(op.id)))
+        throw new Error("Expected all missing files");
+      return {
+        state: "completed",
+        completedOperations: approvedIds.size,
+        verifiedBytes: 35280000000n,
+      };
+    }
+    if (id === "mixed") throw new Error("No mixed sync expected");
     const finished = new Promise((resolve) => ipcRenderer.once("fixture:finish", () => resolve()));
     reportProgress({
       planId: plan.id,

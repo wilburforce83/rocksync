@@ -62,11 +62,13 @@ function Status({
   node,
   state,
   device,
+  incoming,
   presence,
 }: {
   node: FileNode;
   state?: TriState;
   device?: boolean;
+  incoming: boolean;
   presence?: FolderPresence;
 }) {
   const status = useSyncExternalStore(
@@ -83,7 +85,7 @@ function Status({
           : "Selected"
         : "");
   if (device) {
-    switch (node.comparison) {
+    switch (incoming ? "incoming" : node.comparison) {
       case "incoming":
         label =
           state === "checked"
@@ -180,8 +182,12 @@ export default function FileBrowser({
     setActive("");
   }, [filter, search, sort]);
 
+  function forImport(node: FileNode) {
+    return node.comparison === "incoming" || (node.comparison === "mixed" && filter === "incoming");
+  }
   function stateFor(node: FileNode) {
-    if (node.comparison === "incoming") return imports?.get(node.path);
+    if (forImport(node)) return imports?.get(node.path);
+    if (node.comparison === "mixed" && filter === "all") return undefined;
     return states.get(node.path);
   }
   function toggle(node: FileNode) {
@@ -191,7 +197,7 @@ export default function FileBrowser({
       node.path,
       state === "checked" ? "exclude" : "include",
       node.folder ? "folder" : "file",
-      node.comparison === "incoming",
+      forImport(node),
     );
   }
   function disclose(node: FileNode) {
@@ -274,7 +280,7 @@ export default function FileBrowser({
   function renderRow(index: number) {
     const { node, depth, expanded: open } = rows[index];
     const state = stateFor(node);
-    const incoming = node.comparison === "incoming";
+    const incoming = forImport(node);
     const label =
       (state === "checked" ? "Deselect " : "Select ") +
       node.path +
@@ -332,7 +338,7 @@ export default function FileBrowser({
             {node.name}
           </span>
         </div>
-        <Status node={node} state={state} device={device} presence={presence} />
+        <Status node={node} incoming={incoming} state={state} device={device} presence={presence} />
         <span className="treeBytes">{formatTransferSize(node.bytes)}</span>
       </div>
     );
@@ -379,21 +385,27 @@ export default function FileBrowser({
             </>
           )}
         </select>
-        {!device && (
+        {(!device || filter === "incoming") && (
           <div className="selectionTools">
             <button
               type="button"
               onClick={onSelectAll}
-              disabled={disabled || !entries.length}
-              title="Select the entire library, including hidden files in this view"
+              disabled={disabled || (device ? !imports?.size : !entries.length)}
+              aria-label={device ? "Select all device-only files for import" : undefined}
+              title={
+                device
+                  ? "Mark all device-only files for import review, including hidden search results"
+                  : "Select the entire library, including hidden files in this view"
+              }
             >
               Select all
             </button>
             <button
               type="button"
               onClick={onClear}
-              disabled={disabled || !entries.length}
-              title="Clear the entire library selection"
+              disabled={disabled || (device ? !imports?.size : !entries.length)}
+              aria-label={device ? "Clear import selection" : undefined}
+              title={device ? "Clear all import selections" : "Clear the entire library selection"}
             >
               Clear
             </button>

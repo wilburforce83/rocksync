@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { groupReview, setReviewSelection } from "../../src/renderer/review-selection";
 import { fileIdentity } from "../../src/sync/copy";
 import { AppDatabase } from "../../src/db/database";
 import { registerDevice, DEVICE_MARKER_NAME } from "../../src/devices/registration";
@@ -185,15 +186,31 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   expect(await build()).toMatchObject({ blocked: false, operations: [] });
   expect(await fs.readdir(library)).toHaveLength(88);
   expect(await fs.readdir(device)).toHaveLength(89);
-  await fs.unlink(path.join(device, "87.flac"));
+  // Simulate clearing multiple managed copies while device-only music remains.
+  const missing = ["0.flac", "24.flac", "87.flac"];
+  for (const name of missing) await fs.unlink(path.join(device, name));
+  await fs.writeFile(path.join(device, "unlisted.flac"), "device only");
   const restore = await build();
-  expect(restore.operations.map((op) => op.action)).toEqual(["restore"]);
-  await invoke("plan:review", restore.id, [restore.operations[0].id]);
+  const groups = groupReview(restore.operations);
+  expect(groups.get("restore")?.map((op) => op.relativePath)).toEqual(missing);
+  expect(groups.get("import")).toHaveLength(1);
+  const ids = [...setReviewSelection(new Set(), groups.get("restore")!, true)];
+  await expect(invoke("plan:execute", restore.id)).rejects.toThrow(/approved/);
+  const reviewed = await invoke<SyncPlan>("plan:review", restore.id, ids);
+  expect(reviewed.operations.filter((op) => op.approved).map((op) => op.id)).toEqual(ids);
+  for (const name of missing)
+    await expect(fs.stat(path.join(device, name))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await invoke("plan:execute", restore.id)).toMatchObject({
     state: "completed",
-    completedOperations: 1,
+    completedOperations: missing.length,
   });
-  expect(await fs.readFile(path.join(device, "87.flac"), "utf8")).toBe("fixture-87");
+  for (const name of missing)
+    expect(await fs.readFile(path.join(device, name))).toEqual(
+      await fs.readFile(path.join(library, name)),
+    );
+  expect(await fs.readFile(path.join(device, "unlisted.flac"), "utf8")).toBe("device only");
+  expect(await fs.readdir(library)).toHaveLength(88);
+  expect((await build()).operations.map((op) => op.action)).toEqual(["import"]);
   await fs.writeFile(path.join(device, "87.flac"), "device changed independently");
   const blocked = await build();
   expect(blocked.blocked).toBe(true);

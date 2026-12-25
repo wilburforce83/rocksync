@@ -212,6 +212,8 @@ async function run() {
   assert.match(await body(), /Estimated transfer · 2 min/);
   await click(".syncSummaryPanel button", "Review changes");
   await visible(".reviewPanel .reviewHeader button");
+  await click(".reviewFolder button", "Artist");
+  await click(".reviewFolder button", "Album");
   await click(".reviewOperation:last-child input");
   await waitFor("document.body.textContent.includes('Estimated transfer · under 1 min')");
   await click(".reviewPanel button", "Close");
@@ -284,12 +286,94 @@ async function run() {
   );
 
   await click('.deviceTree [aria-label="Collapse Artist"]');
+  const deviceFilter = (value) =>
+    evaluate(`(()=> {
+    const filter = document.querySelector(".devicePaneWrap .paneTools select");
+    filter.value = "${value}";
+    filter.dispatchEvent(new Event("change",{bubbles:true}));
+  })()`);
+  const librarySelection = () =>
+    evaluate("document.querySelector('.selectionSummary').textContent");
+  const beforeImports = await librarySelection();
+  await deviceFilter("incoming");
+  await click(".devicePaneWrap .selectionTools button", "Select all");
+  await waitFor(
+    "document.querySelector('.deviceTree [aria-label=\"Deselect Unlisted for import\"]')",
+  );
+  await click(".devicePaneWrap .selectionTools button", "Clear");
+  assert.equal(await librarySelection(), beforeImports);
+  await deviceFilter("all");
   await click('.deviceTree [aria-label="Select Unlisted for import"]');
   await waitFor(
     "document.querySelector('.deviceTree [aria-label=\"Deselect Unlisted for import\"]')",
   );
   await click('.libraryPane [aria-label="Collapse Artist"]');
   assert.doesNotMatch(await body(), /track\.mp3/);
+  // The whole player was cleared. Stage all missing copies, then make a folder
+  // and file exception without having to render the other 125 albums.
+  window.setSize(900, 600);
+  window.webContents.send("fixture:review", "restore");
+  await click(".syncActions .syncButton");
+  await visible(".reviewGroup[data-action=restore] .reviewGroupHeader button:nth-child(2)");
+  const selected = async (count, state = "selected") =>
+    waitFor(
+      `document.querySelector('.reviewHeader [role=status]')?.textContent.split('·')[1].trim() === (${count}).toLocaleString()+' ${state}'`,
+    );
+  await selected(0);
+  await click(".reviewGroup button", "Restore all");
+  await selected(1764);
+  assert.ok(await evaluate("document.querySelector('.reviewPanel .syncButton').disabled"));
+  assert.equal(await evaluate("document.querySelectorAll('.reviewOperation').length"), 1);
+  await click(".reviewFolder button", "Artist");
+  await click('.reviewFolder [aria-label="Deselect Artist/Album 0/"]');
+  await selected(1750);
+  await click(".reviewFolder button", "Album 0");
+  await click(".reviewOperation:not(.reviewFolder) input");
+  await selected(1751);
+  await capture("restore-all");
+  assert.ok(await evaluate("document.querySelector('.reviewFolder input').indeterminate"));
+  await click(".reviewGroup button", "Clear");
+  await selected(0);
+  await click(".reviewGroup button", "Restore all");
+  await click(".reviewFooter button", "Continue with selected");
+  await selected(1764, "approved");
+  assert.ok(
+    await evaluate(
+      "!document.querySelector('.reviewGroup input:enabled, .reviewGroupHeader button:enabled:not(.reviewDisclosure)')",
+    ),
+  );
+  await click(".reviewFooter button", "Edit selection");
+  await selected(1764);
+  assert.ok(await evaluate("document.querySelector('.reviewPanel .syncButton').disabled"));
+  await click(".reviewFooter button", "Continue with selected");
+  await click(".reviewFooter .syncButton");
+  await waitFor(
+    "document.querySelector('.statusBar').textContent.includes((1764).toLocaleString() + ' items')",
+  );
+  window.webContents.send("fixture:review", "mixed");
+  await click(".syncActions .reviewButton");
+  await selected(1);
+  await click(".reviewGroup button", "Restore all");
+  await selected(3);
+  await capture("review-mixed");
+  await click(".reviewGroup[data-action=restore] .reviewDisclosure");
+  await click(".reviewFolder button", "Artist");
+  await click(".reviewFolder button", "Album 0");
+  assert.ok(
+    await evaluate(
+      "document.querySelector('.reviewOperation:not(.reviewFolder) input:disabled:not(:checked)') !== null",
+    ),
+  );
+  await click(".reviewGroup[data-action=restore] .reviewDisclosure");
+  for (const action of ["update", "import", "remove", "adopt"]) {
+    await click(".reviewGroup[data-action=" + action + "] button", "Select all");
+    await selected(4);
+    await click(".reviewGroup[data-action=" + action + "] button", "Clear");
+    await selected(3);
+  }
+  await click(".reviewPanel button", "Close");
+  window.setSize(1180, 760);
+
   await selectDevice("Unregistered Clip Zip");
   await waitFor("document.querySelector('.capacityStrip').innerText.includes('free')");
   assert.doesNotMatch(
@@ -312,9 +396,15 @@ async function run() {
   await waitFor(`document.documentElement.dataset.theme !== "${theme}"`);
 
   await click(".syncActions .reviewButton");
-  await waitFor("document.querySelectorAll('.reviewOperation').length === 1763");
   await visible(".planBlock");
-  assert.match(await body(), /Add or update on device/);
+  assert.match(await body(), /Add to device/);
+  assert.ok(
+    await evaluate(
+      "!document.querySelector('.reviewGroupHeader button:enabled:not(.reviewDisclosure)')",
+    ),
+  );
+  await click(".reviewFolder button", "Album");
+  await waitFor("document.querySelectorAll('.reviewOperation:not(.reviewFolder)').length === 1763");
   window.setSize(900, 600);
   await waitFor("innerWidth<=900");
   await visible(".reviewPanel .reviewHeader button");

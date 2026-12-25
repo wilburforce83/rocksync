@@ -167,40 +167,67 @@ dd {
   overflow: auto;
 }
 .reviewOperation {
-  min-height: 38px;
+  min-height: 34px;
   display: grid;
-  grid-template-columns: 16px 130px minmax(0, 1fr) 80px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 5px 12px;
+  padding: 5px 12px 5px min(25%, var(--indent));
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
 }
-.reviewOperation:has(.operationApproved) {
-  grid-template-columns: 16px 130px minmax(0, 1fr) 80px 64px;
+.reviewFolder {
+  padding-block: 2px;
 }
 .reviewOperation:hover {
   background: var(--row-hover);
 }
-.reviewGroup h3,
+.reviewGroupHeader,
 .recoveryJobHeader {
   padding: 6px 12px;
   background: var(--surface-raised);
   border-bottom: 1px solid var(--line);
 }
-.reviewGroup h3 span {
-  margin-left: 8px;
-  color: var(--muted);
+.reviewGroupHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
-.operationType {
-  font-weight: 500;
+.reviewDisclosure {
+  height: auto;
+  min-height: var(--control-height);
+  flex: 1 1 300px;
+  padding: 2px 0;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
 }
-.operationType[data-action="import"] {
+.reviewDisclosure .muted,
+.reviewDisclosure .blocked,
+.operationBytes {
+  font-size: 12px;
+}
+.reviewGroup:is([data-action="import"], [data-action="restore"]) strong {
   color: var(--warning);
 }
-.operationType:is([data-action="remove"], [data-action="update"]) {
+.reviewGroup:is([data-action="remove"], [data-action="update"]) strong {
   color: var(--error);
 }
+.reviewLevel {
+  display: contents;
+}
+.reviewReason {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .operationPath {
   user-select: text;
   min-width: 0;
@@ -209,14 +236,13 @@ dd {
 }
 .operationPath small {
   display: block;
+}
+.operationPath small:not(.blocked),
+.operationBytes {
   color: var(--muted);
 }
 .operationBytes {
-  color: var(--muted);
   text-align: right;
-}
-.operationApproved {
-  color: var(--success);
 }
 .planBlock {
   display: grid;
@@ -326,10 +352,6 @@ progress[value]::-webkit-progress-value {
   margin-left: auto;
 }
 @media (max-width: 700px) {
-  .reviewOperation,
-  .reviewOperation:has(.operationApproved) {
-    grid-template-columns: 16px 96px minmax(0, 1fr) auto;
-  }
   .reviewFooter > span,
   .recoveryHint > span {
     flex-basis: 100%;
@@ -340,8 +362,5 @@ progress[value]::-webkit-progress-value {
   }
   .recoveryOperation {
     grid-template-columns: 1fr;
-  }
-  .operationApproved {
-    grid-column: 3;
   }
 }
