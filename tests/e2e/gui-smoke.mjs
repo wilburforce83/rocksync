@@ -283,6 +283,30 @@ async function run() {
   assert.doesNotMatch(await body(), /Restore all backups/);
   await click(".recoveryCleanupAll");
   await waitFor("!document.querySelector('.reviewOverlay')");
+  await click(".libraryPane button", "Check tags");
+  await visible(".tagPanel .tagRow summary");
+  await waitFor("document.querySelectorAll('.tagRow').length===2");
+  await click(".tagRow summary", "track.mp3");
+  await visible(".tagRow[open] button");
+  await capture("tag-report");
+  await type(".tagTools input", "Second");
+  await waitFor(
+    "document.querySelectorAll('.tagRow').length===1 && document.querySelector('.tagRow').textContent.includes('Missing disc number')",
+  );
+  await evaluate(
+    "document.querySelector('.tagTools select').value='optional'; document.querySelector('.tagTools select').dispatchEvent(new Event('change',{bubbles:true}));true",
+  );
+  await waitFor("document.querySelector('.tagRow').textContent.includes('Missing genre')");
+  await click(".tagPanel button", "Close");
+  await visible(".libraryPane .treeTagWarning");
+  await click(".libraryPane .treeTagWarning");
+  await waitFor("document.querySelector('.tagTools input')?.value.length>0");
+  await click(".tagPanel button", "Check again");
+  await waitFor("document.querySelector('.tagTools input')?.value===''");
+  await click(".tagPanel button", "Close");
+  window.webContents.send("window:command", "tags");
+  await visible(".tagPanel .reviewHeader button");
+  await click(".tagPanel button", "Close");
   await click(".toolbarActions button", "Organise");
   await visible(".albumPanel .syncButton");
   await click(".albumTools button", "Clear");

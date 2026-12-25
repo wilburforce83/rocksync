@@ -3,6 +3,16 @@ import type { RockSyncApi } from "../shared/ipc";
 import type { SelectionRule, RecoveryProgress } from "../shared/types";
 
 const api: RockSyncApi = {
+  checkTags: () => ipcRenderer.invoke("tags:check"),
+  stopTagCheck: () => ipcRenderer.invoke("tags:stop"),
+  revealTrack: (generationId, relativePath) =>
+    ipcRenderer.invoke("tags:reveal", generationId, relativePath),
+  onTagProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: Parameters<typeof callback>[0]) =>
+      callback(value);
+    ipcRenderer.on("tags:progress", listener);
+    return () => ipcRenderer.removeListener("tags:progress", listener);
+  },
   previewAlbums: (scope) => ipcRenderer.invoke("organise:preview", scope),
   applyAlbums: (id, items) => ipcRenderer.invoke("organise:apply", id, items),
   stopAlbums: () => ipcRenderer.invoke("organise:stop"),

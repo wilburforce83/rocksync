@@ -14,6 +14,8 @@ import ReviewList from "../components/ReviewList";
 import { initialReviewSelection, setReviewSelection } from "../review-selection";
 import Modal from "../components/Modal";
 import AlbumOrganiser, { type AlbumTarget } from "../components/AlbumOrganiser";
+import TagInspector, { tagWarnings } from "../components/TagInspector";
+import type { TagReport } from "../../shared/metadata";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
 import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
@@ -62,6 +64,11 @@ function describePlanProgress(progress: PlanProgress): string {
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
+  const [tagScope, setTagScope] = useState<string>();
+  const [tagReport, saveTagReport] = useState<TagReport>();
+  const tagResults =
+    tagReport?.generationId === snapshot.scan?.generationId ? tagReport : undefined;
+  const warnings = useMemo(() => tagWarnings(tagResults), [tagResults]);
   const [organising, setOrganising] = useState<AlbumTarget>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1426,12 +1433,29 @@ export default function App() {
             path={snapshot.library?.rootPath ?? "No folder selected"}
             scan={snapshot.scan}
             stats={libraryStats}
+            action={
+              <button
+                type="button"
+                data-command="tags"
+                disabled={transferBusy || !snapshot.scan}
+                title={
+                  tagResults
+                    ? "Open the last tag check or check again"
+                    : "Check library tags for Rockbox display and track order issues"
+                }
+                onClick={() => setTagScope("")}
+              >
+                {tagResults ? "Tag report…" : "Check tags…"}
+              </button>
+            }
           />
           {snapshot.scan ? (
             <FileBrowser
               key={snapshot.library?.rootPath}
               entries={snapshot.scan.entries}
               disabled={editingDisabled || !!removals}
+              tagWarnings={warnings}
+              onTagWarning={transferBusy ? undefined : setTagScope}
               states={libraryStates}
               presence={presence}
               onToggle={handleToggle}
@@ -1583,6 +1607,14 @@ export default function App() {
           <span>{profile.syncPaused ? "Auto-copy paused" : "Auto-copy on"}</span>
         )}
       </footer>
+      {tagScope !== undefined && (
+        <TagInspector
+          report={tagResults}
+          save={saveTagReport}
+          scope={tagScope}
+          close={() => setTagScope(undefined)}
+        />
+      )}
       {organising && (
         <AlbumOrganiser
           target={organising}
@@ -1714,6 +1746,8 @@ export default function App() {
               <dd>Cmd / Ctrl + O</dd>
               <dt>Scan library</dt>
               <dd>Cmd / Ctrl + R</dd>
+              <dt>Check library tags</dt>
+              <dd>Cmd / Ctrl + Shift + M</dd>
               <dt>Organise albums</dt>
               <dd>Cmd / Ctrl + Shift + O</dd>
               <dt>Refresh devices</dt>

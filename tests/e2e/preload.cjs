@@ -300,6 +300,28 @@ contextBridge.exposeInMainWorld("rocksync", {
     ipcRenderer.on("window:command", listener);
     return () => ipcRenderer.removeListener("window:command", listener);
   },
+  checkTags: async () => ({
+    checked: 2,
+    skipped: 0,
+    generationId: scan.generationId,
+    findings: [
+      {
+        relativePath: "Artist/Album/track.mp3",
+        folder: "Artist/Album",
+        issues: ["title", "track", "year"],
+        summary: "Artist · Artist   /   Album · Album",
+      },
+      {
+        relativePath: "Artist/Second/Disc 1/song.flac",
+        folder: "Artist/Second",
+        issues: ["disc", "genre"],
+        summary: "Title · Track   /   Artist · Artist   /   Album · Second",
+      },
+    ],
+  }),
+  onTagProgress: () => () => {},
+  stopTagCheck: async () => {},
+  revealTrack: async () => {},
   previewAlbums: async (scope) => ({
     id: scope ? "device" : "library",
     rows: [

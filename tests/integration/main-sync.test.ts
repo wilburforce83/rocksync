@@ -19,6 +19,7 @@ const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const app = new EventEmitter();
 const list = vi.fn<() => Promise<MountedVolume[]>>();
 const loaded = vi.fn();
+const reveal = vi.fn();
 const sent = vi.fn();
 const quit = vi.fn(() => app.emit("before-quit", { preventDefault: vi.fn() }));
 let root: string;
@@ -36,6 +37,7 @@ vi.mock("electron", () => ({
     quit,
   }),
   nativeTheme: {},
+  shell: { showItemInFolder: reveal },
   Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: vi.fn() },
   ipcMain: {
     handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
@@ -191,7 +193,27 @@ it("opens from cache and limits automatic checks to inventory, including preflig
   list.mockResolvedValueOnce([]);
   await discover();
   await fs.writeFile(path.join(library, "new.flac"), "new file");
-  await discover();
+  // Hold a manual tag check open across the only reattachment event.
+  // The player's normal automatic check must still see the new selection.
+  const tags = await import("../../src/organise/inspect-tags");
+  let finishTags!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    finishTags = resolve;
+  });
+  const inspect = vi.spyOn(tags, "inspectTags").mockImplementationOnce(async (scan) => {
+    await paused;
+    return { generationId: scan.generationId, findings: [], checked: 0, skipped: 0 };
+  });
+  const checking = invoke("tags:check");
+  try {
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalled());
+    await discover();
+    expect(scanDirectory).not.toHaveBeenCalled();
+  } finally {
+    finishTags();
+    await checking;
+    inspect.mockRestore();
+  }
   await waitForStatus("completed");
   expect(await fs.readFile(path.join(device, "new.flac"), "utf8")).toBe("new file");
   expect(sha256File).not.toHaveBeenCalled();
@@ -558,4 +580,42 @@ it("carries a synced album through independent library and player approvals with
     expect(await fs.readFile(path.join(dir, "Band", relativePath))).toEqual(bytes);
     await expect(fs.stat(path.join(dir, relativePath))).rejects.toMatchObject({ code: "ENOENT" });
   }
+});
+
+it("limits tag checks and reveal requests to the current library generation without changing selections", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-tags-"));
+  const library = path.join(root, "library");
+  await fs.mkdir(library);
+  const file = path.join(library, "track.flac");
+  await fs.writeFile(file, tagged("Solo"));
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.replaceSelectionRules([{ relativePath: "", scope: "folder", state: "include" }]);
+  db.close();
+  list.mockResolvedValue([]);
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  const before = await invoke<AppSnapshot>("app:get-snapshot", true);
+  const generation = before.scan!.generationId;
+  const request = invoke("tags:check");
+  await expect(invoke("organise:preview")).rejects.toThrow(/Wait/);
+  await invoke("tags:stop");
+  await expect(request).rejects.toThrow(/stopped/);
+  expect(await invoke("tags:check")).toMatchObject({
+    checked: 1,
+    generationId: generation,
+    findings: [{ relativePath: "track.flac", issues: expect.arrayContaining(["title", "track"]) }],
+  });
+  expect(await invoke("app:get-snapshot")).toEqual(before);
+  for (const name of ["../track.flac", "other.flac", file, "cover.jpg"]) {
+    await expect(invoke("tags:reveal", generation, name)).rejects.toThrow();
+  }
+  await expect(invoke("tags:reveal", "stale", "track.flac")).rejects.toThrow();
+  expect(reveal).not.toHaveBeenCalled();
+  await invoke("tags:reveal", generation, "track.flac");
+  expect(reveal).toHaveBeenCalledWith(file);
+  await invoke("library:scan");
+  await expect(invoke("tags:reveal", generation, "track.flac")).rejects.toThrow();
 });

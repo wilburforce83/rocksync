@@ -432,3 +432,84 @@ progress[value]::-webkit-progress-value {
 .albumNotice[role="alert"] {
   color: var(--error);
 }
+
+.paneLocation {
+  grid-column: 1/-1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 21px;
+  gap: 8px;
+}
+.paneLocation button {
+  margin-left: auto;
+  height: 21px;
+  padding-inline: 7px;
+}
+.treeTagWarning {
+  margin-left: 5px;
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--warning);
+}
+.tagTools input {
+  flex: 1 1 150px;
+}
+.tagTools select {
+  max-width: 100%;
+}
+.tagNote {
+  padding: 6px 12px;
+  color: var(--warning);
+}
+.tagRow {
+  border-bottom: 1px solid var(--line);
+}
+.tagRow summary {
+  cursor: default;
+  list-style: none;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  padding: 6px 12px;
+  gap: 8px;
+}
+.tagRow summary::before {
+  content: "▸";
+  color: var(--muted);
+}
+.tagRow[open] summary::before {
+  content: "▾";
+}
+.tagRow summary:hover {
+  background: var(--row-hover);
+}
+.tagRow[open] summary {
+  background: var(--surface-selected);
+}
+.tagRow summary:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -2px;
+}
+.tagRow summary span:last-child {
+  color: var(--warning);
+  font-size: 12px;
+}
+.tagRow summary small {
+  display: block;
+  color: var(--muted);
+}
+.tagRow > div {
+  padding: 6px 12px 10px 32px;
+  user-select: text;
+  font-size: 12px;
+}
+.tagRow p {
+  margin-bottom: 5px;
+}
+.tagRow p:first-child {
+  color: var(--muted);
+}

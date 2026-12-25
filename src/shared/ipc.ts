@@ -1,3 +1,4 @@
+import type { TagReport, TagProgress } from "./metadata";
 import type { AlbumPreview, AlbumScope, AlbumResult, AlbumProgress } from "./organise";
 import type {
   AppSnapshot,
@@ -24,6 +25,7 @@ export type WindowCommand =
   | "library"
   | "scan"
   | "organise"
+  | "tags"
   | "refresh"
   | "review"
   | "find"
@@ -32,6 +34,10 @@ export type WindowCommand =
   | "shortcuts";
 
 export interface RockSyncApi {
+  checkTags(): Promise<TagReport>;
+  stopTagCheck(): Promise<void>;
+  onTagProgress(callback: (progress: TagProgress) => void): () => void;
+  revealTrack(generationId: string, relativePath: string): Promise<void>;
   previewAlbums(scope?: AlbumScope): Promise<AlbumPreview>;
   applyAlbums(id: string, items: string[]): Promise<AlbumResult>;
   stopAlbums(): Promise<void>;

@@ -21,7 +21,8 @@ import { listMountedVolumes, confirmVolumes } from "../devices/volumes";
 import { readDeviceMarker, registerDevice } from "../devices/registration";
 import { scanDirectory, sha256File } from "../filesystem/scan";
 import { readCapacity } from "../filesystem/space";
-import { assertNoLinkComponents } from "../filesystem/paths";
+import { isAudioPath } from "../domain/library-stats";
+import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { isAllowedMusicFile, validateRelativePath } from "../filesystem/path-guard";
 import { normaliseRelativePath } from "../domain/selection";
 import { isDeferred, buildPlan as buildDomainPlan } from "../domain/planner";
@@ -92,10 +93,13 @@ let discovery: Promise<MountedVolume[]> | undefined;
 let lastMounts: string | undefined;
 let manualPlanning: AbortController | undefined;
 let activeCommands = 0;
-let albumController: AbortController | undefined;
+let libraryTask:
+  | { kind: "organise" | "tags"; stop: AbortController; attached: Set<string> }
+  | undefined;
 let albumPlan: { organiser: Organiser; device: boolean } | undefined;
-const albumSafeChannels = new Set([
+const librarySafeChannels = new Set([
   "organise:stop",
+  "tags:stop",
   "app:get-snapshot",
   "device:list-volumes",
   "window:appearance",
@@ -111,13 +115,13 @@ function track<T>(task: Promise<T>): Promise<T> {
 function handle(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
   ipcMain.handle(channel, (event, ...args) => {
     if (isShuttingDown) throw new Error("RockSync is closing.");
-    if (!albumSafeChannels.has(channel)) {
-      if (albumController) throw new Error("Wait for the album operation to finish.");
+    if (!librarySafeChannels.has(channel)) {
+      if (libraryTask) throw new Error("Wait for the current library operation to finish.");
       if (channel !== "organise:apply") albumPlan = undefined;
     }
     const result = handler(event, ...args);
     if (!(result instanceof Promise)) return result;
-    if (albumSafeChannels.has(channel)) return track(result);
+    if (librarySafeChannels.has(channel)) return track(result);
     // Also exclude commands already in flight when a preview or move starts,
     // including folder pickers, device registration and manual rescans.
     activeCommands++;
@@ -241,7 +245,10 @@ function refreshMountedVolumes(triggerAutoSync = true): Promise<MountedVolume[]>
           if (initial || changed) profileIds.add(profile.id);
           if (changed) refreshLibrary = true;
         }
-        if (profileIds.size) requestAutoSync({ profileIds, refreshLibrary });
+        // A slow tag check must not consume the only attachment event.
+        if (libraryTask?.kind === "tags") {
+          for (const id of profileIds) libraryTask.attached.add(id);
+        } else if (profileIds.size) requestAutoSync({ profileIds, refreshLibrary });
       }
       return currentVolumes;
     }),
@@ -1025,7 +1032,7 @@ async function runAutoSync({ profileIds, refreshLibrary }: AutoCheck): Promise<v
   if (
     isShuttingDown ||
     autoSyncRunning ||
-    albumController ||
+    libraryTask ||
     startupRefresh ||
     manualPlanning ||
     recovering ||
@@ -1275,7 +1282,7 @@ app.on("before-quit", (event) => {
   if (volumePollTimer) clearInterval(volumePollTimer);
   shutdown.abort();
   manualPlanning?.abort();
-  albumController?.abort();
+  libraryTask?.stop.abort();
   sessions.cancelAll();
   // Keep Node and SQLite alive until the native drive worker has returned and
   // cancelled transfers have recorded their final journal state.
@@ -1695,9 +1702,11 @@ handle("shell:show-path", (event, value: unknown) => {
   return shell.openPath(value);
 });
 
-// Album changes have their own approval. Renderer input can only select opaque
-// IDs from the last preview, never paths, tags or a filesystem operation.
-async function withAlbums<T>(work: (signal: AbortSignal) => Promise<T>) {
+// Both tasks read the active library and must stay separate from transfers.
+async function withLibraryTask<T>(
+  kind: "organise" | "tags",
+  work: (signal: AbortSignal) => Promise<T>,
+) {
   if (
     startupRefresh ||
     activeCommands ||
@@ -1705,27 +1714,80 @@ async function withAlbums<T>(work: (signal: AbortSignal) => Promise<T>) {
     manualPlanning ||
     recovering ||
     autoSyncRunning ||
-    database.getRecoveryJobs().length
+    (kind === "organise" && database.getRecoveryJobs().length)
   )
-    throw new Error("Finish the current scan, transfer or recovery before organising.");
-  albumController = new AbortController();
+    throw new Error("Finish the current scan, transfer or recovery first.");
+  const attached = new Set<string>();
+  libraryTask = { kind, stop: new AbortController(), attached };
   try {
-    const signal = albumController.signal;
-    return await work(signal);
+    return await work(libraryTask.stop.signal);
   } finally {
-    albumController = undefined;
+    libraryTask = undefined;
+    if (attached.size) requestAutoSync({ profileIds: attached, refreshLibrary: true });
   }
 }
 
+handle("tags:stop", (event) => {
+  assertTrustedSender(event);
+  if (libraryTask?.kind === "tags") libraryTask.stop.abort();
+});
+
+handle("tags:check", (event) => {
+  assertTrustedSender(event);
+  return withLibraryTask("tags", async (signal) => {
+    const scan = currentScan;
+    if (!scan || scan.root !== database.getLibrary()?.rootPath)
+      throw new Error("Scan the library first.");
+    const { inspectTags } = await import("../organise/inspect-tags");
+    let last = 0;
+    try {
+      const result = await inspectTags(scan, signal, (value) => {
+        const now = Date.now();
+        if (now - last >= 100 || value.current === value.total) {
+          last = now;
+          sendToWindow("tags:progress", value);
+        }
+      });
+      if (currentScan !== scan) throw new Error("The library changed. Check tags again.");
+      return result;
+    } catch (error) {
+      if (signal.aborted) throw new Error("Tag check stopped.");
+      throw error;
+    }
+  });
+});
+
+// Reveal only a regular audio file in the current inventory. Never launch it.
+handle("tags:reveal", async (event, generation: unknown, relative: unknown) => {
+  assertTrustedSender(event);
+  const scan = currentScan;
+  if (
+    !scan ||
+    scan.generationId !== generation ||
+    scan.root !== database.getLibrary()?.rootPath ||
+    typeof relative !== "string" ||
+    !isAudioPath(relative) ||
+    !scan.entries.some((entry) => entry.kind === "file" && entry.relativePath === relative)
+  )
+    throw new Error("Scan the library again before locating this track.");
+  const file = resolveAuthorisedPath(scan.root, relative);
+  await assertNoLinkComponents(scan.root, file, false);
+  if (!(await fs.lstat(file)).isFile() || currentScan !== scan)
+    throw new Error("This track is unavailable.");
+  shell.showItemInFolder(file);
+});
+
+// Album changes have their own approval. Renderer input can only select opaque
+// IDs from the last preview, never paths, tags or a filesystem operation.
 handle("organise:stop", (event) => {
   assertTrustedSender(event);
   albumPlan = undefined;
-  albumController?.abort();
+  if (libraryTask?.kind === "organise") libraryTask.stop.abort();
 });
 
 handle("organise:preview", (event, scope: unknown) => {
   assertTrustedSender(event);
-  return withAlbums(async (signal) => {
+  return withLibraryTask("organise", async (signal) => {
     const library = database.getLibrary()?.rootPath;
     if (!library) throw new Error("Choose a library first.");
     assertLibraryDoesNotOverlapRegisteredDevices(library);
@@ -1791,7 +1853,7 @@ handle("organise:preview", (event, scope: unknown) => {
 
 handle("organise:apply", (event, id: unknown, items: unknown) => {
   assertTrustedSender(event);
-  return withAlbums(async (signal) => {
+  return withLibraryTask("organise", async (signal) => {
     const prepared = albumPlan;
     albumPlan = undefined;
     if (

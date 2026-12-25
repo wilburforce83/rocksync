@@ -42,12 +42,24 @@ Click **Name** or **Size** to sort either pane. Drag the divider or focus it and
 | ← / → | Collapse or expand a folder, move to its parent or enter its children |
 | Space | Toggle the current selection |
 | Delete / Backspace | Mark the focused device item for removal review |
+| Cmd/Ctrl + Shift + M | Check library tags |
 | Cmd/Ctrl + Shift + O | Organise albums |
 | Cmd/Ctrl + Shift + Enter | Review changes |
 | Cmd/Ctrl + , | Open Settings |
 | Esc | Dismiss a dialogue or cancel preparation |
 
 The capacity strip shows used space and projected changes when a complete comparison is available. During a transfer it shows the plan projection when available, otherwise it shows the measured free space. The status bar counts selected library files including companion files.
+
+## Checking tags for Rockbox
+
+Choose **Check tags…** in the Library pane or **File → Check Library Tags…**. RockSync reads the audio files in the current library listing. The check runs locally on demand, works without a player and leaves your files and sync selections untouched. You can stop it at any time.
+
+- **Display and order** flags missing titles, artists, albums and track numbers, repeated track numbers on a disc, and missing disc numbers on multi-disc releases. It also flags inconsistent album names or credits within a folder, missing Album Artist on compilations and guest tracks, and files it could not read.
+- **Optional tags** shows missing year, genre and Album Artist where a single artist is credited consistently. These gaps do not put warnings in the library tree.
+
+Click a warning beside a track or folder to see its results. Open **Tag report…** for the whole library. Expand a track to see what might look wrong in the [Rockbox database browser](https://github.com/Rockbox/rockbox/blob/master/apps/tagnavi.config) and choose **Show in folder** to locate it. The checks are suggestions. A folder containing several releases can legitimately have different album titles.
+
+After editing tags in your preferred editor, use **Check again**. If you added, moved or removed files, choose **Scan** first. A new library scan clears the previous report.
 
 ## Organising albums by artist
 

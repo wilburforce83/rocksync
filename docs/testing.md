@@ -2,11 +2,15 @@
 
 ## Verified in this workspace
 
-On 25 December 2026 the Apple Silicon host passed `ROCKSYNC_MAC_IMAGES=1 ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 npm run check` with 140 tests in 26 files, including the optional scan of 50,000 generated files, mounted disk images and the isolated transfer comparison. TypeScript, Oxlint, formatting, Electron GUI and isolated unsigned packaging passed. The test library and player contain synthetic data only.
+On 25 December 2026 the Apple Silicon host passed `ROCKSYNC_MAC_IMAGES=1 ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 npm run check` with 145 tests in 27 files, including the optional scan of 50,000 generated files, mounted disk images and the isolated transfer comparison. TypeScript, Oxlint, formatting, Electron GUI and isolated unsigned packaging passed. The test library and player contain synthetic data only.
 
 The [dark](screenshots/workbench-dark.png) and [light](screenshots/workbench-light.png) previews come from Electron using `ROCKSYNC_CAPTURE_SCREENSHOTS=1 npm run test:e2e:gui`. The test expands a 2,500-file folder in a 4,100-song inventory and checks keyboard access to the last file with fewer than 75 rows rendered. It exercises all three device-presence filters and selection inside a filtered tree. The [removal view](screenshots/manage-device.png) uses synthetic tracks. The tests mark a nested artist, exclude a subfolder, cancel, then confirm a search-limited removal. They also check that committed files appear while the transfer is still running.
 
 The suite checks resizing with pointer input and keyboard commands, search, appearance, device renaming, availability of the primary action and horizontal overflow at 900 × 600 and 1440 × 900 with 100%, 125%, 150% and 200% zoom.
+
+## Library tag checks
+
+Generated fixtures cover missing fields, guest artists, inconsistent album credits and titles, repeated track positions, separate discs, unreadable files, loose tracks and cancellation. The main-process tests reject stale and forged file locations, check the original bytes and verify that connecting a player during a tag check still triggers the usual automatic check afterwards. Electron tests cover library warnings, search and filters. The packaged app reads a synthetic track after an album move. The checks do not emulate Rockbox firmware.
 
 ## Album organisation
 

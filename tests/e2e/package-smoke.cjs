@@ -119,6 +119,7 @@ async function exercise(window) {
     "library",
     "scan",
     "organise",
+    "tags",
     "refresh",
     "review",
     "find",
@@ -179,7 +180,14 @@ async function exercise(window) {
   );
   assert.deepEqual(moved, { completed: 1 });
   assert.deepEqual(fs.readFileSync(path.join(library, "Test/Album/track.flac")), bytes);
-  console.log("Packaged offline tag reading and album move verified.");
+  const report = await evaluate("window.rocksync.checkTags()");
+  assert.equal(report.checked, 1);
+  assert.equal(report.findings[0].relativePath, "Test/Album/track.flac");
+  assert.ok(
+    report.findings[0].issues.includes("title") && report.findings[0].issues.includes("track"),
+  );
+  assert.deepEqual(fs.readFileSync(path.join(library, "Test/Album/track.flac")), bytes);
+  console.log("Packaged offline tag report and album move verified.");
   assert.ok(Array.isArray(await bundled("drivelist").list()));
   console.log(
     "Packaged main, native discovery, SQLite, preload and all three recovery entry points passed.",

@@ -28,6 +28,8 @@ interface BrowserProps {
   entries: ScanEntry[];
   disabled: boolean;
   libraryFiles?: Set<string>;
+  tagWarnings?: Map<string, number>;
+  onTagWarning?: (path: string) => void;
   presence?: FolderPresence;
   states: Map<string, TriState>;
   imports?: Map<string, TriState>;
@@ -145,6 +147,8 @@ export default function FileBrowser({
   device,
   entries,
   libraryFiles,
+  tagWarnings,
+  onTagWarning,
   disabled,
   states,
   imports,
@@ -367,6 +371,14 @@ export default function FileBrowser({
     const { node, depth, expanded: open } = rows[index];
     const state = stateFor(node);
     const incoming = forImport(node);
+    const flagged = tagWarnings?.get(node.path) ?? 0;
+    const warningLabel =
+      "Check tags for " +
+      node.path +
+      " · " +
+      flagged +
+      " flagged " +
+      (flagged === 1 ? "track" : "tracks");
     const label =
       (state === "checked" ? "Deselect " : "Select ") +
       node.path +
@@ -434,6 +446,19 @@ export default function FileBrowser({
           <span className="treeName" title={node.path}>
             {node.name}
           </span>
+          {flagged > 0 && (
+            <button
+              type="button"
+              tabIndex={-1}
+              className="treeTagWarning"
+              disabled={!onTagWarning}
+              title={warningLabel}
+              aria-label={warningLabel}
+              onClick={() => onTagWarning?.(node.path)}
+            >
+              <Icon name="warning" />
+            </button>
+          )}
         </div>
         {removing ? (
           <span className={"treeStatus" + (state && state !== "unchecked" ? " removalText" : "")}>

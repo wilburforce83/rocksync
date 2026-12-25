@@ -8,12 +8,14 @@ export default function PaneHeader({
   path,
   scan,
   stats,
+  action,
 }: {
   id: string;
   title: string;
   path?: string;
   scan?: ScanResult;
   stats: CollectionStats;
+  action?: React.ReactNode;
 }) {
   return (
     <header className="paneHeader">
@@ -31,9 +33,12 @@ export default function PaneHeader({
           {formatTransferSize(scan.totalBytes)}
         </span>
       )}
-      <span className="panePath" title={path}>
-        {path}
-      </span>
+      <div className="paneLocation">
+        <span className="panePath" title={path}>
+          {path}
+        </span>
+        {action}
+      </div>
     </header>
   );
 }

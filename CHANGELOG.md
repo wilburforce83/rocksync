@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Added **Check tags…** to find missing or inconsistent metadata that can affect Rockbox browsing and track order. The local, read-only report includes clickable library warnings, search, filters and **Show in folder**.
+
 - Added **Organise…** to preview and move album folders using local Artist and Album Artist tags. Saved selections follow the new layout. A separate review moves verified folders on each previously synced player when it reconnects.
 
 - RockSync opens the saved library while refreshing file details. Automatic checks on connection look for new paths without rereading existing songs. The toolbar distinguishes checking from copying, and a single recognised player can display its contents from the same check.
