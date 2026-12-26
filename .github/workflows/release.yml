@@ -63,7 +63,7 @@ jobs:
 
           - macOS Apple Silicon and Intel ZIP packages
           - Windows installer package
-          - Linux DEB and RPM packages
+          - Linux DEB package
 
           The packages are unsigned. Windows has passed the hosted GitHub Actions build and smoke tests, but has not received extensive testing on physical Windows hardware. Please keep a backup of your library and review the first transfer carefully.
 

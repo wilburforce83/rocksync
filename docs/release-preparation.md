@@ -21,8 +21,8 @@ Forge uses the original RockSync icon assets in `assets/branding/generated/`. ma
 
 1. Run the full dependency licence and vulnerability audit, including transitive development dependencies.
 2. Verify the source commit and package version.
-3. Push a version tag such as `v0.1.0-alpha.2`.
+3. Push a version tag such as `v0.1.0-alpha.3`.
 4. The native three-host workflow runs type checking, the runtime audit and package creation on macOS, Windows and Linux.
-5. The publish job creates a GitHub pre-release with the packages and records the unsigned status and known Windows testing limitation.
+5. The publish job creates a GitHub pre-release with the macOS ZIP, Windows installer and Linux DEB package. It records the unsigned status and known Windows testing limitation.
 
 Windows package creation and hosted smoke tests do not replace physical Windows testing. No release claims physical-device support. No secrets, personal paths, real music, physical-device markers or private requirement attachments may be included in a public artifact.

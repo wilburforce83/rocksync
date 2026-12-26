@@ -2067,7 +2067,7 @@ export default function App() {
                 RockSync is independent, open-source software. It does not represent Rockbox or any
                 device manufacturer.
               </p>
-              <p>Version 0.1.0-alpha.2 · GPL-3.0-or-later · unsigned pre-release</p>
+              <p>Version 0.1.0-alpha.3 · GPL-3.0-or-later · unsigned pre-release</p>
               <p>
                 RockSync asks for confirmation before copying. Imports, updates and removals show
                 extra details before they can be applied.

@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Limited the Linux release target to the DEB package after hosted RPM packaging exposed a maker failure.
+
 - Fixed Linux and Windows package executable naming so Forge makers can locate the packaged application binary.
 
 - Added a Help window with real RockSync screenshots, setup guidance, transfer and recovery explanations, tag checking guidance and keyboard shortcuts.
@@ -29,7 +31,7 @@ All notable changes to RockSync are recorded here.
 
 - M4a pre-alpha hardening: native volume identity adapters, persistent scan caches and device profiles, Recovery centre restore/cleanup/log export, allocation-aware capacity breakdowns, safer inbound capacity checks, per-device automatic copying and stale-plan protections.
 - Added original RockSync transfer branding, editable SVG source, packaged icon formats, a real About dialog, review grouping, pane resizing and expanded GUI smoke/performance fixtures.
-- Added release packaging for macOS, Windows and Linux. Packages are unsigned. Windows is covered by hosted CI and smoke tests, with extensive physical Windows testing still outstanding.
+- Added release packaging for macOS, Windows and Linux DEB. Packages are unsigned. Windows is covered by hosted CI and smoke tests, with extensive physical Windows testing still outstanding.
 - Established the GPL-3.0-or-later project, safety documentation and Electron/React/TypeScript build.
 - Added read-only library scanning, mounted-volume discovery, persistent selection rules, domain comparison/capacity foundations and the RockSync workbench UI.
 - Added evidence-bound stale-plan preflight, verified removal backups, persistent interrupted-job journals, per-operation remount checks, cancellation/progress IPC, safe-add-only auto-sync and actual device-content browsing.
