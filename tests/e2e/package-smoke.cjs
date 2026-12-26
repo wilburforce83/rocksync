@@ -22,6 +22,10 @@ const resources = process.platform === "darwin" ? "RockSync.app/Contents/Resourc
 const archive = path.join(output, resources, "app.asar");
 const entry = path.join(archive, ".vite/build/main.cjs");
 assert.ok(fs.existsSync(entry), "Run npm run package first");
+assert.ok(fs.statSync(path.join(archive, "runtime-licences.txt")).size > 0);
+const driveModule = path.join(archive, "node_modules", "drivelist");
+assert.deepEqual(fs.readdirSync(driveModule).sort(), ["LICENSE", "build", "js", "package.json"]);
+assert.deepEqual(fs.readdirSync(path.join(driveModule, "build", "Release")), ["drivelist.node"]);
 const bundled = createRequire(entry);
 for (const dependency of ["drivelist", "node-addon-api", "bindings", "file-uri-to-path"]) {
   assert.ok(

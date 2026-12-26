@@ -34,14 +34,19 @@ const config: ForgeConfig = {
       const drive = path.join(dir, "node_modules", "drivelist");
       const binding = path.join(drive, "build", "Release", "drivelist.node");
       await access(binding);
-      for (const folder of [path.dirname(binding), path.join(drive, "build")]) {
+      async function keepOnly(folder: string, allowed: string[]) {
         for (const file of await readdir(folder)) {
-          const item = path.join(folder, file);
-          if (item !== binding && item !== path.dirname(binding))
-            await rm(item, { recursive: true });
+          if (!allowed.includes(file)) await rm(path.join(folder, file), { recursive: true });
         }
       }
-      await rm(path.join(drive, "bin"), { recursive: true, force: true });
+      await keepOnly(drive, ["build", "js", "package.json", "LICENSE"]);
+      await keepOnly(path.join(drive, "build"), ["Release"]);
+      await keepOnly(path.dirname(binding), ["drivelist.node"]);
+      await keepOnly(path.join(dir, "node_modules", "bindings"), [
+        "bindings.js",
+        "package.json",
+        "LICENSE.md",
+      ]);
       const notices = [];
       for (const file of [
         "react/LICENSE",
