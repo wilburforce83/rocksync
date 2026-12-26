@@ -110,7 +110,7 @@ If an interrupted sync has multiple backups, choose **Resolve sync issue** and *
 
 ## Run locally
 
-Use Node.js 24, Python and a native C++ build toolchain for node-gyp. The test, start, package and make commands build the local Node-API adapter for the host platform.
+Use Node.js 24.15 or newer in the 24.x series, Python and a native C++ build toolchain for node-gyp. The test, start, package and make commands build the local Node-API adapter for the host platform.
 
 ```sh
 npm ci

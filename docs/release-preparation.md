@@ -4,7 +4,7 @@ RockSync publishes explicitly labelled pre-releases. Each platform builds on a n
 
 ## Local verification
 
-Use Node.js 24, Python 3 and the native build tools for the target system. On a Linux desktop, install the Debian packaging tools. Linux CI uses Xvfb for the GUI checks.
+Use Node.js 24.15 or newer in the 24.x series, Python 3 and the native build tools for the target system. On a Linux desktop, install the Debian packaging tools. Linux CI uses Xvfb for the GUI checks.
 
 ```sh
 npm ci
