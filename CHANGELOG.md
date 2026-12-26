@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Fixed the release publisher so artifact uploads work from the checkout-free publish job.
+
 - Limited the Linux release target to the DEB package after hosted RPM packaging exposed a maker failure.
 
 - Fixed Linux and Windows package executable naming so Forge makers can locate the packaged application binary.
