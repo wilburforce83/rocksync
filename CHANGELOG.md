@@ -4,6 +4,8 @@ All notable changes to RockSync are recorded here.
 
 ## Unreleased
 
+- Fixed Linux and Windows package executable naming so Forge makers can locate the packaged application binary.
+
 - Added a Help window with real RockSync screenshots, setup guidance, transfer and recovery explanations, tag checking guidance and keyboard shortcuts.
 
 - Added **Check tags…** to find missing or inconsistent metadata that can affect Rockbox browsing and track order. The local, read-only report includes clickable library warnings, search, filters and **Show in folder**.

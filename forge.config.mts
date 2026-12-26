@@ -22,6 +22,7 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     name: "RockSync",
+    executableName: "rocksync",
     icon: path.join(brandingRoot, "generated", "rocksync"),
     extraResource: [
       path.join(brandingRoot, "generated", "rocksync-256.png"),

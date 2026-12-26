@@ -1,7 +1,7 @@
 {
   "name": "rocksync",
   "productName": "RockSync",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Independent, offline-first library synchronisation utility for Rockbox-compatible devices.",
   "keywords": [
     "rockbox",
