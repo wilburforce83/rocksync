@@ -140,6 +140,11 @@ async function run() {
     "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
   );
   assert.ok(!(await evaluate("document.querySelector('.appToolbar img')")));
+  await click(".appToolbar button", "Help");
+  await visible(".helpPanel img");
+  assert.equal(await evaluate("document.querySelectorAll('.helpPanel img').length"), 3);
+  await click(".helpPanel button", "Close");
+  await waitFor("!document.querySelector('.helpPanel')");
   await visible(".capacityStrip");
   const key = (value, modifiers = {}) =>
     evaluate(

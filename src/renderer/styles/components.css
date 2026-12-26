@@ -59,6 +59,11 @@
 .reviewOverlay > :is(.reviewPanel, .recoveryPanel, .setupPanel, .syncSummaryPanel) {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
+.reviewOverlay > .helpPanel {
+  width: min(920px, 100%);
+  height: min(760px, 100%);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
 .reviewOverlay > :is(.reviewPanel, .recoveryPanel) {
   width: min(930px, 100%);
   height: min(660px, 100%);
@@ -160,6 +165,68 @@ dd {
 .aboutWordmark {
   width: 180px;
   height: auto;
+}
+.helpBody {
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px 24px;
+  display: grid;
+  gap: 22px;
+  align-content: start;
+}
+.helpBody section {
+  display: grid;
+  gap: 8px;
+}
+.helpBody h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.helpBody p,
+.helpBody li,
+.helpBody figcaption {
+  color: var(--muted);
+  user-select: text;
+}
+.helpBody ol,
+.helpBody ul {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 5px;
+}
+.helpIntro {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.helpColumns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+.helpFigure {
+  margin: 4px 0 0;
+  display: grid;
+  gap: 6px;
+}
+.helpFigure img {
+  display: block;
+  width: 100%;
+  max-height: 310px;
+  object-fit: contain;
+  object-position: left top;
+  background: var(--field);
+  border: 1px solid var(--border-strong);
+}
+.helpFigure figcaption {
+  font-size: 12px;
+}
+.helpPanel .reviewFooter span {
+  user-select: text;
+}
+@media (max-width: 680px) {
+  .helpColumns {
+    grid-template-columns: 1fr;
+  }
 }
 .reviewList,
 .recoveryList {

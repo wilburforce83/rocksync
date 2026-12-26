@@ -21,6 +21,7 @@ import type {
 
 export type WindowCommand =
   | "about"
+  | "help"
   | "settings"
   | "library"
   | "scan"

@@ -16,6 +16,7 @@ import Modal from "../components/Modal";
 import AlbumOrganiser, { type AlbumTarget } from "../components/AlbumOrganiser";
 import TagInspector, { tagWarnings } from "../components/TagInspector";
 import type { TagReport } from "../../shared/metadata";
+import HelpPanel from "../components/HelpPanel";
 import RecoveryCenter from "../components/RecoveryCenter";
 import { isSafeAutomaticAddPlan } from "../../domain/autosync";
 import { getCollectionStats, isAudioPath } from "../../domain/library-stats";
@@ -72,6 +73,7 @@ export default function App() {
   const [organising, setOrganising] = useState<AlbumTarget>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [profileName, setProfileName] = useState("");
   const [settingsError, setSettingsError] = useState("");
   const [selectedVolume, setSelectedVolume] = useState<MountedVolume>();
@@ -1229,6 +1231,7 @@ export default function App() {
           .querySelector(".paneSplitter")
           ?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       } else if (action === "about") setAboutOpen(true);
+      else if (action === "help") setHelpOpen(true);
       else if (action === "shortcuts") setShortcutsOpen(true);
       else document.querySelector<HTMLButtonElement>('[data-command="' + action + '"]')?.click();
     }
@@ -1353,6 +1356,17 @@ export default function App() {
         >
           <Icon name="settings" />
           <span>Settings…</span>
+        </button>
+        <button
+          type="button"
+          data-command="help"
+          className="helpButton"
+          title="RockSync Help"
+          aria-label="RockSync Help"
+          onClick={() => setHelpOpen(true)}
+        >
+          <Icon name="help" />
+          <span>Help</span>
         </button>
         <div className="syncActions">
           {activePlanId ? (
@@ -1772,6 +1786,15 @@ export default function App() {
           </section>
         </Modal>
       )}
+      {helpOpen && (
+        <HelpPanel
+          close={() => setHelpOpen(false)}
+          openShortcuts={() => {
+            setHelpOpen(false);
+            setShortcutsOpen(true);
+          }}
+        />
+      )}
       {planning && (
         <Modal titleId="planning-title" onDismiss={() => void cancelPlanning()}>
           <section className="planningPanel">
@@ -2044,7 +2067,7 @@ export default function App() {
                 RockSync is independent, open-source software. It does not represent Rockbox or any
                 device manufacturer.
               </p>
-              <p>Version 0.1.0-alpha.0 · GPL-3.0-or-later · source-only pre-alpha</p>
+              <p>Version 0.1.0-alpha.1 · GPL-3.0-or-later · unsigned pre-release</p>
               <p>
                 RockSync asks for confirmation before copying. Imports, updates and removals show
                 extra details before they can be applied.

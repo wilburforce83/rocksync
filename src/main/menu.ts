@@ -83,7 +83,11 @@ export function installMenu(window: BrowserWindow) {
     { role: "windowMenu" },
     {
       role: "help",
-      submenu: [command("Keyboard Shortcuts", "shortcuts", "CmdOrCtrl+/"), ...(mac ? [] : [about])],
+      submenu: [
+        command("RockSync Help", "help", "CmdOrCtrl+H"),
+        command("Keyboard Shortcuts", "shortcuts", "CmdOrCtrl+/"),
+        ...(mac ? [] : [about]),
+      ],
     },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));

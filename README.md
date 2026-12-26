@@ -6,6 +6,8 @@ RockSync is an independent, offline-first desktop utility for synchronising a fo
 
 The application is deliberately file-first: the master library remains authoritative, device selections are per profile, every write is previewed as a plan, and incoming or destructive operations require explicit approval. It does not install firmware, edit Rockbox databases, stream music, use cloud accounts or send telemetry.
 
+RockSync was developed with assistance from OpenAI Codex for implementation, testing, documentation and review. The project direction, technical decisions and acceptance testing are owned by the author, who has more than ten years of development experience including Electron, Node.js and JavaScript work that predates current AI tools. Generated changes are reviewed against the specification and tested within the project workflow.
+
 ## Development status
 
 This repository has completed the core M0–M3 work and the M4a pre-alpha hardening pass. The current build has a functional Electron shell, read-only library/device scanning, persistent device profiles and selection rules, a two-pane desktop file browser with native application menus, immutable evidence-bound plans, guarded execution with verified copies and recovery backups, interruption journals, cancellation, recovery review, and safe-add-only automatic synchronisation. Cross-platform CI and physical-device validation remain evidence gates rather than support claims.

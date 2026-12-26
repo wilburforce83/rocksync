@@ -1,0 +1,74 @@
+name: Release packages
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }} packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: linux-packages
+          - os: macos-latest
+            artifact: macos-arm64-package
+          - os: macos-15-intel
+            artifact: macos-x64-package
+          - os: windows-latest
+            artifact: windows-package
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run audit:runtime
+      - run: npm run check
+      - run: npm run make
+      - name: Upload platform packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: out/make/**
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+      - name: Create release and upload packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## RockSync ${{ github.ref_name }}
+
+          RockSync is an independent GPL-3.0-or-later desktop utility for synchronising music libraries with Rockbox-compatible devices.
+
+          ### Packages
+
+          - macOS Apple Silicon and Intel ZIP packages
+          - Windows installer package
+          - Linux DEB and RPM packages
+
+          The packages are unsigned. Windows has passed the hosted GitHub Actions build and smoke tests, but has not received extensive testing on physical Windows hardware. Please keep a backup of your library and review the first transfer carefully.
+
+          The bundled Help window includes screenshots and a short guide to setup, selection, recovery and tag checks.
+          EOF
+          (cd release-assets && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS.txt)
+          gh release create "${{ github.ref_name }}" --verify-tag --prerelease --title "RockSync ${{ github.ref_name }}" --notes-file release-notes.md
+          find release-assets -type f -print0 | xargs -0 -r gh release upload "${{ github.ref_name }}"

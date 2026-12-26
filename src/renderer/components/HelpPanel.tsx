@@ -1,0 +1,142 @@
+import workbenchDarkUrl from "../../../docs/screenshots/workbench-dark.png";
+import workbenchLightUrl from "../../../docs/screenshots/workbench-light.png";
+import manageDeviceUrl from "../../../docs/screenshots/manage-device.png";
+import Modal from "./Modal";
+
+interface HelpPanelProps {
+  close: () => void;
+  openShortcuts: () => void;
+}
+
+export default function HelpPanel({ close, openShortcuts }: HelpPanelProps) {
+  return (
+    <Modal titleId="help-title" onDismiss={close}>
+      <section className="helpPanel">
+        <header className="reviewHeader">
+          <div>
+            <h2 id="help-title">RockSync Help</h2>
+            <span>A quick guide to keeping a Rockbox player in step with your library</span>
+          </div>
+          <button type="button" onClick={close}>
+            Close
+          </button>
+        </header>
+        <div className="helpBody">
+          <section className="helpIntro">
+            <h3>Start here</h3>
+            <ol>
+              <li>Choose the folder that contains your music library.</li>
+              <li>Choose a mounted, writable player and set it up when asked.</li>
+              <li>Use the library checkboxes to choose artists, albums or individual tracks.</li>
+              <li>Select Synchronise, review the summary, then confirm the transfer.</li>
+            </ol>
+            <p>
+              RockSync compares file contents before copying. Unchanged songs are skipped, and your
+              library originals are never removed by a device sync.
+            </p>
+          </section>
+
+          <section>
+            <h3>Reading the workbench</h3>
+            <p>
+              The Library pane shows the music you want on the player. The Device pane shows what is
+              actually on the selected player. Use the divider to give either pane more room.
+            </p>
+            <figure className="helpFigure">
+              <img
+                src={workbenchDarkUrl}
+                alt="RockSync dark workbench with library and device panes"
+              />
+              <figcaption>
+                Dark mode is the default. Yellow marks selections and actions.
+              </figcaption>
+            </figure>
+          </section>
+
+          <section className="helpColumns">
+            <div>
+              <h3>Keeping a player current</h3>
+              <ul>
+                <li>Choose Select all when the library fits the player.</li>
+                <li>Use the library view menu to show only missing or pending music.</li>
+                <li>Folders can contain artists, albums, discs and tracks at any depth.</li>
+                <li>Enable automatic copying for new selected songs after the first review.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Managing a smaller player</h3>
+              <ul>
+                <li>Expand the Device pane to inspect albums and tracks.</li>
+                <li>Mark device items for removal, then review the removal before applying it.</li>
+                <li>Use Review changes to restore missing selected library files.</li>
+                <li>Device-only files are retained until you explicitly approve a removal.</li>
+              </ul>
+            </div>
+          </section>
+
+          <section>
+            <h3>Device setup and safety</h3>
+            <p>
+              RockSync lists writable mounted volumes first. Read-only volumes stay hidden unless
+              you enable the read-only option. Setup writes one RockSync marker inside the music
+              folder you choose. Transfers stop when the registered volume identity changes, the
+              device disappears or the available space is insufficient.
+            </p>
+            <figure className="helpFigure">
+              <img
+                src={manageDeviceUrl}
+                alt="RockSync device pane showing managed music and removal controls"
+              />
+              <figcaption>
+                Device contents are grouped so whole albums can be reviewed together.
+              </figcaption>
+            </figure>
+          </section>
+
+          <section>
+            <h3>Checking tags</h3>
+            <p>
+              Choose Check tags… in the Library pane to find missing titles, artists, albums, track
+              numbers and multi-disc information. The report also identifies inconsistent album
+              credits and unreadable files. It is read-only and runs only when requested.
+            </p>
+            <figure className="helpFigure">
+              <img
+                src={workbenchLightUrl}
+                alt="RockSync light workbench showing library and device statistics"
+              />
+              <figcaption>
+                Light mode is available from Settings when it suits your workspace.
+              </figcaption>
+            </figure>
+          </section>
+
+          <section className="helpColumns">
+            <div>
+              <h3>When something needs attention</h3>
+              <ul>
+                <li>Review changes explains additions, updates, removals and imports.</li>
+                <li>Recovery shows interrupted work and offers Restore all or Clean up.</li>
+                <li>Cancel stops safely. Pause finishes the current file and waits.</li>
+                <li>Reconnect the same registered player before continuing a paused job.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Useful shortcuts</h3>
+              <p>Open the complete keyboard reference for pane navigation and file selection.</p>
+              <button type="button" onClick={openShortcuts}>
+                Keyboard shortcuts
+              </button>
+            </div>
+          </section>
+        </div>
+        <footer className="reviewFooter">
+          <span>RockSync is offline-first, open source and licensed under GPL-3.0-or-later.</span>
+          <button type="button" onClick={close}>
+            Done
+          </button>
+        </footer>
+      </section>
+    </Modal>
+  );
+}
