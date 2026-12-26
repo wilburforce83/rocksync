@@ -1,28 +1,30 @@
-# Pre-alpha release preparation
+# Release preparation
 
-The repository publishes source and explicitly labelled unsigned pre-release packages. The release workflow runs on a version tag and builds each package on its native GitHub Actions runner.
+RockSync publishes explicitly labelled pre-releases. Each platform builds on a native runner.
 
-## Local package and checksum procedure
+## Local verification
 
-On the target operating system:
+Use Node.js 24, Python 3 and the native build tools for the target system. On a Linux desktop, install the Debian packaging tools. Linux CI uses Xvfb for the GUI checks.
 
 ```sh
 npm ci
+npm audit
 npm run check
-npm run package
-npm run checksums -- out/RockSync-darwin-arm64  # replace with the actual Forge output directory
+npm run test:e2e:gui
+npm run make
+npm run test:e2e:package
+python3 scripts/verify-release.py
 ```
 
-`npm run checksums -- <directory>` writes `SHA256SUMS.txt` inside the specified package directory. Package directories and checksums stay out of the source repository. The release workflow attaches platform packages to the GitHub release.
+The last command checks the distributable in `out/make`, extracts it in a temporary directory, and launches its executable with a fresh profile. It checks the database, preload, workbench and Help screenshots. It copies the tested file to `out/verified` using its final download name.
 
-Forge uses the original RockSync icon assets in `assets/branding/generated/`. macOS `.icns`, Windows `.ico` and Linux SVG identity assets are present in source. Builds are unsigned and should be labelled as unsigned development builds; no signing identity or notarisation credentials belong in this repository.
+- macOS uses Forge's ad hoc signing after updating the plist, fuses and ASAR integrity data. Both Mac builds must pass strict signature verification after ZIP extraction, including the native modules. This tests bundle integrity. Apple distribution requires a Developer ID Application certificate, notarisation and a separate Gatekeeper assessment. Keep signing credentials outside the repository.
+- Windows checks the Squirrel installer against its RELEASES record and full package, then tests the extracted x64 app. Physical Windows testing remains limited.
+- Linux checks the Debian package metadata, desktop launcher and application payload. Windows and Linux packages are unsigned.
 
-## Release workflow
+## Publishing
 
-1. Run the full dependency licence and vulnerability audit, including transitive development dependencies.
-2. Verify the source commit and package version.
-3. Push a version tag such as `v0.1.0-alpha.4`.
-4. The native three-host workflow runs type checking, the runtime audit and package creation on macOS, Windows and Linux.
-5. The publish job creates a GitHub pre-release with the macOS ZIP, Windows installer and Linux DEB package. It records the unsigned status and known Windows testing limitation.
-
-Windows package creation and hosted smoke tests do not replace physical Windows testing. No release claims physical-device support. No secrets, personal paths, real music, physical-device markers or private requirement attachments may be included in a public artifact.
+1. Review the changes, licences, audit findings, version and changelog. Exclude private files, personal paths, physical-device markers and secrets.
+2. Check CI on the exact commit. With approval, push an annotated tag matching the package version, for example `v0.1.0-alpha.5`.
+3. The release workflow reruns the native checks on all four targets, and uploads only the verified packages. The publishing job creates a draft with the four packages and a flat SHA-256 manifest. It downloads every asset from the draft and verifies the bytes before publishing. If verification fails, inspect the draft before retrying.
+4. Download the public assets into one directory and run `shasum -a 256 -c SHA256SUMS.txt`. The manifest covers the four distributables. GitHub generates the source archives separately.

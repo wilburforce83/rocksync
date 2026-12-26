@@ -6,69 +6,68 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    name: Build ${{ matrix.os }} packages
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            artifact: linux-packages
-          - os: macos-latest
-            artifact: macos-arm64-package
-          - os: macos-15-intel
-            artifact: macos-x64-package
-          - os: windows-latest
-            artifact: windows-package
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run audit:runtime
-      - run: npm run check
-      - run: npm run make
-      - name: Upload platform packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: out/make/**
-          if-no-files-found: error
+    uses: ./.github/workflows/ci.yml
 
   publish:
-    name: Publish GitHub release
+    name: Verify downloads and publish pre-release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: release-assets
-      - name: Create release and upload packages
-        env:
-          GH_TOKEN: ${{ github.token }}
+          pattern: verified-*
+          merge-multiple: true
+          path: packages
+      - name: Check package set and compute download checksums
+        working-directory: packages
         shell: bash
         run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          files=(
+            "RockSync-darwin-arm64-$version.zip"
+            "RockSync-darwin-x64-$version.zip"
+            "RockSync-$version.Setup.exe"
+            "rocksync_${version/-/.}_amd64.deb"
+          )
+          test "$(find . -type f | wc -l)" -eq 4
+          sha256sum -- "${files[@]}" > SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+      - name: Stage draft and verify GitHub's copies before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
           cat > release-notes.md <<'EOF'
-          ## RockSync ${{ github.ref_name }}
+          ## RockSync desktop pre-release
 
-          RockSync is an independent GPL-3.0-or-later desktop utility for synchronising music libraries with Rockbox-compatible devices.
+          This build repairs the invalid macOS bundle signature in alpha.4. Each native build now starts the app extracted from its final package before publication. The checksums match the download filenames.
 
-          ### Packages
+          - **Mac** — choose the darwin-arm64 ZIP for Apple silicon or darwin-x64 for Intel. Extract the ZIP and move RockSync.app into Applications. Both builds have ad hoc signatures for integrity. They lack Apple Developer ID signing and notarisation, so Gatekeeper may block downloaded copies. See [Apple's guidance](https://support.apple.com/en-gb/102445). Keep macOS security protections enabled.
+          - **Windows x64** — use the unsigned Setup.exe. The installed payload was tested on a hosted Windows runner. Physical Windows testing remains limited.
+          - **Linux x64** — use the unsigned DEB on Debian-based systems.
 
-          - macOS Apple Silicon and Intel ZIP packages
-          - Windows installer package
-          - Linux DEB package
-
-          The packages are unsigned. Windows has passed the hosted GitHub Actions build and smoke tests, but has not received extensive testing on physical Windows hardware. Please keep a backup of your library and review the first transfer carefully.
-
-          The bundled Help window includes screenshots and a short guide to setup, selection, recovery and tag checks.
+          Keep a backup and review the first sync carefully. The Help window covers setup, transfers and recovery. Download all four files and SHA256SUMS.txt to the same folder to check them with `shasum -a 256 -c SHA256SUMS.txt`.
           EOF
-          (cd release-assets && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS.txt)
-          gh release create "${{ github.ref_name }}" --repo "${GITHUB_REPOSITORY}" --verify-tag --prerelease --title "RockSync ${{ github.ref_name }}" --notes-file release-notes.md
-          find release-assets -type f -print0 | xargs -0 -r gh release upload "${{ github.ref_name }}" --repo "${GITHUB_REPOSITORY}"
+          gh release create "$GITHUB_REF_NAME" packages/* --verify-tag --draft --prerelease \
+            --title "RockSync $GITHUB_REF_NAME" --notes-file release-notes.md
+          api="repos/$GITHUB_REPOSITORY/releases"
+          gh api "$api" | jq -e --arg tag "$GITHUB_REF_NAME" \
+            '.[] | select(.draft and .tag_name == $tag and (.assets | length) == 5)' > draft.json
+          mkdir downloads
+          for file in packages/*; do
+            name=$(basename "$file")
+            asset=$(jq -er --arg name "$name" '.assets[] | select(.name == $name) | .id' draft.json)
+            gh api "$api/assets/$asset" -H "Accept: application/octet-stream" > "downloads/$name"
+            cmp "$file" "downloads/$name"
+          done
+          (cd downloads && sha256sum --strict -c SHA256SUMS.txt)
+          gh api --method PATCH "$api/$(jq -er .id draft.json)" -F draft=false -F prerelease=true --jq .html_url

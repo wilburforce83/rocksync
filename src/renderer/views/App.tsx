@@ -33,6 +33,7 @@ import type {
   PlanPreview,
 } from "../../shared/types";
 import brandIconUrl from "../../../assets/branding/app-icon.png";
+import { version } from "../../../package.json";
 import brandWordmarkUrl from "../../../assets/branding/wordmark.svg";
 
 const EMPTY_SNAPSHOT: AppSnapshot = {
@@ -2067,7 +2068,7 @@ export default function App() {
                 RockSync is independent, open-source software. It does not represent Rockbox or any
                 device manufacturer.
               </p>
-              <p>Version 0.1.0-alpha.4 · GPL-3.0-or-later · unsigned pre-release</p>
+              <p>Version {version} · GPL-3.0-or-later · Pre-release</p>
               <p>
                 RockSync asks for confirmation before copying. Imports, updates and removals show
                 extra details before they can be applied.

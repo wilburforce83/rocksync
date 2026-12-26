@@ -6,6 +6,7 @@ import { AutoUnpackNativesPlugin } from "@electron-forge/plugin-auto-unpack-nati
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
+import { access, copyFile, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const brandingRoot = path.resolve("assets/branding");
@@ -18,12 +19,62 @@ const packagedModules = [
 ];
 
 const config: ForgeConfig = {
+  hooks: {
+    packageAfterExtract: async (_config, dir, _version, platform) => {
+      // The macOS ZIP only includes the app, not Electron's sibling notices.
+      if (platform !== "darwin") return;
+      const resources = path.join(dir, "Electron.app", "Contents", "Resources");
+      await copyFile(path.join(dir, "LICENSE"), path.join(resources, "LICENSE.electron.txt"));
+      const chromium = "LICENSES.chromium.html";
+      await copyFile(path.join(dir, chromium), path.join(resources, chromium));
+    },
+    packageAfterPrune: async (_config, dir) => {
+      // Keep only the rebuilt binding in Forge's staging tree. The intermediate
+      // object files, makefiles and build paths do not belong in a release.
+      const drive = path.join(dir, "node_modules", "drivelist");
+      const binding = path.join(drive, "build", "Release", "drivelist.node");
+      await access(binding);
+      for (const folder of [path.dirname(binding), path.join(drive, "build")]) {
+        for (const file of await readdir(folder)) {
+          const item = path.join(folder, file);
+          if (item !== binding && item !== path.dirname(binding))
+            await rm(item, { recursive: true });
+        }
+      }
+      await rm(path.join(drive, "bin"), { recursive: true, force: true });
+      const notices = [];
+      for (const file of [
+        "react/LICENSE",
+        "react-dom/LICENSE",
+        "react-dom/node_modules/scheduler/LICENSE",
+        "zod/LICENSE",
+        "electron-squirrel-startup/LICENSE",
+        "electron-squirrel-startup/node_modules/debug/LICENSE",
+        "electron-squirrel-startup/node_modules/ms/license.md",
+      ]) {
+        notices.push(file + "\n" + (await readFile(path.resolve("node_modules", file), "utf8")));
+      }
+      await writeFile(path.join(dir, "runtime-licences.txt"), notices.join("\n\n"));
+    },
+  },
   packagerConfig: {
     asar: true,
     name: "RockSync",
-    executableName: "rocksync",
+    executableName: process.platform === "darwin" ? "RockSync" : "rocksync",
+    // Sign the finished bundle, after Forge sets the fuses, plist and ASAR digest.
+    // These development builds have no Developer ID or team for library validation.
+    osxSign: {
+      identity: "-",
+      identityValidation: false,
+      preAutoEntitlements: false,
+      preEmbedProvisioningProfile: false,
+      strictVerify: true,
+      optionsForFile: () => ({ timestamp: "none", hardenedRuntime: false, entitlements: [] }),
+    },
     icon: path.join(brandingRoot, "generated", "rocksync"),
     extraResource: [
+      path.resolve("LICENSE"),
+      path.resolve("THIRD_PARTY_NOTICES.md"),
       path.join(brandingRoot, "generated", "rocksync-256.png"),
       path.resolve("native/io-worker.cjs"),
       path.resolve("docs/tag-reader-licences.txt"),

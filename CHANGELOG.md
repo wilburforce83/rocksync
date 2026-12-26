@@ -2,7 +2,13 @@
 
 All notable changes to RockSync are recorded here.
 
-## Unreleased
+## 0.1.0-alpha.5
+
+- Repaired macOS bundle signing after packaging. Both Mac ZIPs now receive ad hoc signatures and strict verification after extraction. Developer ID signing and Apple notarisation remain outstanding.
+- Added native launch tests for the final Mac, Windows and Linux packages, packaged missing licence notices and excluded intermediate native build files.
+- Updated the archive dependency used by the build tools. Release checksums now use the public filenames. Every download is checked against the draft before publication.
+
+## 0.1.0-alpha.4
 
 - Fixed the release publisher so artifact uploads work from the checkout-free publish job.
 

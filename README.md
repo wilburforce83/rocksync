@@ -8,6 +8,16 @@ The application is deliberately file-first: the master library remains authorita
 
 RockSync was developed with assistance from OpenAI Codex for implementation, testing, documentation and review. The project direction, technical decisions and acceptance testing are owned by the author, who has more than ten years of development experience including Electron, Node.js and JavaScript work that predates current AI tools. Generated changes are reviewed against the specification and tested within the project workflow.
 
+## Downloads
+
+Choose a [GitHub pre-release](https://github.com/wilburforce83/rocksync/releases). Back up your music before the first sync.
+
+- **macOS** — use the `darwin-arm64` ZIP for Apple silicon or `darwin-x64` for Intel. Skip the broken alpha.4 ZIPs. From alpha.5, the Mac apps have ad hoc signatures for bundle integrity. They lack Developer ID signing and Apple notarisation. Gatekeeper may block downloaded copies. See [Apple's guidance](https://support.apple.com/en-gb/102445) or build from source below.
+- **Windows x64** — use the unsigned `Setup.exe`. Hosted tests cover the extracted application. Physical Windows testing remains limited.
+- **Linux x64** — use the unsigned `.deb` on Debian-based distributions.
+
+Compare the SHA-256 of your file with the matching entry in `SHA256SUMS.txt`. On macOS, run `shasum -a 256 <filename>`. A matching checksum confirms the bytes match the release.
+
 ## Development status
 
 This repository has completed the core M0–M3 work and the M4a pre-alpha hardening pass. The current build has a functional Electron shell, read-only library/device scanning, persistent device profiles and selection rules, a two-pane desktop file browser with native application menus, immutable evidence-bound plans, guarded execution with verified copies and recovery backups, interruption journals, cancellation, recovery review, and safe-add-only automatic synchronisation. Cross-platform CI and physical-device validation remain evidence gates rather than support claims.
@@ -103,7 +113,7 @@ If an interrupted sync has multiple backups, choose **Resolve sync issue** and *
 Use Node.js 24, Python and a native C++ build toolchain for node-gyp. The test, start, package and make commands build the local Node-API adapter for the host platform.
 
 ```sh
-npm install
+npm ci
 npm run check
 npm start
 ```
@@ -114,10 +124,11 @@ Useful commands:
 npm test              # unit and integration tests
 npm run typecheck     # strict TypeScript check
 npm run lint          # Oxlint and formatting check
-npm run package      # package a local unsigned development build
+npm run package      # package a local development build
 npm run make         # build platform makers available on this host
 npm run test:e2e:gui # Electron GUI smoke suite with synthetic fixtures
 npm run test:e2e:package # test the local ASAR after packaging
+python3 scripts/verify-release.py # verify and launch the extracted package after make
 npm run checksums -- <package-directory> # SHA-256 checksums for a local package only
 ```
 

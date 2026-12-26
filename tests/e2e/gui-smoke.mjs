@@ -141,8 +141,10 @@ async function run() {
   );
   assert.ok(!(await evaluate("document.querySelector('.appToolbar img')")));
   await click(".appToolbar button", "Help");
+  await waitFor(
+    "document.querySelectorAll('.helpPanel img').length === 3 && [...document.querySelectorAll('.helpPanel img')].every(i => i.complete && i.naturalWidth > 0)",
+  );
   await visible(".helpPanel img");
-  assert.equal(await evaluate("document.querySelectorAll('.helpPanel img').length"), 3);
   await click(".helpPanel button", "Close");
   await waitFor("!document.querySelector('.helpPanel')");
   await visible(".capacityStrip");
