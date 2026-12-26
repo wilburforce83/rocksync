@@ -25,6 +25,6 @@ The last command checks the distributable in `out/make`, extracts it in a tempor
 ## Publishing
 
 1. Review the changes, licences, audit findings, version and changelog. Exclude private files, personal paths, physical-device markers and secrets.
-2. Check CI on the exact commit. With approval, push an annotated tag matching the package version, for example `v0.1.0-alpha.5`.
+2. Check CI on the exact commit. With approval, push an annotated tag matching the package version, for example `v0.1.0-alpha.6`.
 3. The release workflow reruns the native checks on all four targets, and uploads only the verified packages. The publishing job creates a draft with the four packages and a flat SHA-256 manifest. It downloads every asset from the draft and verifies the bytes before publishing. If verification fails, inspect the draft before retrying.
 4. Download the public assets into one directory and run `shasum -a 256 -c SHA256SUMS.txt`. The manifest covers the four distributables. GitHub generates the source archives separately.

@@ -140,13 +140,29 @@ async function run() {
     "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
   );
   assert.ok(!(await evaluate("document.querySelector('.appToolbar img')")));
+  window.setContentSize(1024, 645);
   await click(".appToolbar button", "Help");
   await waitFor(
     "document.querySelectorAll('.helpPanel img').length === 3 && [...document.querySelectorAll('.helpPanel img')].every(i => i.complete && i.naturalWidth > 0)",
   );
-  await visible(".helpPanel img");
+  // Help is a scrolling document. Bring each screenshot into view before
+  // checking its bounds, including on the smaller macOS runner display.
+  for (let index = 0; index < 3; index++) {
+    assert.ok(
+      await evaluate(`(() => {
+        const image = document.querySelectorAll('.helpPanel img')[${index}];
+        image.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const rect = image.getBoundingClientRect();
+        const panel = document.querySelector('.helpBody').getBoundingClientRect();
+        return rect.top >= panel.top - 1 && rect.bottom <= panel.bottom + 1 &&
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === image;
+      })()`),
+      "Help screenshot " + (index + 1) + " must be reachable in the scrolling panel",
+    );
+  }
   await click(".helpPanel button", "Close");
   await waitFor("!document.querySelector('.helpPanel')");
+  window.setSize(1180, 760);
   await visible(".capacityStrip");
   const key = (value, modifiers = {}) =>
     evaluate(

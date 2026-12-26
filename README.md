@@ -12,7 +12,7 @@ RockSync was developed with assistance from OpenAI Codex for implementation, tes
 
 Choose a [GitHub pre-release](https://github.com/wilburforce83/rocksync/releases). Back up your music before the first sync.
 
-- **macOS** — use the `darwin-arm64` ZIP for Apple silicon or `darwin-x64` for Intel. Skip the broken alpha.4 ZIPs. From alpha.5, the Mac apps have ad hoc signatures for bundle integrity. They lack Developer ID signing and Apple notarisation. Gatekeeper may block downloaded copies. See [Apple's guidance](https://support.apple.com/en-gb/102445) or build from source below.
+- **macOS** — use the `darwin-arm64` ZIP for Apple silicon or `darwin-x64` for Intel. Skip the broken alpha.4 ZIPs. From alpha.6, the Mac apps have ad hoc signatures for bundle integrity. They lack Developer ID signing and Apple notarisation. Gatekeeper may block downloaded copies. See [Apple's guidance](https://support.apple.com/en-gb/102445) or build from source below.
 - **Windows x64** — use the unsigned `Setup.exe`. Hosted tests cover the extracted application. Physical Windows testing remains limited.
 - **Linux x64** — use the unsigned `.deb` on Debian-based distributions.
 

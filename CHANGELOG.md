@@ -2,7 +2,9 @@
 
 All notable changes to RockSync are recorded here.
 
-## 0.1.0-alpha.5
+## 0.1.0-alpha.6
+
+- Verified that all three Help screenshots are reachable by scrolling on smaller displays. The alpha.5 build stopped during this check and was never published.
 
 - Repaired macOS bundle signing after packaging. Both Mac ZIPs now receive ad hoc signatures and strict verification after extraction. Developer ID signing and Apple notarisation remain outstanding.
 - Added native launch tests for the final Mac, Windows and Linux packages, packaged missing licence notices and excluded intermediate native build files.
