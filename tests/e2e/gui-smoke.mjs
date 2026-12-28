@@ -727,6 +727,10 @@ async function run() {
     `(()=>{const el=document.querySelector('.playerBar input[aria-label="Volume"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,"0.25");el.dispatchEvent(new Event('input',{bubbles:true}));return true})()`,
   );
   assert.equal(await evaluate("document.querySelector('.playerBar audio').volume"), 0.25);
+  await evaluate(
+    `(()=>{const el=document.querySelector('.playerBar input[aria-label="Seek"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,"5");el.dispatchEvent(new Event('input',{bubbles:true}));return true})()`,
+  );
+  await waitFor("document.querySelector('.playerBar audio').currentTime>=4.9");
   await capture("playlists-dark");
   await click(".settingsButton");
   await evaluate(

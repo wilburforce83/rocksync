@@ -631,6 +631,8 @@ export default function App() {
         setMessage("Choose a library before scanning.");
       }
     } catch (error: unknown) {
+      const fresh = await window.rocksync.getSnapshot().catch(() => undefined);
+      if (fresh && !fresh.scan) setSnapshot((current) => ({ ...current, scan: undefined }));
       setMessage(displayError(error, "The library scan failed."), "failed");
     } finally {
       setBusy(false);
@@ -1147,9 +1149,27 @@ export default function App() {
     }
     return { count, bytes };
   }, [snapshot.scan, libraryStates]);
+  const [playlistRevision, revise] = useState(0);
+  const [assigned, setAssigned] = useState<Set<string>>();
+  useEffect(() => {
+    let live = true;
+    setAssigned(undefined);
+    if (profile && snapshot.scan)
+      void window.rocksync.assignedTracks(profile.id).then(
+        (paths) => {
+          if (live) setAssigned(new Set(paths));
+        },
+        () => {
+          if (live) setMessage("Review changes to check playlist storage.", "warning");
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [profile?.id, snapshot.scan, playlistRevision, setMessage]);
   const selected = useMemo(
-    () => presence?.missingBytes(libraryStates) ?? selection.bytes,
-    [presence, libraryStates, selection],
+    () => presence?.missingBytes(libraryStates, assigned) ?? selection.bytes,
+    [presence, libraryStates, selection, assigned],
   );
   const needsRecovery = snapshot.recoveryJobs.length > 0;
   const pendingAlbums = profile ? (snapshot.pendingAlbums?.[profile.id] ?? 0) : 0;
@@ -1232,6 +1252,8 @@ export default function App() {
             )
             ?.focus();
       } else if (action === "switch") {
+        if (document.querySelector(".playlists"))
+          lastPane.current = document.activeElement?.closest(".libraryPane") ? "library" : "device";
         lastPane.current = lastPane.current === "device" ? "library" : "device";
         const target = pane(lastPane.current);
         const list =
@@ -1460,6 +1482,10 @@ export default function App() {
       </header>
       {music ? (
         <Playlists
+          onEdit={() => {
+            setPlan(undefined);
+            revise((v) => v + 1);
+          }}
           key={snapshot.scan?.generationId}
           snapshot={snapshot}
           device={displayedScan}

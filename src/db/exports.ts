@@ -19,6 +19,14 @@ export class DevicePlaylists {
   authorise(profile: string, directory: string) {
     this.db.prepare("INSERT OR REPLACE INTO catalogue VALUES(?,?)").run(profile, directory);
   }
+  assignedPaths(profile: string, root: string) {
+    return this.db
+      .prepare(`SELECT DISTINCT e.relative_path FROM playlist_assignment a
+      JOIN playlist p ON p.id=a.playlist JOIN playlist_entry e ON e.playlist_id=p.id
+      WHERE a.profile=? AND p.library_id=? AND e.relative_path IS NOT NULL`)
+      .all(profile, libraryKey(root))
+      .map((row) => String(row.relative_path));
+  }
   status(profile: string, root: string): PlaylistDevice {
     const directory = this.directory(profile);
     const library = libraryKey(root);

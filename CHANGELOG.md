@@ -2,6 +2,12 @@
 
 All notable changes to RockSync are recorded here.
 
+## Unreleased
+
+- Added background metadata indexing, local search and an ordered playlist editor with offline playback.
+- Added desktop M3U interchange, separate device catalogue approval and reviewed Rockbox M3U8 publication. Automatic copying remains limited to the original manual selections.
+- Extended the synthetic test suite, disk-image checks and physical acceptance procedure. See [testing](docs/testing.md) for measured search performance and outstanding platform checks.
+
 ## 0.1.0-alpha.6
 
 - Verified that all three Help screenshots are reachable by scrolling on smaller displays. The alpha.5 build stopped during this check and was never published.

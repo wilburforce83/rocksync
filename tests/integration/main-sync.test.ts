@@ -19,6 +19,8 @@ const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const app = new EventEmitter();
 const list = vi.fn<() => Promise<MountedVolume[]>>();
 const loaded = vi.fn();
+const confirmCatalogue = vi.fn();
+const chooseFile = vi.fn();
 const reveal = vi.fn();
 const sent = vi.fn();
 const quit = vi.fn(() => app.emit("before-quit", { preventDefault: vi.fn() }));
@@ -37,6 +39,7 @@ vi.mock("electron", () => ({
     quit,
   }),
   nativeTheme: {},
+  dialog: { showMessageBox: confirmCatalogue, showOpenDialog: chooseFile },
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
   shell: { showItemInFolder: reveal },
   Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: vi.fn() },
@@ -653,7 +656,8 @@ it("binds playlist publication to reviewed dependencies and detects external cha
   const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
   db.upsertLibrary({ id: "primary-library", rootPath: library });
   db.upsertDeviceProfile(profile);
-  db.exports.authorise(profile.id, "Lists");
+  const other = { ...profile, id: "other", markerId: "separate", volumeId: "uuid:second" };
+  db.upsertDeviceProfile(other);
   const name = "First night.flac";
   await fs.writeFile(path.join(library, name), tagged("Amber"));
   for (const title of ["Late", "Morning"]) {
@@ -666,15 +670,40 @@ it("binds playlist publication to reviewed dependencies and detects external cha
       new Map([[name, true]]),
     );
     db.exports.assign(profile.id, id, true);
+    if (title === "Late") db.exports.assign(other.id, id, true);
   }
   db.close();
   await import("../../src/main/main");
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
   await invoke("app:get-snapshot", true);
   const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
+  expect((await build()).blocked).toBe(true);
+  expect(await invoke("playlist:tracks", profile.id)).toEqual([name]);
+  expect(
+    (await invoke<import("../../src/shared/music").PlaylistDevice>("playlist:device", other.id))
+      .ids,
+  ).toHaveLength(1);
+  confirmCatalogue.mockResolvedValueOnce({ response: 0 });
+  await invoke("playlist:configure", profile.id, volume.id, false);
+  await expect(fs.stat(path.join(device, "Playlists"))).rejects.toMatchObject({ code: "ENOENT" });
+  chooseFile.mockResolvedValueOnce({ canceled: false, filePaths: [library] });
+  await expect(invoke("playlist:configure", profile.id, volume.id, true)).rejects.toThrow();
+  chooseFile.mockResolvedValueOnce({ canceled: false, filePaths: [directory] });
+  confirmCatalogue.mockResolvedValueOnce({ response: 1 });
+  await invoke("playlist:configure", profile.id, volume.id, true);
   const filename = path.join(directory, "Late.m3u8");
   await fs.writeFile(filename, "foreign");
   expect((await build()).blockReasons.join()).toMatch(/unmanaged/);
+  await fs.unlink(filename);
+  const stale = await build();
+  await invoke(
+    "plan:review",
+    stale.id,
+    stale.operations.map((op) => op.id),
+  );
+  await fs.writeFile(filename, "late arrival");
+  await expect(invoke("plan:execute", stale.id)).rejects.toThrow(/playlist changed/);
+  await expect(fs.stat(path.join(music, name))).rejects.toMatchObject({ code: "ENOENT" });
   await fs.unlink(filename);
   const plan = await build();
   expect(plan.blockReasons).toEqual([]);
@@ -698,7 +727,29 @@ it("binds playlist publication to reviewed dependencies and detects external cha
   expect((await build()).operations).toEqual([]);
   expect(await invoke("selection:get-rules", profile.id)).toEqual([]);
   expect((await invoke<SyncPlan>("plan:build", profile.id, volume.id, [name])).blocked).toBe(true);
-  await fs.writeFile(filename, "edited");
+  const generation = (await invoke<AppSnapshot>("app:get-snapshot")).scan!.generationId;
+  const [late] = await invoke<import("../../src/shared/music").Playlist[]>("playlist:list");
+  await invoke("playlist:edit", generation, {
+    kind: "save",
+    playlist: { ...late, entries: late.entries.slice(1) },
+  });
+  const replacement = await build();
+  expect(replacement.operations.map((op) => op.action)).toEqual(["replace"]);
+  if (!replacement.operations[0].unavailable) {
+    await invoke("plan:review", replacement.id, [replacement.operations[0].id]);
+    expect(await invoke("plan:execute", replacement.id)).toMatchObject({ state: "completed" });
+    expect(await fs.readFile(filename, "utf8")).toBe("../Audio/" + name + "\n");
+    await invoke("playlist:device", profile.id, { id: late.id, enabled: false });
+    await invoke("playlist:device", profile.id, { file: "Late.m3u8", enabled: true });
+    const retire = await build();
+    expect(retire.operations.map((op) => op.action)).toEqual(["retire"]);
+    await invoke("plan:review", retire.id, [retire.operations[0].id]);
+    expect(await invoke("plan:execute", retire.id)).toMatchObject({ state: "completed" });
+    await expect(fs.stat(filename)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await fs.readFile(path.join(music, name))).toEqual(tagged("Amber"));
+  }
+  const managed = path.join(directory, "Morning.m3u8");
+  await fs.writeFile(managed, "edited");
   expect((await build()).blocked).toBe(true);
-  expect(await fs.readFile(filename, "utf8")).toBe("edited");
+  expect(await fs.readFile(managed, "utf8")).toBe("edited");
 });

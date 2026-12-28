@@ -4,6 +4,8 @@ Audit date: 24 December 2026. This is a source and fixture audit against the pro
 
 No physical player and no real music library were accessed or written. All write tests use generated temporary roots.
 
+The [28 December playlist extension](playlist-plan.md) updates the EXT-01 assessment. The remaining entries below describe the earlier audit.
+
 ## Requirement-by-requirement assessment
 
 | ID      | Status                               | Current evidence                                                                                                                                                                                                                                          | Remaining limitation or risk                                                                                                                                                                                                   |
@@ -40,7 +42,7 @@ No physical player and no real music library were accessed or written. All write
 | UI-01 | Implemented for the tested desktop layouts | Native menus, keyboard navigation, virtualised file trees, shared splitter, capacity and status lines, review and recovery dialogues. See [test evidence](testing.md). | Physical assistive technology and high-contrast system settings remain unverified. |
 | CI-01   | Partially verified                   | GitHub Actions matrix covers macOS, Windows and Linux with runtime audit, typecheck, tests, GUI smoke and packaging. Final run `51603153147` passed the Ubuntu core checks but Electron GUI startup stalled before `ready`; the GUI result is unverified. | Resolve the hosted Electron startup/display limitation and rerun the matrix before treating GUI or all-OS packaging as verified.                                                                                               |
 | REL-01  | Partially implemented                | GPL metadata, source-only publication policy, original branding assets, packaging icons, local checksum tooling/documentation and unsigned-build limitations are prepared.                                                                                | No signed or public executable release, release tag or supported-device claim.                                                                                                                                                 |
-| EXT-01  | Missing                              | No playlist generation.                                                                                                                                                                                                                                   | Deferred P2.                                                                                                                                                                                                                   |
+| EXT-01 | Implemented in synthetic fixtures | Reviewed UTF-8 catalogue publication, dependency verification and journal recovery. See [the sync contract](sync-contract.md). | Physical firmware and cross-volume layouts remain unverified. |
 | EXT-02  | Missing                              | No playback-log import.                                                                                                                                                                                                                                   | Deferred P2.                                                                                                                                                                                                                   |
 
 ## Critical and high-priority findings addressed in this audit
@@ -60,6 +62,6 @@ No physical player and no real music library were accessed or written. All write
 3. FAT32/exFAT timestamp, allocation, case-folding, reserved-name and path-limit behaviour remains a native validation gate.
 4. Native volume identity adapters and mounted-volume discovery are source-reviewed and unit-tested, but not hardware-verified on all three OS families.
 5. Renderer performance at 50k rows has not been claimed. The measured 50k scan benchmark is recorded in `docs/testing.md`.
-6. Full development dependency audit still reports an Electron Forge development-chain `tar` advisory; runtime audit is clean. It is documented as a release dependency-review item rather than overridden blindly.
+6. The original audit reported an Electron Forge development-chain `tar` advisory. The [28 December dependency checks](testing.md#dependency-checks-on-28-december-2026) found no vulnerabilities in either the full or runtime audit.
 
 These are pre-alpha evidence gates. They do not justify writing to a real player or real library without the owner-gated procedure and explicit authorisation.

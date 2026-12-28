@@ -58,12 +58,12 @@ export class FolderPresence {
     );
   }
 
-  missingBytes(states: ReadonlyMap<string, string>) {
+  missingBytes(states: ReadonlyMap<string, string>, assigned?: ReadonlySet<string>) {
     let bytes = 0n;
     for (const [path, entry] of this.wanted)
       if (
         entry &&
-        states.get(entry.relativePath) === "checked" &&
+        (states.get(entry.relativePath) === "checked" || assigned?.has(entry.relativePath)) &&
         !this.matches(path, this.present.get(path))
       )
         bytes += entry.bytes;

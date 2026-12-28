@@ -1,5 +1,5 @@
 import { publishPlaylist, type CatalogueGrant } from "./playlist";
-import { checkDependencies } from "../music/rockbox";
+import { checkDependencies, sameStorage } from "../music/rockbox";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { readDeviceMarker } from "../devices/registration";
@@ -99,7 +99,17 @@ async function executeOperation(
 ): Promise<{ bytes: bigint; sha256?: string }> {
   checkCancelled(context.signal);
   await assertDeviceIdentity(context);
-  const assertCurrentDevice = () => assertDeviceIdentity(context);
+  const assertCurrentDevice = async () => {
+    await assertDeviceIdentity(context);
+    if (operation.playlistDependency && operation.direction === "outbound") {
+      if (!context.catalogue) throw new Error("The authorised catalogue is unavailable.");
+      await sameStorage(
+        context.catalogue.mount,
+        context.profile.authorisedMusicPath + "/" + operation.relativePath,
+        true,
+      );
+    }
+  };
   const beforeCommit = async () => {
     await context.faultInjector?.beforeCommit?.(operation);
     checkCancelled(context.signal);
@@ -150,6 +160,7 @@ async function executeOperation(
     );
   }
   if (operation.direction === "outbound") {
+    if (operation.playlistDependency) await assertCurrentDevice();
     const sourceRoot = context.plan.libraryRoot;
     const destinationRoot = context.plan.deviceMusicRoot;
     const sourcePath = resolveAuthorisedPath(sourceRoot, operation.relativePath);

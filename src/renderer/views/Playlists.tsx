@@ -57,7 +57,9 @@ export default function Playlists({
   snapshot,
   device,
   locate,
+  onEdit,
 }: {
+  onEdit: () => void;
   snapshot: AppSnapshot;
   device?: ScanResult;
   locate: (name: string) => void;
@@ -66,14 +68,14 @@ export default function Playlists({
   const generation = snapshot.scan?.generationId ?? "";
   const { tracks, progress, error } = useTracks(generation);
   const [lists, update] = useState<Playlist[]>([]);
-  const [current, change] = useState("");
+  const [current, change] = useState(() => localStorage.getItem("rocksync.lastPlaylist") ?? "");
   const [query, search] = useState("");
   const [matches, found] = useState<number[]>();
   const [browse, mode] = useState("Tracks");
   const [scope, filter] = useState("");
   const [field, sort] = useState<SortField>();
   const [descending, reverse] = useState(false);
-  const [left, pick] = useState(new Set<number>());
+  const [selection, setSelection] = useState(new Set<string>());
   const [right, select] = useState(new Set<number>());
   const [devices, configure] = useState(false);
   const [prompt, ask] = useState<Prompt>();
@@ -138,12 +140,27 @@ export default function Playlists({
       );
     return field ? rows.slice().sort((a, b) => compare(field, a, b) * (descending ? -1 : 1)) : rows;
   }, [matches, tracks, scope, browse, field, descending]);
-  useEffect(() => pick(new Set()), [query, scope, browse, field, descending, matches]);
+  const left = useMemo(() => {
+    const set = new Set<number>();
+    if (selection.size)
+      results.forEach((track, i) => {
+        if (selection.has(track.relativePath)) set.add(i);
+      });
+    return set;
+  }, [selection, results]);
+  function pick(ids: Set<number>) {
+    setSelection(new Set([...ids].flatMap((i) => (results[i] ? [results[i].relativePath] : []))));
+  }
+  useEffect(() => {
+    setSelection(new Set());
+    menu(undefined);
+  }, [query, scope, browse]);
   const selected = (set = left) =>
     indices(set).flatMap((i) => (results[i] ? [{ path: results[i].relativePath }] : []));
   const first = results[left.values().next().value ?? -1];
   function focus(id: string) {
     change(id);
+    localStorage.setItem("rocksync.lastPlaylist", id);
     select(new Set());
     undo([]);
     redo([]);
@@ -151,6 +168,7 @@ export default function Playlists({
   async function save(command: PlaylistEdit, history?: "edit" | "undo" | "redo") {
     try {
       const id = await api.editPlaylist(generation, command);
+      onEdit();
       update(await api.playlists());
       notify("");
       ask(undefined);
@@ -522,7 +540,14 @@ export default function Playlists({
       </section>
       <Player ref={player} generation={generation} tracks={playable} preview={first} />
       {devices && (
-        <PlaylistDevices snapshot={snapshot} playlist={playlist} close={() => configure(false)} />
+        <PlaylistDevices
+          snapshot={snapshot}
+          playlist={playlist}
+          close={() => {
+            configure(false);
+            onEdit();
+          }}
+        />
       )}
       {message && (
         <div className="trackTools blocked" role="alert">
@@ -554,7 +579,9 @@ export default function Playlists({
                 </button>
                 <button onClick={() => ask("New from selection")}>Add to new playlist…</button>
                 <button onClick={() => details(first)}>Track details…</button>
-                <button onClick={() => locate(first.relativePath)}>Locate in library tree</button>
+                <button disabled={!first} onClick={() => locate(first.relativePath)}>
+                  Locate in library tree
+                </button>
               </>
             )}
           </div>
@@ -591,6 +618,7 @@ export default function Playlists({
             <header className="reviewHeader">
               <h2 id="playlistPrompt">{prompt} playlist</h2>
             </header>
+            {message && <p className="reviewFooter blocked">{message}</p>}
             <form
               onSubmit={(e) => {
                 e.preventDefault();

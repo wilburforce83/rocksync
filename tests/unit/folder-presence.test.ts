@@ -29,6 +29,12 @@ it("tracks actual files at every level independent of selection and updates only
   expect(folders.status("Other")).toBeUndefined();
   expect(folders.status("Artist/Café/a.mp3")).toBe("On device");
   expect(folders.status("Artist/B/b.mp3")).toBe("Check file");
+  expect(
+    folders.missingBytes(
+      new Map([["Other/b.mp3", "checked"]]),
+      new Set(["Other/b.mp3", "Artist/B/b.mp3", "Artist/Café/a.mp3"]),
+    ),
+  ).toBe(20n);
   let fileUpdates = 0;
   folders.subscribe("Artist/B/b.mp3", () => fileUpdates++);
   expect(

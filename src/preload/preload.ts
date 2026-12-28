@@ -6,6 +6,7 @@ const api: RockSyncApi = {
   musicPage: (generation, offset) => ipcRenderer.invoke("music:page", generation, offset),
   searchMusic: (generation, query) => ipcRenderer.invoke("music:search", generation, query),
   stopIndex: (generation) => ipcRenderer.invoke("music:stop", generation),
+  assignedTracks: (profile) => ipcRenderer.invoke("playlist:tracks", profile),
   playlists: () => ipcRenderer.invoke("playlist:list"),
   editPlaylist: (generation, command) => ipcRenderer.invoke("playlist:edit", generation, command),
   playlistDevice: (id, change) => ipcRenderer.invoke("playlist:device", id, change),

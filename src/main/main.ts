@@ -14,6 +14,7 @@ import {
   desiredTracks,
   planCatalogue,
   checkDependencies,
+  existingHash,
 } from "../music/rockbox";
 import { exists } from "../organise/folders";
 import { MusicCatalogue } from "../music/catalogue";
@@ -132,6 +133,7 @@ const librarySafeChannels = new Set([
   "organise:stop",
   "tags:stop",
   "music:page",
+  "playlist:tracks",
   "music:search",
   "music:stop",
   "app:get-snapshot",
@@ -824,6 +826,12 @@ async function buildPlanForDevice(
   const operations: PlanOperation[] = domainResult.operations.map((operation) => ({
     ...operation,
     approved: false,
+    ...(desired.tracks.has(operation.relativePath)
+      ? {
+          playlistDependency: true,
+          reason: operation.reason + " Required by an assigned playlist.",
+        }
+      : {}),
     sourceSha256: libraryFiles.get(operation.relativePath)?.sha256,
     expectedDestinationSha256: deviceFiles.get(operation.relativePath)?.sha256,
   }));
@@ -906,11 +914,17 @@ async function buildPlanForDevice(
   domainResult.blockReasons.push(...desired.conflicts);
   if (!automatic && !removalScope && (lists.length || status.exports.some((e) => e.remove))) {
     try {
-      if (status.directory)
-        assertRootsDoNotOverlap(
+      if (status.directory) {
+        await assertNoLinkComponents(
+          volume.mountPath,
+          cataloguePath(volume.mountPath, profile.authorisedMusicPath, status.directory),
+          false,
+        );
+        await assertSeparateCatalogue(
           library.rootPath,
           cataloguePath(volume.mountPath, profile.authorisedMusicPath, status.directory),
         );
+      }
       await assertMount();
       operations.push(
         ...(await planCatalogue({
@@ -1056,6 +1070,18 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
     )
       throw new Error("The library scan is stale; scan again and review a fresh plan.");
     await evidence.assertMount();
+    const grant = catalogueGrant(matchingVolumes[0], profile, library.rootPath);
+    for (const op of plan.operations) {
+      if (!op.approved || !op.playlist) continue;
+      if (!grant || op.playlist.directory !== grant.directory)
+        throw new Error("Review the authorised playlist directory again.");
+      const target = await grant.check(op.playlist.identity);
+      if (
+        (await existingHash(target, op.relativePath, session.signal)) !==
+        op.expectedDestinationSha256
+      )
+        throw new Error("The player playlist changed after review.");
+    }
     await assertFreshPlanEvidence(plan, session.signal);
     await evidence.assertMount();
     const capacity = await readCapacity(musicRoot);
@@ -1068,7 +1094,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       const result = await executeSyncPlan({
         plan,
         profile,
-        catalogue: catalogueGrant(matchingVolumes[0], profile, library.rootPath),
+        catalogue: grant,
         incomingDirectory: library.rootPath,
         reserveBytes: capacity.reserveBytes,
         journal,
@@ -2030,6 +2056,12 @@ function invalidatePlaylistPlans() {
   plans.clear();
   planEvidence.clear();
 }
+handle("playlist:tracks", (event, profile: unknown) => {
+  assertTrustedSender(event);
+  if (typeof profile !== "string") throw new Error("Invalid profile.");
+  assertKnownProfile(profile);
+  return database.exports.assignedPaths(profile, playlistLibrary());
+});
 handle("playlist:list", (event) => {
   assertTrustedSender(event);
   return database.playlists.list(playlistLibrary());
@@ -2041,6 +2073,11 @@ handle("playlist:edit", (event, generation: unknown, command: unknown) => {
   return database.playlists.edit(music.scan.root, command, music.files);
 });
 
+async function assertSeparateCatalogue(library: string, root: string) {
+  const canonicalLibrary = await fs.realpath(library);
+  const canonicalParent = await fs.realpath(path.dirname(root));
+  assertRootsDoNotOverlap(canonicalLibrary, path.join(canonicalParent, path.basename(root)));
+}
 function catalogueGrant(volume: MountedVolume, profile: DeviceProfile, library?: string) {
   const directory = database.exports.directory(profile.id);
   if (!directory) return;
@@ -2056,7 +2093,10 @@ function catalogueGrant(volume: MountedVolume, profile: DeviceProfile, library?:
         directory,
         identity,
       );
-      if (library) assertRootsDoNotOverlap(library, result.root);
+      if (library) {
+        assertRootsDoNotOverlap(library, result.root);
+        await assertSeparateCatalogue(library, result.root);
+      }
       return result.root;
     },
   };
@@ -2118,6 +2158,7 @@ handle("playlist:configure", async (event, id: unknown, volumeId: unknown, custo
       throw new Error("Finish recovery before changing the catalogue.");
     assertRootsDoNotOverlap(playlistLibrary(), root);
   }
+  await assertSeparateCatalogue(playlistLibrary(), root);
   await guard();
   ready();
   if (!present) await fs.mkdir(root);

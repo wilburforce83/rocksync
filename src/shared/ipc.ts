@@ -40,6 +40,7 @@ export interface RockSyncApi {
   musicPage(generation: string, offset: number): Promise<import("./music").MusicPage>;
   searchMusic(generation: string, query: string): Promise<number[]>;
   stopIndex(generation: string): Promise<void>;
+  assignedTracks(profile: string): Promise<string[]>;
   playlists(): Promise<import("./music").Playlist[]>;
   editPlaylist(generation: string, command: import("./music").PlaylistEdit): Promise<string>;
   playlistDevice(

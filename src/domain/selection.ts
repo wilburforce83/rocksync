@@ -74,7 +74,7 @@ export function toggleRule(
 }
 
 // Compile once for a whole inventory. Each file only visits its own ancestors.
-export function selectionLookup(rules: SelectionRule[]) {
+export function ruleStateLookup(rules: SelectionRule[]) {
   const folders = new Map<string, SelectionRule["state"]>();
   const files = new Map<string, SelectionRule["state"]>();
   for (const rule of rules)
@@ -90,8 +90,13 @@ export function selectionLookup(rules: SelectionRule[]) {
       end = path.lastIndexOf("/", end - 1)
     )
       state = folders.get(path.slice(0, end));
-    return (state ?? folders.get("")) === "include";
+    return state ?? folders.get("");
   };
+}
+
+export function selectionLookup(rules: SelectionRule[]) {
+  const lookup = ruleStateLookup(rules);
+  return (path: string) => lookup(path) === "include";
 }
 
 export function selectedBytes(entries: ScanEntry[], rules: SelectionRule[]): bigint {

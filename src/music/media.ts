@@ -98,7 +98,12 @@ export class LocalMedia {
       handle = undefined;
       this.streams.add(stream);
       stream.once("close", () => this.streams.delete(stream));
-      return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, init);
+      return new Response(
+        Readable.toWeb(stream, {
+          strategy: { highWaterMark: 256 * 1024, size: (chunk: Uint8Array) => chunk.byteLength },
+        }) as ReadableStream<Uint8Array>,
+        init,
+      );
     } catch {
       return new Response(null, { status: 404 });
     } finally {

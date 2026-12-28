@@ -145,6 +145,7 @@ export interface CopyCheckpoint {
 }
 
 export interface PlanOperation {
+  playlistDependency?: boolean;
   playlist?: {
     id: string;
     library: string;

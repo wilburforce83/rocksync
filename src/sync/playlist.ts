@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import { libraryKey } from "../music/catalogue";
-import { digest, existingHash, rockboxBytes } from "../music/rockbox";
+import { digest, existingHash, rockboxBytes, sameStorage } from "../music/rockbox";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { sha256File } from "../filesystem/scan";
 import type { PlanOperation, SyncPlan } from "../shared/types";
@@ -47,6 +47,7 @@ export async function publishPlaylist(
       if (seen.has(track.path)) continue;
       seen.add(track.path);
       const destination = resolveAuthorisedPath(plan.deviceMusicRoot, track.path);
+      await sameStorage(plan.deviceMusicRoot, track.path);
       await assertNoLinkComponents(plan.deviceMusicRoot, destination, false);
       if (
         (await fs.lstat(destination)).dev !== volume ||

@@ -330,6 +330,7 @@ contextBridge.exposeInMainWorld("rocksync", {
     syntheticTracks().flatMap((t, i) =>
       t.relativePath.toLowerCase().includes(query.toLowerCase()) ? [i] : [],
     ),
+  assignedTracks: async () => [],
   playlists: async () => lists,
   editPlaylist: async (_, command) => {
     const item = command.playlist;

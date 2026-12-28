@@ -8,7 +8,7 @@ import { sha256File } from "../filesystem/scan";
 import { audioReference, libraryKey } from "./catalogue";
 import type { Playlist, PlaylistDevice } from "../shared/music";
 import type { FileEvidence, PlanOperation, SelectionRule } from "../shared/types";
-import { getSelectionRule } from "../domain/selection";
+import { ruleStateLookup } from "../domain/selection";
 
 function lengthCheck(value: string) {
   if (Buffer.byteLength(value) > 240)
@@ -59,6 +59,8 @@ export async function checkCatalogue(
   const musicRoot = resolveAuthorisedPath(mount, music);
   if (!(await exists(mount, directory)) || !(await exists(mount, music)))
     throw new Error("The authorised directory is missing.");
+  await sameStorage(mount, directory);
+  await sameStorage(mount, music);
   const identity = await rootIdentity(root);
   const volume = (await fs.lstat(mount)).dev;
   if (
@@ -72,6 +74,7 @@ export async function checkCatalogue(
 // Validate each existing component, including nested mounts. A missing tail is
 // allowed only for an audio addition that has not run yet.
 export async function sameStorage(root: string, relative: string, allowMissing = false) {
+  portable(relative);
   const dev = (await fs.lstat(root)).dev;
   let current = root;
   for (const component of relative.split("/")) {
@@ -98,6 +101,7 @@ export async function existingHash(root: string, file: string, signal?: AbortSig
 }
 export function desiredTracks(lists: Playlist[], rules: SelectionRule[], removals?: Set<string>) {
   const tracks = new Set<string>();
+  const state = ruleStateLookup(rules);
   const conflicts: string[] = [];
   for (const list of lists)
     for (const { path: file, unmatched } of list.entries) {
@@ -105,9 +109,10 @@ export function desiredTracks(lists: Playlist[], rules: SelectionRule[], removal
         if (!removals) conflicts.push(list.name + " · relink " + unmatched);
         continue;
       }
+      if (tracks.has(file)) continue;
       if (removals?.has(file))
         conflicts.push(list.name + " needs " + file + ". Unassign the playlist before removal.");
-      if (!removals && getSelectionRule(file, rules)?.state === "exclude")
+      if (!removals && state(file) === "exclude")
         conflicts.push(list.name + " · explicitly excluded: " + file);
       tracks.add(file);
     }
