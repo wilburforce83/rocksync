@@ -16,6 +16,7 @@ import type {
 } from "../shared/types";
 
 export interface RecoveryContext {
+  catalogue?: import("./playlist").CatalogueGrant;
   job: RecoveryJob;
   deviceRoot: string;
   recoveryRoot: string;
@@ -179,7 +180,31 @@ async function assertRecoveryDevice(context: RecoveryContext): Promise<void> {
 // failure stops the batch, leaving the untouched entries available for retry.
 class BackupConflict extends Error {}
 
+async function scopedRecovery(
+  context: RecoveryContext,
+  entry: JournalEntry,
+): Promise<RecoveryContext> {
+  if (!entry.operationId.startsWith("catalogue:")) return context;
+  const grant = context.catalogue;
+  if (!grant || entry.relativePath.includes("/") || !entry.relativePath.endsWith(".m3u8"))
+    throw new Error("Reconnect the approved playlist catalogue.");
+  await context.assertCurrentDevice?.();
+  const deviceRoot = await grant.check();
+  const recoveryRoot = path.join(deviceRoot, ".rocksync-recovery", context.job.jobId);
+  const scoped = {
+    ...context,
+    deviceRoot,
+    recoveryRoot,
+    assertCurrentDevice: async () => {
+      await context.assertCurrentDevice?.();
+      await grant.check();
+    },
+  };
+  await assertRecoveryDevice(scoped);
+  return scoped;
+}
 async function restoreRecoveryEntry(context: RecoveryContext, entry: JournalEntry) {
+  context = await scopedRecovery(context, entry);
   await assertRecoveryDevice(context);
   if (!entry.backupPath || entry.state === "cleaned" || entry.state === "restored")
     throw new Error("This record has no pending backup to restore.");
@@ -299,6 +324,7 @@ async function cleanupRecoveryEntry(
   entry: JournalEntry,
   individual: boolean,
 ): Promise<void> {
+  context = await scopedRecovery(context, entry);
   const incoming = entry.operationId.startsWith("import:");
   const root = incoming ? context.libraryRoot : context.deviceRoot;
   if (!root && (entry.tempPath || pendingPublication(entry)))

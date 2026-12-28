@@ -34,3 +34,14 @@ export interface Playlist {
 export type PlaylistEdit =
   | { kind: "delete"; id: string; modified: number }
   | { kind: "save"; playlist: Playlist; duplicateOf?: string };
+export interface PublishedPlaylist {
+  id: string;
+  file: string;
+  hash: string;
+  remove: boolean;
+}
+export interface PlaylistDevice {
+  directory?: string;
+  ids: string[];
+  exports: PublishedPlaylist[];
+}

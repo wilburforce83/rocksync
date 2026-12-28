@@ -1,3 +1,4 @@
+import { checkPublication } from "../playlist-volume";
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -137,6 +138,7 @@ it.runIf(process.platform === "darwin" && process.env.ROCKSYNC_MAC_IMAGES === "1
         Buffer.alloc(200, 37),
       );
       await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+      await checkPublication(player, library, check);
     } finally {
       // Never traverse a still-mounted filesystem for fixture cleanup.
       await run("/usr/bin/hdiutil", ["detach", player]);

@@ -10,6 +10,9 @@ const actions = {
   update: ["Replace on device", "Select all replacements"],
   import: ["Import to library", "Select all imports"],
   remove: ["Remove from device", "Select all removals"],
+  publish: ["Publish playlists", "Select all playlists"],
+  replace: ["Replace playlists", "Select playlist replacements"],
+  retire: ["Remove device playlists", "Select playlist removals"],
   adopt: ["Adopt matching device files", "Select all matches"],
 } satisfies Record<PlanOperation["action"], [string, string]>;
 
@@ -85,7 +88,19 @@ function ReviewLevel({ operations, prefix, ...selection }: Branch) {
             onChange={(event) => selection.onSelect([op], event.target.checked)}
             disabled={selection.disabled || !!op.unavailable}
           />
-          <span className="operationPath" title={op.relativePath}>
+          <span
+            className="operationPath"
+            title={
+              op.playlist
+                ? [
+                    op.reason,
+                    ...op.playlist.tracks.map(
+                      (t) => t.path + (t.requires ? " · transfer required" : " · verified"),
+                    ),
+                  ].join("\n")
+                : op.relativePath
+            }
+          >
             {op.relativePath.slice(prefix.length)}
             {(op.unavailable || !selection.sharedReason) && (
               <small className={op.unavailable ? "blocked" : undefined}>

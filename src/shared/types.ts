@@ -145,6 +145,13 @@ export interface CopyCheckpoint {
 }
 
 export interface PlanOperation {
+  playlist?: {
+    id: string;
+    library: string;
+    directory: string;
+    identity: string;
+    tracks: { path: string; sha256: string; requires?: string }[];
+  };
   /** Explicit device-browser request to reclaim space and exclude this copy from sync. */
   removeAndExclude?: boolean;
   method?: TransferMethod;
@@ -154,7 +161,16 @@ export interface PlanOperation {
   id: string;
   relativePath: string;
   direction: PlanDirection;
-  action: "add" | "restore" | "update" | "remove" | "import" | "adopt";
+  action:
+    | "publish"
+    | "replace"
+    | "retire"
+    | "add"
+    | "restore"
+    | "update"
+    | "remove"
+    | "import"
+    | "adopt";
   reason: string;
   bytes: bigint;
   requiresApproval: boolean;

@@ -1,3 +1,4 @@
+import PlaylistDevices from "../components/PlaylistDevices";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MusicPage, Track, Playlist, PlaylistEntry, PlaylistEdit } from "../../shared/music";
 import type { AppSnapshot, ScanResult } from "../../shared/types";
@@ -72,6 +73,7 @@ export default function Playlists({
   const [descending, reverse] = useState(false);
   const [left, pick] = useState(new Set<number>());
   const [right, select] = useState(new Set<number>());
+  const [devices, configure] = useState(false);
   const [prompt, ask] = useState<Prompt>();
   const [message, notify] = useState("");
   const [context, menu] = useState<{ x: number; y: number; editor: boolean }>();
@@ -341,6 +343,9 @@ export default function Playlists({
                 </option>
               ))}
             </select>
+            <button disabled={!snapshot.library} onClick={() => configure(true)}>
+              Devices…
+            </button>
             <button disabled={!generation} onClick={() => ask("New")}>
               New…
             </button>
@@ -436,6 +441,9 @@ export default function Playlists({
           </div>
         </section>
       </section>
+      {devices && (
+        <PlaylistDevices snapshot={snapshot} playlist={playlist} close={() => configure(false)} />
+      )}
       {message && (
         <div className="trackTools blocked" role="alert">
           {message}

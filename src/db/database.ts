@@ -1,3 +1,4 @@
+import { DevicePlaylists } from "./exports";
 import { PlaylistStore } from "./playlists";
 import { MusicCache } from "../music/catalogue";
 import { DatabaseSync } from "node:sqlite";
@@ -19,6 +20,7 @@ import type { FolderMove } from "../shared/organise";
 import type { JournalEntry } from "../sync/journal";
 
 export class AppDatabase {
+  readonly exports: DevicePlaylists;
   readonly playlists: PlaylistStore;
   readonly music: MusicCache;
   private readonly db: DatabaseSync;
@@ -29,6 +31,7 @@ export class AppDatabase {
     this.migrate();
     this.music = new MusicCache(this.db);
     this.playlists = new PlaylistStore(this.db);
+    this.exports = new DevicePlaylists(this.db);
   }
 
   private migrate(): void {
@@ -518,7 +521,8 @@ export class AppDatabase {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.updateJournal(jobId, operation.id, { state: "committed", tempPath: undefined });
-      if (operation.direction === "outbound" || operation.action === "adopt") {
+      if (operation.playlist) this.exports.commit(profileId, operation, result.sha256);
+      else if (operation.direction === "outbound" || operation.action === "adopt") {
         if (!result.sha256) throw new Error("Missing verified content hash.");
         this.upsertManagedEntry({
           profileId,

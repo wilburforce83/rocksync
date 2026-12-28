@@ -619,3 +619,85 @@ it("limits tag checks and reveal requests to the current library generation with
   await invoke("library:scan");
   await expect(invoke("tags:reveal", generation, "track.flac")).rejects.toThrow();
 });
+
+it("binds playlist publication to reviewed dependencies and detects external changes", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-playlists-"));
+  const library = path.join(root, "library");
+  const device = path.join(root, "device");
+  const music = path.join(device, "Audio");
+  const directory = path.join(device, "Lists");
+  await fs.mkdir(library);
+  await fs.mkdir(music, { recursive: true });
+  await fs.mkdir(directory);
+  const volume: MountedVolume = {
+    id: "player",
+    label: "Player",
+    mountPath: device,
+    volumeIdentity: "uuid:fixture",
+    identityConfidence: "high",
+    isRemovable: true,
+    isSystem: false,
+    isReadOnly: false,
+    rockboxIndicator: "not-found",
+  };
+  list.mockResolvedValue([volume]);
+  const profile = await registerDevice({
+    volumeRoot: device,
+    musicRelativePath: "Audio",
+    label: "Player",
+    volumeId: volume.volumeIdentity,
+  });
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.upsertDeviceProfile(profile);
+  db.exports.authorise(profile.id, "Lists");
+  const name = "First night.flac";
+  await fs.writeFile(path.join(library, name), tagged("Amber"));
+  for (const title of ["Late", "Morning"]) {
+    const id = db.playlists.edit(
+      library,
+      {
+        kind: "save",
+        playlist: { name: title, id: "", modified: 0, entries: [{ path: name }, { path: name }] },
+      },
+      new Map([[name, true]]),
+    );
+    db.exports.assign(profile.id, id, true);
+  }
+  db.close();
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  await invoke("app:get-snapshot", true);
+  const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
+  const filename = path.join(directory, "Late.m3u8");
+  await fs.writeFile(filename, "foreign");
+  expect((await build()).blockReasons.join()).toMatch(/unmanaged/);
+  await fs.unlink(filename);
+  const plan = await build();
+  expect(plan.blockReasons).toEqual([]);
+  expect(plan.operations.map((op) => op.action)).toEqual(["add", "publish", "publish"]);
+  expect(plan.capacity?.additionsBytes).toBeGreaterThanOrEqual(
+    plan.operations.reduce((sum, op) => sum + op.bytes, 0n),
+  );
+  await expect(invoke("plan:review", plan.id, [plan.operations[1].id])).rejects.toThrow(
+    /required transfer/,
+  );
+  await invoke(
+    "plan:review",
+    plan.id,
+    plan.operations.map((op) => op.id),
+  );
+  expect(await invoke("plan:execute", plan.id)).toMatchObject({
+    state: "completed",
+    completedOperations: 3,
+  });
+  expect(await fs.readFile(filename, "utf8")).toBe(("../Audio/" + name + "\n").repeat(2));
+  expect((await build()).operations).toEqual([]);
+  expect(await invoke("selection:get-rules", profile.id)).toEqual([]);
+  expect((await invoke<SyncPlan>("plan:build", profile.id, volume.id, [name])).blocked).toBe(true);
+  await fs.writeFile(filename, "edited");
+  expect((await build()).blocked).toBe(true);
+  expect(await fs.readFile(filename, "utf8")).toBe("edited");
+});

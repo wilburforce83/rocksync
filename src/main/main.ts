@@ -1,3 +1,11 @@
+import {
+  cataloguePath,
+  checkCatalogue,
+  desiredTracks,
+  planCatalogue,
+  checkDependencies,
+} from "../music/rockbox";
+import { exists } from "../organise/folders";
 import { MusicCatalogue } from "../music/catalogue";
 import {
   app,
@@ -288,6 +296,9 @@ function assertLibraryDoesNotOverlapRegisteredDevices(libraryRoot: string): void
     )) {
       const deviceRoot = path.resolve(volume.mountPath, ...profile.authorisedMusicPath.split("/"));
       assertRootsDoNotOverlap(libraryRoot, deviceRoot);
+      const catalogue = database.exports.directory(profile.id);
+      if (catalogue)
+        assertRootsDoNotOverlap(libraryRoot, resolveAuthorisedPath(volume.mountPath, catalogue));
     }
   }
 }
@@ -394,6 +405,7 @@ async function createRecoveryContext(jobId: string) {
   const context = {
     job,
     deviceRoot: musicRoot,
+    catalogue: catalogueGrant(volume, profile, libraryRoot),
     libraryRoot,
     recoveryRoot: path.join(musicRoot, ".rocksync-recovery", jobId),
     reserveBytes: (await readCapacity(musicRoot)).reserveBytes,
@@ -723,13 +735,22 @@ async function buildPlanForDevice(
   );
   const managedEntries = database.getManagedEntries(profileId);
   const managed = new Set(managedEntries.map((entry) => entry.relativePath));
+  const rules = database.getSelectionRules(profileId);
+  const status = database.exports.status(profileId, library.rootPath);
+  const lists =
+    !automatic && status.ids.length
+      ? database.playlists.list(library.rootPath).filter((p) => status.ids.includes(p.id))
+      : [];
+  const desired = desiredTracks(lists, rules, removalScope);
   const libraryHashPaths = automatic ? new Set<string>() : (removalScope ?? new Set<string>());
   if (!automatic && !removalScope) {
     for (const entry of startedScan.entries) {
       if (
         entry.kind === "file" &&
         !isDeferred(entry.relativePath, deferredFolders) &&
-        (deviceFiles.has(entry.relativePath) || managed.has(entry.relativePath))
+        (desired.tracks.has(entry.relativePath) ||
+          deviceFiles.has(entry.relativePath) ||
+          managed.has(entry.relativePath))
       )
         libraryHashPaths.add(entry.relativePath);
     }
@@ -762,8 +783,8 @@ async function buildPlanForDevice(
       },
     ]),
   );
-  const rules = database.getSelectionRules(profileId);
   const domainResult = buildDomainPlan({
+    playlistTracks: desired.tracks,
     deferredFolders,
     library: libraryFiles,
     device: deviceFiles,
@@ -857,6 +878,36 @@ async function buildPlanForDevice(
     op.sourceModifiedAtMs = source?.modifiedAtMs;
     op.sourceChangedAtMs = source?.changedAtMs;
   }
+  domainResult.blockReasons.push(...desired.conflicts);
+  if (!automatic && !removalScope && (lists.length || status.exports.some((e) => e.remove))) {
+    try {
+      if (status.directory)
+        assertRootsDoNotOverlap(
+          library.rootPath,
+          cataloguePath(volume.mountPath, profile.authorisedMusicPath, status.directory),
+        );
+      await assertMount();
+      operations.push(
+        ...(await planCatalogue({
+          root: library.rootPath,
+          mount: volume.mountPath,
+          music: profile.authorisedMusicPath,
+          status,
+          lists,
+          library: libraryFiles,
+          device: deviceFiles,
+          operations,
+          exclusive: deviceCaps.exclusive,
+          signal,
+        })),
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      domainResult.blockReasons.push(
+        error instanceof Error ? error.message : "Check the playlist directory.",
+      );
+    }
+  }
   const capacity = await readCapacity(musicRoot);
   const existingManagedBytes = managedEntries.reduce(
     (total, entry) => total + (deviceFiles.get(entry.relativePath)?.bytes ?? 0n),
@@ -889,7 +940,7 @@ async function buildPlanForDevice(
     libraryScanGeneration: startedScan.generationId,
     deviceScanGeneration: deviceScan.generationId,
     operations,
-    blocked: domainResult.blocked || !capacityResult.fits,
+    blocked: domainResult.blockReasons.length > 0 || !capacityResult.fits,
     blockReasons: [
       ...domainResult.blockReasons,
       ...(capacityResult.reason ? [capacityResult.reason] : []),
@@ -992,6 +1043,7 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       const result = await executeSyncPlan({
         plan,
         profile,
+        catalogue: catalogueGrant(matchingVolumes[0], profile, library.rootPath),
         incomingDirectory: library.rootPath,
         reserveBytes: capacity.reserveBytes,
         journal,
@@ -1550,6 +1602,7 @@ handle("plan:review", async (event, planId: unknown, operationIds: unknown) => {
   if ([...approved].some((id) => !knownIds.has(id)))
     throw new Error("The review contains an operation that is not in the plan.");
   const selected = plan.operations.filter((op) => approved.has(op.id));
+  checkDependencies(selected);
   if (selected.some((op) => op.unavailable))
     throw new Error("A selected file cannot be transferred safely.");
   const capacity = await readCapacity(plan.deviceMusicRoot);
@@ -1950,4 +2003,116 @@ handle("playlist:edit", (event, generation: unknown, command: unknown) => {
   invalidatePlaylistPlans();
   const music = liveMusic(generation);
   return database.playlists.edit(music.scan.root, command, music.files);
+});
+
+function catalogueGrant(volume: MountedVolume, profile: DeviceProfile, library?: string) {
+  const directory = database.exports.directory(profile.id);
+  if (!directory) return;
+  return {
+    mount: volume.mountPath,
+    directory,
+    check: async (identity?: string) => {
+      if (database.exports.directory(profile.id) !== directory)
+        throw new Error("The catalogue authorisation changed.");
+      const result = await checkCatalogue(
+        volume.mountPath,
+        profile.authorisedMusicPath,
+        directory,
+        identity,
+      );
+      if (library) assertRootsDoNotOverlap(library, result.root);
+      return result.root;
+    },
+  };
+}
+async function connectedPlayer(profileId: string, volumeId: string) {
+  const { profile, volume, musicRoot } = getMountedProfile(profileId, volumeId);
+  if (!profile.authorisedMusicPath || volume.isSystem)
+    throw new Error("Use a registered music subdirectory on a separate player volume.");
+  const assertMount = await mounts.bind(volume, musicRoot);
+  const guard = async () => {
+    await assertMount();
+    await assertNoLinkComponents(volume.mountPath, musicRoot, false);
+    if (
+      (await countMatchingMarkers(profile)) !== 1 ||
+      (await readDeviceMarker(musicRoot))?.markerId !== profile.markerId
+    )
+      throw new Error("Check the player identity and marker.");
+  };
+  await guard();
+  return { profile, volume, guard, musicRoot };
+}
+handle("playlist:configure", async (event, id: unknown, volumeId: unknown, custom: unknown) => {
+  assertTrustedSender(event);
+  if (typeof id !== "string" || typeof volumeId !== "string" || typeof custom !== "boolean")
+    throw new Error("Invalid device.");
+  const { profile, volume, guard } = await connectedPlayer(id, volumeId);
+  const mount = volume.mountPath;
+  let directory = "Playlists";
+  if (custom) {
+    const picked = await dialog.showOpenDialog({
+      title: "Choose a separate playlist catalogue",
+      defaultPath: mount,
+      properties: ["openDirectory"],
+    });
+    if (picked.canceled) return;
+    directory = path.relative(mount, picked.filePaths[0]).split(path.sep).join("/");
+  }
+  const root = cataloguePath(mount, profile.authorisedMusicPath, directory);
+  await guard();
+  const present = await exists(mount, directory);
+  if (!present && custom) throw new Error("Choose an existing directory.");
+  const answer = await dialog.showMessageBox({
+    type: "question",
+    buttons: ["Cancel", present ? "Authorise" : "Create and authorise"],
+    defaultId: 0,
+    cancelId: 0,
+    message:
+      (present ? "Authorise " : "Create and authorise ") +
+      root +
+      " for playlists on " +
+      profile.label +
+      "?",
+    detail: "Writing or removing playlists will still require review.",
+  });
+  if (answer.response !== 1) return;
+  function ready() {
+    invalidatePlaylistPlans();
+    if (database.hasRecoveryJobs(profile.id))
+      throw new Error("Finish recovery before changing the catalogue.");
+    assertRootsDoNotOverlap(playlistLibrary(), root);
+  }
+  await guard();
+  ready();
+  if (!present) await fs.mkdir(root);
+  await checkCatalogue(mount, profile.authorisedMusicPath, directory);
+  await guard();
+  ready();
+  database.exports.authorise(profile.id, directory);
+});
+handle("playlist:device", (event, id: unknown, change: unknown) => {
+  assertTrustedSender(event);
+  if (typeof id !== "string" || !database.getDeviceProfiles().some((profile) => profile.id === id))
+    throw new Error("Choose a registered device.");
+  const root = playlistLibrary();
+  if (change !== undefined) {
+    invalidatePlaylistPlans();
+    if (
+      !change ||
+      typeof change !== "object" ||
+      !("enabled" in change) ||
+      typeof change.enabled !== "boolean"
+    )
+      throw new Error("Invalid assignment.");
+    if (
+      "id" in change &&
+      typeof change.id === "string" &&
+      database.playlists.list(root).some((p) => p.id === change.id)
+    )
+      database.exports.assign(id, change.id, change.enabled);
+    else if ("file" in change && typeof change.file === "string")
+      database.exports.requestRemoval(id, root, change.file, change.enabled);
+    else throw new Error("Unknown playlist.");
+  }
+  return database.exports.status(id, root);
 });

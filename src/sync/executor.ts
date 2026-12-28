@@ -1,3 +1,5 @@
+import { publishPlaylist, type CatalogueGrant } from "./playlist";
+import { checkDependencies } from "../music/rockbox";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { readDeviceMarker } from "../devices/registration";
@@ -28,6 +30,7 @@ import {
 const activeProfiles = new Set<string>();
 
 export interface ExecutePlanContext {
+  catalogue?: CatalogueGrant;
   plan: SyncPlan;
   profile: DeviceProfile;
   incomingDirectory?: string;
@@ -119,6 +122,33 @@ async function executeOperation(
     onCheckpoint: (copy: CopyCheckpoint) =>
       context.journal.update(context.plan.id, operation.id, { copy }),
   };
+  if (operation.playlist) {
+    await assertCapacity(
+      context.plan.deviceMusicRoot,
+      operation.bytes,
+      context.reserveBytes,
+      copies,
+    );
+    return publishPlaylist(
+      context.plan,
+      operation,
+      context.profile.authorisedMusicPath,
+      context.catalogue,
+      {
+        ...checkpoints,
+        onActivity,
+        signal: context.signal,
+        beforeCommit,
+        assertCurrentDevice,
+        beforeFallback: () =>
+          assertCapacity(context.plan.deviceMusicRoot, operation.bytes, context.reserveBytes, 1n),
+        onTemporaryPath: (tempPath) =>
+          context.journal.update(context.plan.id, operation.id, { tempPath }),
+        onBackupPath: (backupPath) =>
+          context.journal.update(context.plan.id, operation.id, { backupPath }),
+      },
+    );
+  }
   if (operation.direction === "outbound") {
     const sourceRoot = context.plan.libraryRoot;
     const destinationRoot = context.plan.deviceMusicRoot;
@@ -287,6 +317,7 @@ export async function executePlan(context: ExecutePlanContext): Promise<ExecuteP
   let verifiedBytes = 0n;
   const meter = context.onTransfer && new TransferMeter(plan, context.onTransfer);
   try {
+    checkDependencies(plan.operations.filter((op) => op.approved));
     const total = plan.operations.filter((op) => !op.requiresApproval || op.approved).length;
     for (const operation of plan.operations) {
       if (context.signal?.aborted)

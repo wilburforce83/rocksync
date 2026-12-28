@@ -44,7 +44,10 @@ export class TransferMeter {
     const elapsedMs = this.now() - this.start;
     if (phase === "committed") {
       this.completed++;
-      if (operation.direction === "outbound" || operation.action === "remove")
+      if (
+        !operation.playlist &&
+        (operation.direction === "outbound" || operation.action === "remove")
+      )
         this.pending.push({
           relativePath: operation.relativePath,
           bytes,

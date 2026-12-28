@@ -1,3 +1,4 @@
+import { checkPublication } from "../playlist-volume";
 import { it, expect } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,6 +51,15 @@ it("persists ordered duplicates across restarts and rebases approved album moves
     expect(moveRows([1, 2, 3, 4, 5], new Set([1, 3]), 5)).toEqual([1, 3, 5, 2, 4]);
   } finally {
     db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("recovers a disconnected staged playlist without touching audio", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "playlist-"));
+  try {
+    await checkPublication(root, path.join(root, "library"), async () => {});
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

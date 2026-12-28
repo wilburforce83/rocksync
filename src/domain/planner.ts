@@ -17,6 +17,7 @@ export interface PlannerInput {
   baseline: Map<string, FileEvidence>;
   managed: Set<string>;
   rules: SelectionRule[];
+  playlistTracks?: ReadonlySet<string>;
   capacity?: CapacitySnapshot;
   importApproved?: Set<string>;
   removalApproved?: Set<string>;
@@ -87,7 +88,9 @@ export function buildPlan(input: PlannerInput): PlanResult {
   for (const relativePath of [...paths].sort()) {
     if (input.removalScope && !input.removalScope.has(relativePath)) continue;
     if (isDeferred(relativePath, input.deferredFolders)) continue;
-    const selected = !input.removalScope && isSelected(relativePath);
+    const selected =
+      !input.removalScope &&
+      (isSelected(relativePath) || !!input.playlistTracks?.has(relativePath));
     if (input.automatic) {
       const library = input.library.get(relativePath);
       const device = input.device.get(relativePath);
