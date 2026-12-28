@@ -37,3 +37,9 @@ TrackIndex builds trigram postings for one live generation. This avoids relying 
 Schema 5 uses a stable playlist ID, library key, name and creation and modification times. Entry position within the list identifies each occurrence. Unmatched labels have no path authority. The main process accepts additions only from its current inventory, preserves existing missing references, rejects stale revisions and saves each edit in one transaction. Approved album relocation revises matching paths in the same transaction as the selection changes. Selecting a different library opens a separate playlist collection. The current product has no whole-library relocation command.
 
 View → Playlists opens the two panes. Search and browser sort affect only the library. Explicit order operations change playlist entries. Undo and redo cover the last 20 entry changes in the current editor session. The device column reports inventory presence only. Review still verifies the content.
+
+## Playlist interchange
+
+Use the Playlist menu to import a desktop M3U or M3U8 from the home volume, or choose a connected player's authorised catalogue. The native picker supplies the only input filename. Input is limited to 8 MiB, 100,000 entries and strict UTF-8 including an optional BOM. Comments are ignored. Relative and supported absolute paths are compared as strings with exact inventory keys, with no URL handling, suffix guesses or filesystem probing from a playlist line. Device entries also require matching audio hashes. Unmatched rows keep display labels, never absolute host references. Select a replacement track and one missing entry to relink.
+
+Desktop exports contain absolute paths for this computer. A Rockbox export uses the chosen profile's configured layout and is saved as a local copy. Both create new M3U8 files via Save As on the home volume and refuse overwrites. Use reviewed synchronisation to publish to a device.

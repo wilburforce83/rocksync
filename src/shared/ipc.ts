@@ -47,6 +47,10 @@ export interface RockSyncApi {
     change?: ({ id: string } | { file: string }) & { enabled: boolean },
   ): Promise<import("./music").PlaylistDevice>;
   configureCatalogue(profile: string, volume: string, custom: boolean): Promise<void>;
+  exchangePlaylist(
+    generation: string,
+    request: import("./music").PlaylistExchange,
+  ): Promise<string | undefined>;
   checkTags(): Promise<TagReport>;
   stopTagCheck(): Promise<void>;
   onTagProgress(callback: (progress: TagProgress) => void): () => void;

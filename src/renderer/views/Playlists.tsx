@@ -192,6 +192,28 @@ export default function Playlists({
   function showMenu(x: number, y: number, editor = false) {
     menu({ x: Math.min(x, innerWidth - 205), y: Math.min(y, innerHeight - 215), editor });
   }
+  const unresolved = entries.filter((e) => !e.path || !inventory.has(e.path)).length;
+  async function exchange(value: string) {
+    try {
+      const [action, id] = value.split(":");
+      const volume = snapshot.volumes.find(
+        (v) => v.volumeIdentity === snapshot.deviceProfiles.find((p) => p.id === id)?.volumeId,
+      );
+      const imported = await api.exchangePlaylist(
+        generation,
+        action === "import"
+          ? { kind: "import", profile: id, volume: volume?.id }
+          : { kind: "export", profile: id, id: playlist.id, modified: playlist.modified },
+      );
+      if (imported) {
+        update(await api.playlists());
+        focus(imported);
+      }
+      notify("");
+    } catch (error) {
+      fail(error);
+    }
+  }
   const duration = entries.reduce((sum, e) => sum + (lookup.get(e.path ?? "")?.duration ?? 0), 0);
   const incomplete = entries.some((e) => !lookup.get(e.path ?? "")?.duration);
   return (
@@ -351,16 +373,42 @@ export default function Playlists({
             </button>
             <select
               aria-label="Playlist actions"
-              disabled={!playlist}
+              disabled={!generation}
               value=""
-              onChange={(e) => ask(e.target.value as Prompt)}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value.startsWith("import") || value.startsWith("export")) void exchange(value);
+                else ask(value as Prompt);
+              }}
             >
               <option value="" disabled>
                 Playlist…
               </option>
               {["Rename", "Duplicate", "Delete"].map((action) => (
-                <option key={action}>{action}</option>
+                <option key={action} disabled={!playlist}>
+                  {action}
+                </option>
               ))}
+              <optgroup label="Import">
+                <option value="import">From computer…</option>
+                {snapshot.deviceProfiles.map((p) => (
+                  <option
+                    key={p.id}
+                    value={"import:" + p.id}
+                    disabled={!snapshot.volumes.some((v) => v.volumeIdentity === p.volumeId)}
+                  >
+                    From {p.label}…
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup disabled={!playlist} label="Export to computer">
+                <option value="export">Desktop M3U8…</option>
+                {snapshot.deviceProfiles.map((p) => (
+                  <option key={p.id} value={"export:" + p.id}>
+                    Rockbox for {p.label}…
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
           <div className="trackHost">
@@ -372,7 +420,7 @@ export default function Playlists({
                 const path = e.path ?? "";
                 return {
                   track: lookup.get(path),
-                  label: path || e.unmatched || "Unresolved",
+                  label: inventory.has(path) ? path : "Unresolved · " + (path || e.unmatched),
                   device: !inventory.has(path)
                     ? "Unresolved"
                     : !device
@@ -398,6 +446,25 @@ export default function Playlists({
               }}
             />
           </div>
+          {unresolved > 0 && (
+            <div className="trackTools">
+              <span>{unresolved} unresolved · select a missing entry and its library track</span>
+              <button
+                disabled={
+                  !first || right.size !== 1 || inventory.has(entries[[...right][0]]?.path ?? "")
+                }
+                onClick={() =>
+                  edit(
+                    entries.map((entry, i) =>
+                      right.has(i) ? { path: first.relativePath } : entry,
+                    ),
+                  )
+                }
+              >
+                Relink
+              </button>
+            </div>
+          )}
           <div className="trackTools">
             <button disabled={!past.length} onClick={() => edit(past.at(-1)!, "undo")}>
               Undo

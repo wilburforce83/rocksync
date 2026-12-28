@@ -1,4 +1,12 @@
 import {
+  readPlaylist,
+  resolveEntries,
+  desktopBytes,
+  localPlaylistPath,
+} from "../music/interchange";
+import { rockboxBytes, sameStorage } from "../music/rockbox";
+import { z } from "zod";
+import {
   cataloguePath,
   checkCatalogue,
   desiredTracks,
@@ -2115,4 +2123,141 @@ handle("playlist:device", (event, id: unknown, change: unknown) => {
     else throw new Error("Unknown playlist.");
   }
   return database.exports.status(id, root);
+});
+
+const exchange = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("import"),
+    profile: z.string().optional(),
+    volume: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("export"),
+    id: z.string(),
+    modified: z.number().int(),
+    profile: z.string().optional(),
+  }),
+]);
+handle("playlist:exchange", async (event, generation: unknown, value: unknown) => {
+  assertTrustedSender(event);
+  const request = exchange.parse(value);
+  const catalogue = liveMusic(generation);
+  const root = catalogue.scan.root;
+  const filters = [{ name: "Playlist", extensions: ["m3u8", "m3u"] }];
+  if (request.kind === "import") {
+    const player = request.profile
+      ? await connectedPlayer(request.profile, request.volume ?? "")
+      : undefined;
+    const grant = player && catalogueGrant(player.volume, player.profile, root);
+    if (player && !grant) throw new Error("Authorise a playlist catalogue first.");
+    const directory = await grant?.check();
+    const pick = await dialog.showOpenDialog({
+      title: player ? "Import from the authorised catalogue" : "Import desktop playlist",
+      defaultPath: directory,
+      filters,
+      properties: ["openFile"],
+    });
+    if (pick.canceled) return;
+    const filename = pick.filePaths[0];
+    let entries: import("../shared/music").PlaylistEntry[];
+    if (player && grant && directory) {
+      await player.guard();
+      if (path.dirname(filename) !== directory || (await grant.check()) !== directory)
+        throw new Error("Choose a file inside the authorised playlist catalogue.");
+      if (!validateRelativePath(path.basename(filename)).ok)
+        throw new Error("Choose a portable playlist filename.");
+      await sameStorage(directory, path.basename(filename));
+      const data = await readPlaylist(filename);
+      const deviceScan = await scanDirectory(player.musicRoot, {
+        rootKind: "device",
+        signal: shutdown.signal,
+      });
+      const names = new Set(
+        deviceScan.entries.filter((e) => e.kind === "file").map((e) => e.relativePath),
+      );
+      entries = resolveEntries(
+        data,
+        "/" + grant.directory,
+        "/" + player.profile.authorisedMusicPath,
+        names,
+      );
+      const verified = new Map<string, boolean>();
+      for (const entry of entries) {
+        const name = entry.path;
+        if (!name) continue;
+        if (!verified.has(name)) {
+          const master = resolveAuthorisedPath(root, name);
+          const copy = resolveAuthorisedPath(player.musicRoot, name);
+          let matches = false;
+          if (catalogue.files.has(name)) {
+            await player.guard();
+            await assertNoLinkComponents(root, root, false);
+            await assertNoLinkComponents(root, master, false);
+            await sameStorage(player.musicRoot, name);
+            matches =
+              (await sha256File(master, shutdown.signal)) ===
+              (await sha256File(copy, shutdown.signal));
+          }
+          verified.set(name, matches);
+        }
+        if (!verified.get(name)) {
+          delete entry.path;
+          entry.unmatched = name;
+        }
+      }
+      await player.guard();
+    } else {
+      await localPlaylistPath(filename, app.getPath("home"), false);
+      entries = resolveEntries(
+        await readPlaylist(filename),
+        path.dirname(filename),
+        root,
+        new Set(catalogue.files.keys()),
+      );
+    }
+    invalidatePlaylistPlans();
+    liveMusic(generation);
+    return database.playlists.edit(
+      root,
+      {
+        kind: "save",
+        playlist: { id: "", modified: 0, name: path.parse(filename).name.slice(0, 120), entries },
+      },
+      catalogue.files,
+      true,
+    );
+  }
+  const playlist = database.playlists
+    .list(root)
+    .find((p) => p.id === request.id && p.modified === request.modified);
+  if (!playlist) throw new Error("Reopen the playlist before exporting.");
+  const files = playlist.entries.map((e) => {
+    if (!e.path || !catalogue.files.has(e.path))
+      throw new Error("Relink missing tracks before exporting.");
+    return e.path;
+  });
+  const profile = database.getDeviceProfiles().find((p) => p.id === request.profile);
+  const folder = profile && database.exports.directory(profile.id);
+  if (request.profile && (!profile || !folder))
+    throw new Error("Authorise a catalogue for this device first.");
+  const data =
+    folder && profile
+      ? rockboxBytes(profile.authorisedMusicPath, folder, files)
+      : desktopBytes(root, files);
+  const pick = await dialog.showSaveDialog({
+    title: folder ? "Save a Rockbox copy for /" + folder : "Export desktop playlist",
+    defaultPath: playlist.name.replace(/[<>:"/\\|?*]/g, "-") + ".m3u8",
+    filters: [{ name: "UTF-8 playlist", extensions: ["m3u8"] }],
+  });
+  if (pick.canceled || !pick.filePath) return;
+  await localPlaylistPath(pick.filePath, app.getPath("home"), true);
+  liveMusic(generation);
+  if (
+    !database.playlists
+      .list(root)
+      .some((p) => p.id === request.id && p.modified === request.modified) ||
+    (profile && database.exports.directory(profile.id) !== folder)
+  )
+    throw new Error("Playlist changed. Export again.");
+  await fs.writeFile(pick.filePath, data, { flag: "wx", mode: 0o600 });
 });

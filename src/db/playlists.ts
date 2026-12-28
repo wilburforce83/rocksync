@@ -29,6 +29,8 @@ const request = z.discriminatedUnion("kind", [
 ]);
 
 export class PlaylistStore {
+  // Keep previously authorised missing entries available to the editor's undo stack.
+  private readonly history = new Map<string, PlaylistEntry[][]>();
   constructor(private readonly db: DatabaseSync) {
     db.exec(`CREATE TABLE IF NOT EXISTS playlist(
  id TEXT PRIMARY KEY,library_id TEXT NOT NULL,name TEXT NOT NULL,created INTEGER NOT NULL,modified INTEGER NOT NULL);
@@ -75,8 +77,9 @@ export class PlaylistStore {
         this.db.prepare("DELETE FROM playlist WHERE id=?").run(key);
       } else {
         const { name, entries } = command.playlist;
-        const previous = new Set(original?.entries.map((e) => e.path));
-        const unresolved = new Set(original?.entries.map((e) => e.unmatched));
+        const allowed = [...(original?.entries ?? []), ...(this.history.get(key) ?? []).flat()];
+        const previous = new Set(allowed.map((e) => e.path));
+        const unresolved = new Set(allowed.map((e) => e.unmatched));
         const now = Math.max(Date.now(), (original?.modified ?? 0) + 1);
         this.db
           .prepare(
@@ -100,9 +103,15 @@ export class PlaylistStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    if (command.kind === "delete") this.history.delete(key);
+    else if (original) {
+      const missing = original.entries.filter((e) => !e.path || !files.has(e.path));
+      this.history.set(key, [...(this.history.get(key) ?? []).slice(-19), missing]);
+    }
     return key;
   }
   relocate(root: string, { from, to }: FolderMove) {
+    this.history.clear();
     const library = libraryKey(root);
     this.db
       .prepare(`UPDATE playlist SET modified=max(modified+1,?) WHERE library_id=? AND id IN

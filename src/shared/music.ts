@@ -45,3 +45,7 @@ export interface PlaylistDevice {
   ids: string[];
   exports: PublishedPlaylist[];
 }
+
+export type PlaylistExchange =
+  | { kind: "import"; profile?: string; volume?: string }
+  | { kind: "export"; id: string; modified: number; profile?: string };

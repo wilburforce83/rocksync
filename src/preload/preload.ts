@@ -11,6 +11,8 @@ const api: RockSyncApi = {
   playlistDevice: (id, change) => ipcRenderer.invoke("playlist:device", id, change),
   configureCatalogue: (id, volume, custom) =>
     ipcRenderer.invoke("playlist:configure", id, volume, custom),
+  exchangePlaylist: (generation, request) =>
+    ipcRenderer.invoke("playlist:exchange", generation, request),
   checkTags: () => ipcRenderer.invoke("tags:check"),
   stopTagCheck: () => ipcRenderer.invoke("tags:stop"),
   revealTrack: (generationId, relativePath) =>
