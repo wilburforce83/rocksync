@@ -693,6 +693,28 @@ async function run() {
     }
     window.webContents.setZoomFactor(1);
   }
+  window.setSize(1360, 820);
+  await click(".workspaceSwitch", "Playlists");
+  await waitFor("document.querySelector('.playlists .trackRow')");
+  await type(".playlists input[type=search]", "Coastal Sketches");
+  await waitFor(
+    "document.querySelector('.playlists .paneStats').textContent.includes('160 tracks')",
+  );
+  await focus(".libraryPane .trackTable");
+  await key("Home");
+  await key("ArrowDown", { shiftKey: true });
+  await click(".trackTools button", "New playlist");
+  await type("input[name=name]", "Late trains");
+  await click("dialog button", "Save");
+  await waitFor("document.querySelectorAll('.devicePaneWrap .trackRow').length===2");
+  await click(".trackTools button", "Add to playlist");
+  await waitFor("document.querySelectorAll('.devicePaneWrap .trackRow').length===4");
+  await click(".trackTools button", "Undo");
+  await waitFor("document.querySelectorAll('.devicePaneWrap .trackRow').length===2");
+  await click(".trackTools button", "Redo");
+  await waitFor("document.querySelectorAll('.devicePaneWrap .trackRow').length===4");
+  await click(".workspaceSwitch", "Synchronisation");
+  await waitFor("document.querySelector('.folderTree')");
   assert.deepEqual(errors, []);
   console.log("RockSync GUI tests passed");
   window.destroy();

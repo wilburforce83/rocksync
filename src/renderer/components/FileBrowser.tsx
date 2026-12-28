@@ -24,6 +24,7 @@ import { formatTransferSize } from "./TransferProgress";
 import Icon from "./Icon";
 
 interface BrowserProps {
+  locate?: string;
   device?: boolean;
   entries: ScanEntry[];
   disabled: boolean;
@@ -144,6 +145,7 @@ const ROW = 28;
 const OVERSCAN = 8;
 
 export default function FileBrowser({
+  locate,
   device,
   entries,
   libraryFiles,
@@ -186,7 +188,15 @@ export default function FileBrowser({
     () => (marked ? summariseSelection(removalMatches, (path) => marked.has(path)) : undefined),
     [removalMatches, marked],
   );
-  const [expanded, setExpanded] = useState(new Set<string>());
+  const [expanded, setExpanded] = useState(
+    () =>
+      new Set(
+        locate
+          ?.split("/")
+          .slice(0, -1)
+          .map((_, i, parts) => parts.slice(0, i + 1).join("/")),
+      ),
+  );
   const [folded, setFolded] = useState(new Set<string>());
   const [active, setActive] = useState("");
   const [start, setStart] = useState(0);
@@ -233,6 +243,12 @@ export default function FileBrowser({
     setActive("");
   }, [filter, search, sort]);
 
+  useLayoutEffect(() => {
+    if (locate) {
+      navigate(rows.findIndex((r) => r.node.path === locate));
+      tree.current?.focus();
+    }
+  }, [locate]);
   const collapse = rows.some((row) => row.expanded === true);
   function discloseAll() {
     const paths = folderPaths(roots);

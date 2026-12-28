@@ -20,3 +20,17 @@ export interface MusicPage {
   indexed: number;
   rows: Track[];
 }
+
+export interface PlaylistEntry {
+  path?: string;
+  unmatched?: string;
+}
+export interface Playlist {
+  id: string;
+  name: string;
+  modified: number;
+  entries: PlaylistEntry[];
+}
+export type PlaylistEdit =
+  | { kind: "delete"; id: string; modified: number }
+  | { kind: "save"; playlist: Playlist; duplicateOf?: string };

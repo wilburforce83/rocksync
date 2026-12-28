@@ -293,7 +293,47 @@ ipcRenderer.once("fixture:dense", () => {
   deviceScan.root = "/Volumes/Player/Music";
   scan.root = "/Volumes/Media library/Music";
 });
+const lists = [];
+const syntheticTracks = () =>
+  scan.entries
+    .filter((e) => e.relativePath.endsWith(".flac"))
+    .map(({ relativePath }, i) => {
+      const [artist, album, title] = relativePath.split("/");
+      return {
+        relativePath,
+        artist,
+        album,
+        title: title?.slice(3, -5) || "Recording",
+        duration: 170 + ((i * 47) % 160),
+        format: "flac",
+        missing: [],
+        status: "indexed",
+      };
+    });
 contextBridge.exposeInMainWorld("rocksync", {
+  musicPage: async (generation, offset) => {
+    const tracks = syntheticTracks();
+    return {
+      generation,
+      state: "ready",
+      total: tracks.length,
+      indexed: tracks.length,
+      rows: tracks.slice(offset, offset + 1000),
+    };
+  },
+  searchMusic: async (_, query) =>
+    syntheticTracks().flatMap((t, i) =>
+      t.relativePath.toLowerCase().includes(query.toLowerCase()) ? [i] : [],
+    ),
+  playlists: async () => lists,
+  editPlaylist: async (_, command) => {
+    const item = command.playlist;
+    if (!item.id) {
+      item.id = String(lists.length + 1);
+      lists.push(item);
+    } else lists[Number(item.id) - 1] = item;
+    return item.id;
+  },
   setAppearance: async () => {},
   onCommand: (callback) => {
     const listener = (_, command) => callback(command);

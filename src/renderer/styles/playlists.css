@@ -1,0 +1,152 @@
+.playlists .paneTools input,
+.playlists .groupChoice,
+.trackTools > span,
+.reviewFooter input[name="name"] {
+  flex: 1;
+  min-width: 0;
+}
+.playlists .paneTools select {
+  width: 94px;
+}
+.trackHost {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.trackTable {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  font-size: 12px;
+}
+.trackTable:focus-visible {
+  outline-offset: -2px;
+}
+.trackTable p {
+  padding: 12px;
+}
+.trackHead,
+.trackRow {
+  display: flex;
+  height: 26px;
+  width: 100%;
+  line-height: 26px;
+}
+.trackHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-raised);
+  border-block: 1px solid var(--border);
+}
+.trackHead span,
+.trackRow span {
+  position: relative;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+  padding-inline: 8px;
+}
+.trackHead button {
+  padding: 0;
+  border: none;
+  background: transparent;
+  height: 22px;
+  font-weight: 600;
+}
+.trackHead i {
+  position: absolute;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  border-right: 1px solid var(--line);
+}
+.trackRow {
+  position: absolute;
+}
+.trackRow:nth-child(even) {
+  background: var(--stripe);
+}
+.trackRow:hover {
+  background: var(--row-hover);
+}
+.trackRow[aria-selected="true"] {
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.trackTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--app-background);
+  border-top: 1px solid var(--line);
+}
+.trackTools select {
+  width: 90px;
+}
+.trackTools button {
+  padding-inline: 6px;
+}
+.columnOptions {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  z-index: 2;
+  width: 23px;
+}
+.columnChoices,
+.trackMenu {
+  position: absolute;
+  z-index: 3;
+  right: 4px;
+  top: 26px;
+  padding: 6px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  display: grid;
+  gap: 4px;
+  max-height: 90%;
+  overflow: auto;
+}
+.columnChoices label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.trackBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+}
+.trackMenu {
+  right: auto;
+  min-width: 190px;
+  max-height: min(205px, 100%);
+}
+.trackMenu button {
+  justify-content: start;
+  background: transparent;
+  border: 0;
+}
+.trackDetails {
+  padding: 10px 12px;
+  user-select: text;
+}
+.trackDetails div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  padding: 2px;
+}
+.trackDetails dt {
+  color: var(--muted);
+}
+@media (max-width: 1140px) {
+  .appToolbar:has(.workspaceSwitch) {
+    flex-wrap: wrap;
+  }
+}

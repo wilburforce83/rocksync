@@ -50,3 +50,15 @@ GitHub Actions workflow `.github/workflows/ci.yml` runs `npm ci`, the runtime au
 | Innioasis Y1 community port | Procedure prepared only                                                                                                          | No support claim                                                                 | Not tested      |
 
 Do not infer physical support from CI or POSIX temporary directories. Run [physical-device-acceptance.md](physical-device-acceptance.md) only after explicit owner approval, a verified backup and a synthetic test library.
+
+## Search benchmark
+
+Run `ROCKSYNC_SEARCH_BENCH=1 npx --no-install vitest run tests/integration/music.test.ts --silent=false --reporter=verbose`. On the Apple Silicon development host with Node 24.15 on 28 December 2026 the measured times in milliseconds were as follows.
+
+| Tagged files | Empty cache | One changed file | Search median | Search p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1,778 | 57 | 0.36 | 1.41 |
+| 50,000 | 8,759 | 258 | 1.76 | 7.22 |
+| 100,000 | 21,549 | 734 | 5.30 | 15.46 |
+
+Each size used a fresh local SQLite file and synthetic FLAC headers with comments, without audio frames. Both indexing timings start after the live scan and include rebuilding the in-memory index. The second run changed one file. Search measures 40 calls across eight queries including broad year and genre matches. These are single-run engine measurements. They exclude IPC, debounce, display and physical media latency.

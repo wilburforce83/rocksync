@@ -1,3 +1,4 @@
+import { PlaylistStore } from "./playlists";
 import { MusicCache } from "../music/catalogue";
 import { DatabaseSync } from "node:sqlite";
 import { deserialiseScan, serialiseScan } from "../shared/types";
@@ -18,6 +19,7 @@ import type { FolderMove } from "../shared/organise";
 import type { JournalEntry } from "../sync/journal";
 
 export class AppDatabase {
+  readonly playlists: PlaylistStore;
   readonly music: MusicCache;
   private readonly db: DatabaseSync;
 
@@ -26,6 +28,7 @@ export class AppDatabase {
     this.db.exec("PRAGMA journal_mode = WAL");
     this.migrate();
     this.music = new MusicCache(this.db);
+    this.playlists = new PlaylistStore(this.db);
   }
 
   private migrate(): void {
@@ -390,6 +393,7 @@ export class AppDatabase {
         .run(root, profile, from, to);
       if (!taken.changes) throw new Error("The folder move has already been resolved.");
       if (!profile) {
+        this.playlists.relocate(root, move);
         const profiles = new Set([
           "development-device",
           ...this.getDeviceProfiles().map((p) => p.id),

@@ -1,3 +1,4 @@
+import Playlists from "./Playlists";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FolderPresence } from "../folder-presence";
 import FileBrowser from "../components/FileBrowser";
@@ -65,6 +66,8 @@ function describePlanProgress(progress: PlanProgress): string {
 }
 
 export default function App() {
+  const [music, showMusic] = useState(false);
+  const [located, locate] = useState("");
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [tagScope, setTagScope] = useState<string>();
   const [tagReport, saveTagReport] = useState<TagReport>();
@@ -1202,6 +1205,15 @@ export default function App() {
   useEffect(() => {
     function command(action: import("../../shared/ipc").WindowCommand) {
       if (document.querySelector("dialog[open]")) return;
+      if (action === "workbench" || action === "playlists") {
+        showMusic(action === "playlists");
+        locate("");
+        return;
+      }
+      if (action === "find" && document.querySelector(".playlists")) {
+        document.querySelector<HTMLInputElement>(".playlists input[type=search]")?.select();
+        return;
+      }
       const pane = (side: string) =>
         document.querySelector<HTMLElement>(
           side === "library" ? ".libraryPane" : ".devicePaneWrap",
@@ -1223,7 +1235,7 @@ export default function App() {
         lastPane.current = lastPane.current === "device" ? "library" : "device";
         const target = pane(lastPane.current);
         const list =
-          target?.querySelector<HTMLElement>(".folderTree") ??
+          target?.querySelector<HTMLElement>(".folderTree,.trackTable") ??
           target?.querySelector<HTMLElement>("button:enabled");
         if (list) list.focus();
         else command("find");
@@ -1254,6 +1266,16 @@ export default function App() {
   return (
     <main className="appShell">
       <header className="appToolbar" aria-label="Application controls">
+        <button
+          className="workspaceSwitch"
+          data-command={music ? "workbench" : "playlists"}
+          onClick={() => {
+            showMusic(!music);
+            locate("");
+          }}
+        >
+          {music ? "Synchronisation" : "Playlists"}
+        </button>
         <div className="toolbarActions">
           <button
             type="button"
@@ -1436,152 +1458,165 @@ export default function App() {
           )}
         </div>
       </header>
-      <section className="workbench" aria-label="File browsers">
-        <section
-          className="pane libraryPane"
-          aria-labelledby="library-heading"
-          onFocusCapture={() => (lastPane.current = "library")}
-        >
-          <PaneHeader
-            id="library-heading"
-            title="Library"
-            path={snapshot.library?.rootPath ?? "No folder selected"}
-            scan={snapshot.scan}
-            stats={libraryStats}
-            action={
-              <button
-                type="button"
-                data-command="tags"
-                disabled={transferBusy || !snapshot.scan}
-                title={
-                  tagResults
-                    ? "Open the last tag check or check again"
-                    : "Check library tags for Rockbox display and track order issues"
+      {music ? (
+        <Playlists
+          key={snapshot.scan?.generationId}
+          snapshot={snapshot}
+          device={displayedScan}
+          locate={(name) => {
+            locate(name);
+            showMusic(false);
+          }}
+        />
+      ) : (
+        <section className="workbench" aria-label="File browsers">
+          <section
+            className="pane libraryPane"
+            aria-labelledby="library-heading"
+            onFocusCapture={() => (lastPane.current = "library")}
+          >
+            <PaneHeader
+              id="library-heading"
+              title="Library"
+              path={snapshot.library?.rootPath ?? "No folder selected"}
+              scan={snapshot.scan}
+              stats={libraryStats}
+              action={
+                <button
+                  type="button"
+                  data-command="tags"
+                  disabled={transferBusy || !snapshot.scan}
+                  title={
+                    tagResults
+                      ? "Open the last tag check or check again"
+                      : "Check library tags for Rockbox display and track order issues"
+                  }
+                  onClick={() => setTagScope("")}
+                >
+                  {tagResults ? "Tag report…" : "Check tags…"}
+                </button>
+              }
+            />
+            {snapshot.scan ? (
+              <FileBrowser
+                locate={located}
+                key={snapshot.library?.rootPath}
+                entries={snapshot.scan.entries}
+                disabled={editingDisabled || !!removals}
+                tagWarnings={warnings}
+                onTagWarning={transferBusy ? undefined : setTagScope}
+                states={libraryStates}
+                presence={presence}
+                onToggle={handleToggle}
+                onSelectMatches={(paths, state) =>
+                  void updateRules(selectFiles(paths, snapshot.rules, state))
                 }
-                onClick={() => setTagScope("")}
-              >
-                {tagResults ? "Tag report…" : "Check tags…"}
-              </button>
-            }
-          />
-          {snapshot.scan ? (
-            <FileBrowser
-              key={snapshot.library?.rootPath}
-              entries={snapshot.scan.entries}
-              disabled={editingDisabled || !!removals}
-              tagWarnings={warnings}
-              onTagWarning={transferBusy ? undefined : setTagScope}
-              states={libraryStates}
-              presence={presence}
-              onToggle={handleToggle}
-              onSelectMatches={(paths, state) =>
-                void updateRules(selectFiles(paths, snapshot.rules, state))
-              }
-              onSelectAll={selectEntireLibrary}
-              onClear={clearLibrarySelection}
+                onSelectAll={selectEntireLibrary}
+                onClear={clearLibrarySelection}
+              />
+            ) : (
+              <div className="emptyState">
+                <strong>
+                  {snapshot.refreshing
+                    ? "Reading library…"
+                    : snapshot.library
+                      ? "Library scan unavailable"
+                      : "No music library"}
+                </strong>
+                <button
+                  type="button"
+                  disabled={transferBusy}
+                  onClick={() => void (snapshot.library ? scanLibrary() : chooseLibrary())}
+                >
+                  {snapshot.library ? "Scan library" : "Choose folder…"}
+                </button>
+              </div>
+            )}
+          </section>
+          <Splitter />
+          <section
+            className="pane devicePaneWrap"
+            aria-labelledby="device-heading"
+            onFocusCapture={() => (lastPane.current = "device")}
+          >
+            <PaneHeader
+              id="device-heading"
+              title={profile?.label || selectedVolume?.label || "Device"}
+              path={deviceScan?.root ?? selectedVolume?.mountPath ?? "No device selected"}
+              stats={deviceStats}
+              scan={displayedScan}
             />
-          ) : (
-            <div className="emptyState">
-              <strong>
-                {snapshot.refreshing
-                  ? "Reading library…"
-                  : snapshot.library
-                    ? "Library scan unavailable"
-                    : "No music library"}
-              </strong>
-              <button
-                type="button"
-                disabled={transferBusy}
-                onClick={() => void (snapshot.library ? scanLibrary() : chooseLibrary())}
-              >
-                {snapshot.library ? "Scan library" : "Choose folder…"}
-              </button>
-            </div>
-          )}
-        </section>
-        <Splitter />
-        <section
-          className="pane devicePaneWrap"
-          aria-labelledby="device-heading"
-          onFocusCapture={() => (lastPane.current = "device")}
-        >
-          <PaneHeader
-            id="device-heading"
-            title={profile?.label || selectedVolume?.label || "Device"}
-            path={deviceScan?.root ?? selectedVolume?.mountPath ?? "No device selected"}
-            stats={deviceStats}
-            scan={displayedScan}
-          />
-          {profile && displayedScan ? (
-            <FileBrowser
-              device
-              key={profile.id}
-              libraryFiles={libraryFiles}
-              entries={displayedScan.entries}
-              disabled={editingDisabled || !snapshot.scan?.complete || !displayedScan.complete}
-              states={libraryStates}
-              imports={incomingStates}
-              removal={{
-                selected: removals,
-                change: setRemovals,
-                review: (paths) => void openReview(paths),
-              }}
-              onSelectAll={() =>
-                setImportRules([{ relativePath: "", state: "include", scope: "folder" }])
-              }
-              onClear={() => setImportRules([])}
-              onToggle={(path, state, scope, incoming) => {
-                if (incoming)
-                  setImportRules((current) => selectSubtree(path, current, state, scope));
-                else handleToggle(path, state, scope);
-              }}
-            />
-          ) : (
-            <div className="emptyState">
-              {loadingDevice ? (
-                <strong role="status">Reading device…</strong>
-              ) : !selectedVolume ? (
-                <>
-                  <strong>
-                    {visibleVolumes.length
-                      ? "Choose a device in the toolbar"
-                      : "Connect a player or storage device"}
-                  </strong>
-                  <label className="readOnlyToggle">
-                    <input
-                      type="checkbox"
+            {profile && displayedScan ? (
+              <FileBrowser
+                device
+                key={profile.id}
+                libraryFiles={libraryFiles}
+                entries={displayedScan.entries}
+                disabled={editingDisabled || !snapshot.scan?.complete || !displayedScan.complete}
+                states={libraryStates}
+                imports={incomingStates}
+                removal={{
+                  selected: removals,
+                  change: setRemovals,
+                  review: (paths) => void openReview(paths),
+                }}
+                onSelectAll={() =>
+                  setImportRules([{ relativePath: "", state: "include", scope: "folder" }])
+                }
+                onClear={() => setImportRules([])}
+                onToggle={(path, state, scope, incoming) => {
+                  if (incoming)
+                    setImportRules((current) => selectSubtree(path, current, state, scope));
+                  else handleToggle(path, state, scope);
+                }}
+              />
+            ) : (
+              <div className="emptyState">
+                {loadingDevice ? (
+                  <strong role="status">Reading device…</strong>
+                ) : !selectedVolume ? (
+                  <>
+                    <strong>
+                      {visibleVolumes.length
+                        ? "Choose a device in the toolbar"
+                        : "Connect a player or storage device"}
+                    </strong>
+                    <label className="readOnlyToggle">
+                      <input
+                        type="checkbox"
+                        disabled={transferBusy}
+                        checked={showReadOnlyVolumes}
+                        onChange={(event) => setShowReadOnlyVolumes(event.target.checked)}
+                      />
+                      Show read-only volumes
+                    </label>
+                  </>
+                ) : selectedVolume.isReadOnly ? (
+                  <strong>Read-only volume</strong>
+                ) : profile ? (
+                  <>
+                    <strong>Unable to read this device</strong>
+                    <button
+                      type="button"
                       disabled={transferBusy}
-                      checked={showReadOnlyVolumes}
-                      onChange={(event) => setShowReadOnlyVolumes(event.target.checked)}
-                    />
-                    Show read-only volumes
-                  </label>
-                </>
-              ) : selectedVolume.isReadOnly ? (
-                <strong>Read-only volume</strong>
-              ) : profile ? (
-                <>
-                  <strong>Unable to read this device</strong>
-                  <button
-                    type="button"
-                    disabled={transferBusy}
-                    onClick={() => void selectVolume(selectedVolume)}
-                  >
-                    Try again
-                  </button>
-                </>
-              ) : (
-                <>
-                  <strong>Choose where to store music</strong>
-                  <button type="button" disabled={transferBusy} onClick={beginDeviceSetup}>
-                    Set up device…
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+                      onClick={() => void selectVolume(selectedVolume)}
+                    >
+                      Try again
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <strong>Choose where to store music</strong>
+                    <button type="button" disabled={transferBusy} onClick={beginDeviceSetup}>
+                      Set up device…
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
         </section>
-      </section>
+      )}
       {transferringId && <TransferProgress store={transfer} />}
       <CapacityStrip
         selectedBytes={

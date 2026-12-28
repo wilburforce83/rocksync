@@ -70,6 +70,9 @@ export function installMenu(window: BrowserWindow) {
     {
       label: "View",
       submenu: [
+        command("Synchronisation", "workbench", "CmdOrCtrl+1"),
+        command("Playlists", "playlists", "CmdOrCtrl+2"),
+        separator,
         command("Switch Pane", "switch", "F6"),
         command("Centre Divider", "centre"),
         separator,

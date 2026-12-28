@@ -1929,3 +1929,25 @@ handle("music:stop", (event, generation: unknown) => {
   assertTrustedSender(event);
   liveMusic(generation).stop.abort();
 });
+
+function playlistLibrary() {
+  const library = database.getLibrary();
+  if (!library) throw new Error("Choose a library first.");
+  return library.rootPath;
+}
+function invalidatePlaylistPlans() {
+  if (manualPlanning || sessions.busy || recovering || autoSyncRunning || startupRefresh)
+    throw new Error("Finish the current scan, transfer or recovery first.");
+  plans.clear();
+  planEvidence.clear();
+}
+handle("playlist:list", (event) => {
+  assertTrustedSender(event);
+  return database.playlists.list(playlistLibrary());
+});
+handle("playlist:edit", (event, generation: unknown, command: unknown) => {
+  assertTrustedSender(event);
+  invalidatePlaylistPlans();
+  const music = liveMusic(generation);
+  return database.playlists.edit(music.scan.root, command, music.files);
+});

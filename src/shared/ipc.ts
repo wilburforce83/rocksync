@@ -20,6 +20,8 @@ import type {
 } from "./types";
 
 export type WindowCommand =
+  | "playlists"
+  | "workbench"
   | "about"
   | "help"
   | "settings"
@@ -38,6 +40,8 @@ export interface RockSyncApi {
   musicPage(generation: string, offset: number): Promise<import("./music").MusicPage>;
   searchMusic(generation: string, query: string): Promise<number[]>;
   stopIndex(generation: string): Promise<void>;
+  playlists(): Promise<import("./music").Playlist[]>;
+  editPlaylist(generation: string, command: import("./music").PlaylistEdit): Promise<string>;
   checkTags(): Promise<TagReport>;
   stopTagCheck(): Promise<void>;
   onTagProgress(callback: (progress: TagProgress) => void): () => void;
