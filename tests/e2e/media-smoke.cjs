@@ -37,14 +37,14 @@ exports.checkMedia = async function checkMedia(library, evaluate) {
     }
   }
   fs.writeFileSync(path.join(library, "broken.mp3"), "bad");
-  const scan = await evaluate("window.rocksync.scanLibrary()");
+  const generation = await evaluate("window.rocksync.scanLibrary().then(s => s.generationId)");
   const results = {};
   for (const name of [...extensions.map((ext) => "silence." + ext), "broken.mp3"]) {
     const result = await evaluate(`(async()=>{
  const el=new Audio();
  el.muted=true;
  el.volume=0.4;
- const source=await window.rocksync.audition(${JSON.stringify(scan.generationId)},${JSON.stringify(name)});
+ const source=await window.rocksync.audition(${JSON.stringify(generation)},${JSON.stringify(name)});
  if(!source.startsWith("rocksync-audio://track/"))throw new Error("Expected an opaque playback URL");
  return new Promise(resolve=>{
  const finish=value=>{clearTimeout(timer);el.pause();el.removeAttribute("src");el.load();resolve(value)};
@@ -62,6 +62,6 @@ exports.checkMedia = async function checkMedia(library, evaluate) {
   for (const ext of extensions)
     if (!["aac", "m4a"].includes(ext)) assert.equal(results["silence." + ext], "played and sought");
   assert.equal(results["broken.mp3"], "unsupported or corrupt");
-  await evaluate("window.rocksync.audition(" + JSON.stringify(scan.generationId) + ")");
+  await evaluate("window.rocksync.audition(" + JSON.stringify(generation) + ")");
   assert.deepEqual(new Uint8Array(fs.readFileSync(wav)), silence(4));
 };

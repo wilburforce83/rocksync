@@ -6,7 +6,9 @@ import { once } from "node:events";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { checkMedia } from "./media-smoke.cjs";
 
 const executable = path.resolve(process.argv[2]);
 await access(executable);
@@ -78,6 +80,16 @@ async function exercise() {
   );
   assert.deepEqual(images, [true, true, true]);
   console.log("Release executable, fresh database, preload, workbench and Help images passed.");
+
+  const library = await mkdtemp(path.join(profile, "synthetic-library-"));
+  const database = new DatabaseSync(path.join(profile, "rocksync.sqlite"));
+  try {
+    database.prepare("INSERT INTO library(id,root_path) VALUES ('primary-library',?)").run(library);
+  } finally {
+    database.close();
+  }
+  await evaluate("window.rocksync.getSnapshot(true).then(() => true)");
+  await checkMedia(library, evaluate);
 }
 
 const timeout = setTimeout(() => child.kill("SIGKILL"), 60000);

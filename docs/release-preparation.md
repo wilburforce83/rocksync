@@ -16,7 +16,7 @@ npm run test:e2e:package
 python3 scripts/verify-release.py
 ```
 
-The last command checks the distributable in `out/make`, extracts it in a temporary directory, and launches its executable with a fresh profile. It checks the database, preload, workbench and Help screenshots. It copies the tested file to `out/verified` using its final download name.
+The last command checks the distributable in `out/make`, extracts it in a temporary directory, and launches its executable with a fresh profile. It checks the database, preload, workbench, Help screenshots, silent WAV playback, seeking and handling of a corrupt MP3. Set `ROCKSYNC_CODEC_MATRIX=1` with FFmpeg installed locally to run the [extended format checks](testing.md#playlist-and-playback-checks) in the extracted executable. The script copies the tested file to `out/verified` using its final download name.
 
 - macOS uses Forge's ad hoc signing after updating the plist, fuses and ASAR integrity data. Both Mac builds must pass strict signature verification after ZIP extraction, including the native modules. This tests bundle integrity. Apple distribution requires a Developer ID Application certificate, notarisation and a separate Gatekeeper assessment. Keep signing credentials outside the repository.
 - Windows checks the Squirrel installer against its RELEASES record and full package, then tests the extracted x64 app. Physical Windows testing remains limited.

@@ -73,10 +73,12 @@ Run `npm run package` then `npm run test:e2e:package`. The default test generate
 
 | Platform | Package and playback observations for the playlist milestone |
 | --- | --- |
-| macOS Apple Silicon | Forge package built. The packaged ASAR loaded in the development Electron runtime played and sought in WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC and M4A. A corrupt MP3 reported a media error. |
+| macOS Apple Silicon | Both the packaged ASAR in development Electron and the executable extracted from the Forge ZIP played and sought in WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC and M4A. A corrupt MP3 reported a media error in both runs. |
 | macOS Intel, Windows and Linux | Pending platform-specific runs. Record each codec, particularly AAC and M4A. |
 
-The checks use muted synthetic media and verify the playback clock, seeking, volume property and unchanged WAV bytes. They do not assess audible output, signing, installer launch or hardware support. The macOS FAT32 and exFAT image checks exercise staged playlist interruption, guarded cleanup and successful retry. The player acceptance procedure still requires owner approval.
+After packaging, `npm run make -- --skip-package` and `ROCKSYNC_CODEC_MATRIX=1 python3 scripts/verify-release.py darwin-arm64` passed on 28 December 2026. The ZIP, extracted app and native modules passed the integrity checks for the local ad hoc build. Developer ID distribution, notarisation and Gatekeeper remain unverified.
+
+The checks use muted synthetic media and verify seeking, the volume property and unchanged WAV bytes. They do not assess audible output or hardware support. The macOS FAT32 and exFAT image checks exercise staged playlist interruption, guarded cleanup and successful retry. The player acceptance procedure still requires owner approval.
 
 ### Dependency checks on 28 December 2026
 
