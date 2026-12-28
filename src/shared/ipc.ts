@@ -51,6 +51,7 @@ export interface RockSyncApi {
     generation: string,
     request: import("./music").PlaylistExchange,
   ): Promise<string | undefined>;
+  audition(generation: string, name?: string): Promise<string | undefined>;
   checkTags(): Promise<TagReport>;
   stopTagCheck(): Promise<void>;
   onTagProgress(callback: (progress: TagProgress) => void): () => void;

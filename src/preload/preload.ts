@@ -13,6 +13,7 @@ const api: RockSyncApi = {
     ipcRenderer.invoke("playlist:configure", id, volume, custom),
   exchangePlaylist: (generation, request) =>
     ipcRenderer.invoke("playlist:exchange", generation, request),
+  audition: (generation, name) => ipcRenderer.invoke("music:audition", generation, name),
   checkTags: () => ipcRenderer.invoke("tags:check"),
   stopTagCheck: () => ipcRenderer.invoke("tags:stop"),
   revealTrack: (generationId, relativePath) =>

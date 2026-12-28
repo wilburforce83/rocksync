@@ -1,3 +1,4 @@
+import Player, { type PlayerHandle } from "../components/Player";
 import PlaylistDevices from "../components/PlaylistDevices";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MusicPage, Track, Playlist, PlaylistEntry, PlaylistEdit } from "../../shared/music";
@@ -61,6 +62,7 @@ export default function Playlists({
   device?: ScanResult;
   locate: (name: string) => void;
 }) {
+  const player = useRef<PlayerHandle>(null);
   const generation = snapshot.scan?.generationId ?? "";
   const { tracks, progress, error } = useTracks(generation);
   const [lists, update] = useState<Playlist[]>([]);
@@ -192,6 +194,10 @@ export default function Playlists({
   function showMenu(x: number, y: number, editor = false) {
     menu({ x: Math.min(x, innerWidth - 205), y: Math.min(y, innerHeight - 215), editor });
   }
+  const playable = entries.flatMap((e) => {
+    const t = lookup.get(e.path ?? "");
+    return t ? [t] : [];
+  });
   const unresolved = entries.filter((e) => !e.path || !inventory.has(e.path)).length;
   async function exchange(value: string) {
     try {
@@ -310,7 +316,7 @@ export default function Playlists({
                 reverse(key === field && !descending);
               }}
               menu={showMenu}
-              activate={(i) => details(results[i])}
+              activate={(i) => player.current?.play([results[i]])}
               drag={(set) => (drag.current = { entries: selected(set) })}
             />
           </div>
@@ -436,7 +442,13 @@ export default function Playlists({
               select={select}
               remove={remove}
               menu={(x, y) => showMenu(x, y, true)}
-              activate={(i) => details(lookup.get(entries[i].path ?? ""))}
+              activate={(i) => {
+                if (lookup.has(entries[i].path ?? ""))
+                  player.current?.play(
+                    playable,
+                    entries.slice(0, i).filter((e) => lookup.has(e.path ?? "")).length,
+                  );
+              }}
               drag={(set) => (drag.current = { indices: set })}
               drop={(before) => {
                 const value = drag.current;
@@ -508,6 +520,7 @@ export default function Playlists({
           </div>
         </section>
       </section>
+      <Player ref={player} generation={generation} tracks={playable} preview={first} />
       {devices && (
         <PlaylistDevices snapshot={snapshot} playlist={playlist} close={() => configure(false)} />
       )}

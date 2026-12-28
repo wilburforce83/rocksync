@@ -1,5 +1,10 @@
 // Original small line symbols. Core commands also have visible text or a native label.
 const paths = {
+  play: "M5 3L16 10 5 17Z",
+  pause: "M7 4v12M13 4v12",
+  stop: "M4 4h12v12H4Z",
+  previousTrack: "M4 4v12M16 4 7 10l9 6Z",
+  nextTrack: "M16 4v12M4 4l9 6-9 6Z",
   warning: "M10 2 19 18H1ZM10 7v5M10 14v1",
   open: "M2 14V3.5h5L9 6h8v2M2 16l2.5-7H19l-2.5 7H2Z",
   scan: "M16.5 8A6.6 6.6 0 1 0 16 13M16.5 3.5V8H12",

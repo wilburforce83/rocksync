@@ -1,12 +1,14 @@
+import { LocalMedia, scheme } from "../music/media";
 import {
   readPlaylist,
   resolveEntries,
   desktopBytes,
   localPlaylistPath,
 } from "../music/interchange";
-import { rockboxBytes, sameStorage } from "../music/rockbox";
 import { z } from "zod";
 import {
+  rockboxBytes,
+  sameStorage,
   cataloguePath,
   checkCatalogue,
   desiredTracks,
@@ -21,6 +23,7 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  protocol,
   session,
   shell,
   type IpcMainInvokeEvent,
@@ -78,6 +81,16 @@ import {
 } from "../shared/types";
 
 if (started) app.quit();
+protocol.registerSchemesAsPrivileged([
+  { scheme, privileges: { standard: true, secure: true, stream: true } },
+]);
+const media = new LocalMedia(() =>
+  currentScan &&
+  catalogue?.scan === currentScan &&
+  currentScan.root === database.getLibrary()?.rootPath
+    ? catalogue
+    : undefined,
+);
 
 let database: AppDatabase;
 let catalogue: MusicCatalogue | undefined;
@@ -516,6 +529,8 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
   const library = database.getLibrary();
   if (!library) return undefined;
   if (database.albumMoves(library.rootPath).length) {
+    media.revoke();
+    catalogue?.stop.abort();
     currentScan = undefined;
     const { reconcileLibrary } = await import("../organise/service");
     await reconcileLibrary(database, library.rootPath, shutdown.signal);
@@ -524,6 +539,8 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
     rootKind: "library",
     signal: shutdown.signal,
   }).catch((error) => {
+    media.revoke();
+    catalogue?.stop.abort();
     currentScan = undefined;
     throw error;
   });
@@ -1256,6 +1273,9 @@ async function chooseLibrary(): Promise<{
     throw new Error("The music library must be a real directory.");
   assertLibraryDoesNotOverlapRegisteredDevices(selected);
   const library: LibraryRecord = { id: "primary-library", rootPath: selected };
+  media.revoke();
+  catalogue?.stop.abort();
+  currentScan = undefined;
   database.upsertLibrary(library);
   currentScan = await scanCurrentLibrary();
   requestAutoSync();
@@ -1283,6 +1303,7 @@ function createWindow(): BrowserWindow {
     },
   });
 
+  mainWindow.on("closed", () => media.revoke());
   installMenu(mainWindow);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -1309,12 +1330,13 @@ app
 async function asyncStartup() {
   nativeTheme.themeSource = "dark";
   database = new AppDatabase(path.join(app.getPath("userData"), "rocksync.sqlite"));
+  protocol.handle(scheme, (request) => media.respond(request));
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
         ...details.responseHeaders,
         "Content-Security-Policy": [
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; media-src rocksync-audio:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         ],
       },
     });
@@ -1348,6 +1370,7 @@ app.on("before-quit", (event) => {
   const firstAttempt = !isShuttingDown;
   isShuttingDown = true;
   if (volumePollTimer) clearInterval(volumePollTimer);
+  media.revoke();
   catalogue?.stop.abort();
   shutdown.abort();
   manualPlanning?.abort();
@@ -1936,6 +1959,10 @@ handle("organise:apply", (event, id: unknown, items: unknown) => {
     plans.clear();
     planEvidence.clear();
     fileHashCache.clear();
+    if (!prepared.device) {
+      media.revoke();
+      catalogue?.stop.abort();
+    }
     const result = await prepared.organiser.apply(id, items, signal);
     if (!prepared.device && !isShuttingDown) {
       currentScan = startupCache = undefined;
@@ -1961,6 +1988,7 @@ handle("organise:apply", (event, id: unknown, items: unknown) => {
 });
 
 function startIndex(scan: ScanResult) {
+  media.revoke();
   catalogue?.stop.abort();
   catalogue = new MusicCatalogue(scan);
   void track(catalogue.run(database.music));
@@ -2260,4 +2288,13 @@ handle("playlist:exchange", async (event, generation: unknown, value: unknown) =
   )
     throw new Error("Playlist changed. Export again.");
   await fs.writeFile(pick.filePath, data, { flag: "wx", mode: 0o600 });
+});
+
+handle("music:audition", (event, generation: unknown, name: unknown) => {
+  assertTrustedSender(event);
+  if (name === undefined) {
+    media.revoke();
+    return;
+  }
+  return media.issue(liveMusic(generation), name);
 });

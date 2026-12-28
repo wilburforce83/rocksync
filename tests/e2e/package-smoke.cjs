@@ -123,6 +123,8 @@ async function exercise(window) {
     "library",
     "scan",
     "organise",
+    "playlists",
+    "workbench",
     "tags",
     "refresh",
     "review",
@@ -191,6 +193,7 @@ async function exercise(window) {
     report.findings[0].issues.includes("title") && report.findings[0].issues.includes("track"),
   );
   assert.deepEqual(fs.readFileSync(path.join(library, "Test/Album/track.flac")), bytes);
+  await require("./media-smoke.cjs").checkMedia(library, evaluate);
   console.log("Packaged offline tag report and album move verified.");
   assert.ok(Array.isArray(await bundled("drivelist").list()));
   console.log(

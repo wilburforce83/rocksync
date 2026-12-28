@@ -605,3 +605,15 @@ References checked during preparation (24 December 2026). These support specific
 - **S15** FreeFileSync comparison and synchronisation precedent: https://freefilesync.org/manual.php?topic=comparison-settings and https://freefilesync.org/manual.php?topic=synchronization-settings
 
 **Unconfirmed:** Official Rockbox logo/trademark permissions and current target-specific manuals were not conclusively accessible during this research. Do not use official logo/theme assets, assume endorsement or hardcode device-specific database/playlist behaviour. Verify those against the appropriate firmware documentation/rights holder during development.
+
+## 13. Playlist and local playback extension
+
+This subsequent milestone extends the original v1 scope in §§1.3, 4 (EXT-01) and 5.5. It permits local read-only playback, explicitly chosen desktop playlist files and a separate, optional catalogue grant. All other synchronisation and safety rules remain in force.
+
+- A live library scan starts incremental, cancellable background metadata indexing. Search local tags, format and relative paths. Use filename and folder hints when tags are missing. Cached metadata grants no authority for transfers.
+- Keep playlist IDs, revisions, library-relative ordered references, duplicates, unresolved entries and device assignments in SQLite. Follow approved album moves. Require explicit relinking for unmatched entries. No playlist edit deletes audio.
+- Present a compact Playlists workspace alongside Synchronisation. Support multi-selection, explicit order edits, playlist interchange and offline auditioning with the bundled media engine. Playback never changes tags or sync state.
+- Native file pickers mediate UTF-8 M3U and M3U8 import and new desktop M3U8 exports. Match entries against authorised inventories. Never fetch a URI or open a path supplied by a playlist line.
+- Authorise a catalogue such as /Playlists independently on the same validated player volume. Confirm creation. Keep music and catalogue grants separate. Block unsupported paths, aliases, links, ambiguous identities and cross-volume dependencies.
+- Manual review includes the union of assigned audio and manual selections, unique allocation, ordered dependencies and verified playlist creation, replacement or removal. Resolve exclusions and conflicts explicitly. Recheck each dependency before publication. Preserve journal, backup and recovery safeguards. Automatic additions retain their original scope.
+- Validate with synthetic fixtures and isolated packages. Hardware acceptance on the Sansa Clip Zip and Innioasis Y1 requires explicit owner approval and verified backups.

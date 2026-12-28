@@ -68,7 +68,11 @@ async function run() {
     })()`);
   }
   async function capture(name) {
-    if (process.env.ROCKSYNC_CAPTURE_SCREENSHOTS !== "1") return;
+    if (
+      process.env.ROCKSYNC_CAPTURE_SCREENSHOTS !== "1" &&
+      !(process.env.ROCKSYNC_CAPTURE_PLAYLISTS === "1" && name.startsWith("playlist"))
+    )
+      return;
     await delay(160);
     const dir = path.join(root, "docs", "screenshots");
     await mkdir(dir, { recursive: true });
@@ -694,6 +698,8 @@ async function run() {
     window.webContents.setZoomFactor(1);
   }
   window.setSize(1360, 820);
+  const { silence } = await import("./silence.cjs");
+  window.webContents.send("fixture:silence", silence(15));
   await click(".workspaceSwitch", "Playlists");
   await waitFor("document.querySelector('.playlists .trackRow')");
   await type(".playlists input[type=search]", "Coastal Sketches");
@@ -713,6 +719,22 @@ async function run() {
   await waitFor("document.querySelectorAll('.devicePaneWrap .trackRow').length===2");
   await click(".trackTools button", "Redo");
   await waitFor("document.querySelectorAll('.devicePaneWrap .trackRow').length===4");
+
+  await click(".playerBar button", "Play playlist");
+  await waitFor('document.querySelector(".playerBar audio")?.currentTime>0');
+  await click('.playerBar button[aria-label="Pause"]');
+  await evaluate(
+    `(()=>{const el=document.querySelector('.playerBar input[aria-label="Volume"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,"0.25");el.dispatchEvent(new Event('input',{bubbles:true}));return true})()`,
+  );
+  assert.equal(await evaluate("document.querySelector('.playerBar audio').volume"), 0.25);
+  await capture("playlists-dark");
+  await click(".settingsButton");
+  await evaluate(
+    "document.querySelector('.settingsPanel select').value='light';document.querySelector('.settingsPanel select').dispatchEvent(new Event('change',{bubbles:true}));true",
+  );
+  await click(".settingsPanel button", "Done");
+  await capture("playlists-light");
+  await click('.playerBar button[aria-label="Stop"]');
   await click(".workspaceSwitch", "Synchronisation");
   await waitFor("document.querySelector('.folderTree')");
   assert.deepEqual(errors, []);

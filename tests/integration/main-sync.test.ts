@@ -37,6 +37,7 @@ vi.mock("electron", () => ({
     quit,
   }),
   nativeTheme: {},
+  protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
   shell: { showItemInFolder: reveal },
   Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: vi.fn() },
   ipcMain: {

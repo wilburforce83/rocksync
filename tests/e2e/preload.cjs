@@ -310,7 +310,12 @@ const syntheticTracks = () =>
         status: "indexed",
       };
     });
+let fixtureAudio;
+ipcRenderer.once("fixture:silence", (_, bytes) => {
+  fixtureAudio = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+});
 contextBridge.exposeInMainWorld("rocksync", {
+  audition: async (_, name) => (name ? fixtureAudio : undefined),
   musicPage: async (generation, offset) => {
     const tracks = syntheticTracks();
     return {

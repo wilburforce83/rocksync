@@ -62,6 +62,18 @@ Click **Name** or **Size** to sort either pane. Drag the divider or focus it and
 
 The capacity strip shows used space and projected changes when a complete comparison is available. During a transfer it shows the plan projection when available, otherwise it shows the measured free space. The status bar counts selected library files including companion files.
 
+## Playlists and local playback
+
+The development build adds **View → Playlists** (Cmd/Ctrl + 2). Return to **Synchronisation** with Cmd/Ctrl + 1. [Dark preview](docs/screenshots/playlists-dark.png) · [Light preview](docs/screenshots/playlists-light.png)
+
+After a live scan, the library indexes tags locally in the background. Use **Stop** to pause indexing and **Scan** to restart it. Search with ordinary words or add filters such as `artist:"DJ Shadow"`, `album:"Black Sands"`, `genre:Downtempo`, `year:1996` or `format:flac`. Use **Details…** for missing tags. Right-click a result to locate it in the library tree.
+
+Select rows with Shift or Cmd/Ctrl. Drag selections into a playlist, including repeated tracks, or choose **Add all** within an artist, album or folder. Drag selected entries to reorder them. Use the column menu to choose fields and drag header edges to resize. The editor’s **Shuffle** saves the new order. Use **Undo** to reverse it.
+
+Double-click a track to listen. Space plays or pauses, Alt + Left/Right changes track and Esc stops playback. **Play playlist** queues the available tracks. Playback shuffle and repeat leave the saved order alone. Switching workspaces stops playback.
+
+**Playlist…** offers import, export, rename, duplication and deletion. Relink an unresolved entry by selecting it and the intended library track. **Devices…** assigns lists to registered players and authorises a separate catalogue. Use **Review changes** to select required transfers and playlist operations. Player conflicts require another filename or resolution outside RockSync. See the [sync contract](docs/sync-contract.md).
+
 ## Checking tags for Rockbox
 
 Choose **Check tags…** in the Library pane or **File → Check Library Tags…**. RockSync reads the audio files in the current library listing. The check runs locally on demand, works without a player and leaves your files and sync selections untouched. You can stop it at any time.
@@ -75,7 +87,7 @@ After editing tags in your preferred editor, use **Check again**. If you added, 
 
 ## Organising albums by artist
 
-**Organise…** (File → Organise Albums) reads local tags on demand. Opening the app, scanning and connecting a player do not run the tag reader. Back up your library before moving folders.
+**Organise…** (File → Organise Albums) reads local tags on demand. Background search indexing can also read local tags after a scan. Back up your library before moving folders.
 
 1. Check the preview. Each proposed path keeps the existing album folder name under an artist folder at the library root. Consistent track credits use **Artist**. Different credits, featured guests and compilations use **Album Artist** when there is a clear shared value. Common disc folders such as `CD 1` and `Disc 2` stay inside the album.
 2. Use **Show skipped** for loose tracks, unclear tags, unsafe paths, existing destinations and albums already in place. Unsupported filename punctuation in an artist name becomes a hyphen. RockSync never merges two albums.

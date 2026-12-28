@@ -150,3 +150,36 @@
     flex-wrap: wrap;
   }
 }
+.playerBar {
+  padding: 7px 10px;
+  gap: 8px;
+  background: var(--surface-raised);
+}
+.playerBar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.playerBar input[type="range"] {
+  width: 85px;
+  padding: 0;
+  accent-color: var(--accent);
+  background: transparent;
+  border: none;
+}
+.playerBar input[aria-label="Seek"] {
+  width: clamp(90px, 18vw, 360px);
+}
+.playerBar .nowPlaying {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 135px;
+}
+.playerBar button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+.playerBar .blocked {
+  min-width: 180px;
+}

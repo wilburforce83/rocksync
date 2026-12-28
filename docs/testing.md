@@ -62,3 +62,16 @@ Run `ROCKSYNC_SEARCH_BENCH=1 npx --no-install vitest run tests/integration/music
 | 100,000 | 21,549 | 734 | 5.30 | 15.46 |
 
 Each size used a fresh local SQLite file and synthetic FLAC headers with comments, without audio frames. Both indexing timings start after the live scan and include rebuilding the in-memory index. The second run changed one file. Search measures 40 calls across eight queries including broad year and genre matches. These are single-run engine measurements. They exclude IPC, debounce, display and physical media latency.
+
+## Playlist and playback checks
+
+The [dark](screenshots/playlists-dark.png) and [light](screenshots/playlists-light.png) views use the synthetic Electron preload. Regenerate them with `ROCKSYNC_CAPTURE_PLAYLISTS=1 npm run test:e2e:gui`. The isolated GUI exercises multi-selection, addition, duplicates, undo, redo, playback and volume.
+
+Run `npm run package` then `npm run test:e2e:package`. The default test generates a silent WAV and a corrupt MP3. Set `ROCKSYNC_CODEC_MATRIX=1` with a local FFmpeg test tool to generate the additional silent fixtures in the temporary test directory. FFmpeg is never called or distributed by RockSync.
+
+| Platform | Package and playback observations for the playlist milestone |
+| --- | --- |
+| macOS Apple Silicon | Forge package built. The packaged ASAR loaded in the development Electron runtime played and sought in WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC and M4A. A corrupt MP3 reported a media error. |
+| macOS Intel, Windows and Linux | Pending platform-specific runs. Record each codec, particularly AAC and M4A. |
+
+The checks use muted synthetic media and verify the playback clock, seeking, volume property and unchanged WAV bytes. They do not assess audible output, signing, installer launch or hardware support. The macOS FAT32 and exFAT image checks exercise staged playlist interruption, guarded cleanup and successful retry. The player acceptance procedure still requires owner approval.

@@ -1792,6 +1792,14 @@ export default function App() {
               </button>
             </header>
             <dl className="shortcuts">
+              <dt>Synchronisation / Playlists</dt>
+              <dd>Cmd / Ctrl + 1 / 2</dd>
+              <dt>Play or pause in Playlists</dt>
+              <dd>Space</dd>
+              <dt>Previous / next track</dt>
+              <dd>Alt + ← / →</dd>
+              <dt>Stop playback</dt>
+              <dd>Esc</dd>
               <dt>Choose library</dt>
               <dd>Cmd / Ctrl + O</dd>
               <dt>Scan library</dt>

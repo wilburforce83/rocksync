@@ -94,6 +94,20 @@ export default function HelpPanel({ close, openShortcuts }: HelpPanelProps) {
           </section>
 
           <section>
+            <h3>Playlists and playback</h3>
+            <p>
+              Open Playlists to search the library. Select several rows with Shift or Cmd / Ctrl,
+              then drag them into a playlist. Double-click a track to listen. Play playlist uses a
+              separate queue. The lower Shuffle control changes playback, while Shuffle beneath the
+              playlist changes the saved order.
+            </p>
+            <p>
+              Use Devices… to assign a playlist and approve the catalogue on each player. Choose
+              Review changes to check the required audio transfers and tick the playlists to
+              publish. The Playlist… menu also imports and exports local files.
+            </p>
+          </section>
+          <section>
             <h3>Checking tags</h3>
             <p>
               Choose Check tags… in the Library pane to find missing titles, artists, albums, track
