@@ -1,0 +1,13 @@
+# Playlist milestone audit and implementation plan
+
+Reviewed 28 December 2026 at 5f0fb07 before implementation. The private brief and public specification agree on the original v1 scope. The public copy additionally describes the shipped single-write exception. The new brief explicitly extends that scope with read-only auditioning and a separately approved catalogue. Neither the music grant nor the single-write exception should expand. Stop for owner review if the work would require changing a further product requirement, architecture or safety guarantee.
+
+## Findings and sequence
+
+1. **Search**. The scanner already produces live generations and file evidence. Startup cache is display-only. The organiser uses music-metadata on no-follow handles. Add an incremental, cancellable background consumer and a versioned SQLite track cache in AppDatabase. Build a Unicode search index from it, independent of SQLite extensions. Expose typed queries and progress through main and preload. Test cache reuse, stale evidence and synthetic 10k–100k workloads.
+2. **Editing**. The library row uses a constant ID even when the user changes roots. Key track references by library root identity and validated path. Add playlist and ordered entry tables, preserve duplicates and unresolved references, and update references inside finishAlbumMove. Reuse App, native View commands, workbench panes, splitter, tokens and menu conventions. Test restarts and editing with and without a player.
+3. **Device sync**. Add separate profile catalogue grants, assignments and verified export records. Extend manual planning, capacity, immutable operations, review, executor and journal recovery. Union dependencies once, honour exclusions and guard removals. Reuse verified staging and exclusive rollback. Block ambiguous destinations, unsupported replacements and cross-volume paths. Test faults and temporary volumes.
+4. **Interchange**. Native pickers, bounded UTF-8 input, pure inventory resolution and explicit relinking. Use the same relative path generator for reviewed player publication and Rockbox export. Test round trips and hostile input.
+5. **Playback**. Use Electron media controls with main-mediated reads restricted to current inventory tracks. Test controls, stale references and synthetic media in the isolated package. Capture both themes and extend the physical acceptance matrix.
+
+Run npm run check before each commit. Exercise existing Vitest, Electron GUI and packaged smoke infrastructure, audits and platform checks where available. No real library, physical player or firmware access. Record limitations separately from observed results.
