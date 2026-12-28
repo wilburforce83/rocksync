@@ -239,6 +239,112 @@ it("opens from cache and limits automatic checks to inventory, including preflig
   expect(await fs.readFile(target)).toEqual(Buffer.alloc(fixture.length, 8));
 }, 30000);
 
+it("hashes only assigned playlist tracks in a playlist-scoped review", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-playlist-plan-"));
+  const library = path.join(root, "library");
+  const device = path.join(root, "player");
+  const music = "Wanted/track.flac";
+  const required = "Required/track.flac";
+  const unrelated = "Unrelated/track.flac";
+  await fs.mkdir(path.join(library, "Wanted"), { recursive: true });
+  await fs.mkdir(path.join(library, "Required"), { recursive: true });
+  await fs.mkdir(path.join(library, "Unrelated"), { recursive: true });
+  await fs.mkdir(path.join(device, "Music", "Wanted"), { recursive: true });
+  await fs.mkdir(path.join(device, "Music", "Unrelated"), { recursive: true });
+  await fs.mkdir(path.join(device, "Playlists"));
+  const bytes = Buffer.from("synthetic playlist audio");
+  await fs.writeFile(path.join(library, music), bytes);
+  await fs.writeFile(path.join(library, required), Buffer.from("required audio"));
+  await fs.writeFile(path.join(library, unrelated), Buffer.from("unrelated audio"));
+  await fs.writeFile(path.join(device, "Music", music), bytes);
+  await fs.writeFile(path.join(device, "Music", unrelated), Buffer.from("unrelated audio"));
+  const volume: MountedVolume = {
+    id: "playlist-player",
+    label: "Playlist player",
+    mountPath: device,
+    volumeIdentity: "uuid:playlist-player",
+    identityConfidence: "high",
+    isRemovable: true,
+    isSystem: false,
+    isReadOnly: false,
+    rockboxIndicator: "not-found",
+  };
+  list.mockResolvedValue([volume]);
+  const profile = await registerDevice({
+    volumeRoot: device,
+    musicRelativePath: "Music",
+    label: "Playlist player",
+    volumeId: volume.volumeIdentity,
+  });
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.saveScanCache("library:primary", await scanDirectory(library, { rootKind: "library" }));
+  db.upsertDeviceProfile({ ...profile, autoSyncEnabled: false });
+  db.replaceSelectionRules([{ relativePath: "", scope: "folder", state: "include" }], profile.id);
+  const musicHash = await sha256File(path.join(library, music));
+  db.upsertManagedEntry({
+    profileId: profile.id,
+    relativePath: music,
+    sourceSha256: musicHash,
+    deviceSha256: musicHash,
+    bytes: BigInt(bytes.length),
+    verifiedAtMs: Date.now(),
+  });
+  const playlist = db.playlists.edit(
+    library,
+    {
+      kind: "save",
+      playlist: {
+        id: "",
+        name: "Hot",
+        modified: 0,
+        entries: [{ path: music }, { path: required }],
+      },
+    },
+    new Map([
+      [music, true],
+      [required, true],
+    ]),
+  );
+  db.exports.authorise(profile.id, "Playlists");
+  db.exports.assign(profile.id, playlist, true);
+  db.close();
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  await invoke("app:get-snapshot", true);
+  vi.mocked(sha256File).mockClear();
+
+  const plan = await invoke<SyncPlan>("plan:build", profile.id, volume.id, undefined, true);
+  expect(plan.blocked).toBe(false);
+  expect(plan.operations.map((operation) => operation.action)).toEqual(["add", "publish"]);
+  expect(plan.operations.map((operation) => operation.relativePath)).toEqual([
+    required,
+    "Hot.m3u8",
+  ]);
+  expect(
+    vi
+      .mocked(sha256File)
+      .mock.calls.map(([file]) => file)
+      .sort(),
+  ).toEqual(
+    [
+      path.join(device, "Music", music),
+      path.join(library, music),
+      path.join(library, required),
+    ].sort(),
+  );
+  expect(
+    vi
+      .mocked(sha256File)
+      .mock.calls.some(([file]) => file === path.join(device, "Music", unrelated)),
+  ).toBe(false);
+  expect(
+    vi.mocked(sha256File).mock.calls.some(([file]) => file === path.join(library, unrelated)),
+  ).toBe(false);
+}, 30000);
+
 it("discards the cached library when its root is offline", async () => {
   vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
   vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");

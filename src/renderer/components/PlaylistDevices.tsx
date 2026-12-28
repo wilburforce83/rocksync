@@ -88,7 +88,7 @@ export default function PlaylistDevices({
         </header>
         <p className="reviewFooter">
           {snapshot.deviceProfiles.length
-            ? "Tick each player to include this playlist in Review changes. Unticking leaves all files in place."
+            ? "Tick each player to include this playlist in playlist review. Unticking leaves all files in place."
             : "Set up a player in Synchronisation first."}
         </p>
         {snapshot.deviceProfiles.map((profile) => (

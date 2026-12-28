@@ -856,7 +856,7 @@ export default function App() {
     setReviewedOperationIds(initialReviewSelection(nextPlan, incomingStates));
   }
 
-  async function openReview(removalPaths?: string[]) {
+  async function openReview(removalPaths?: string[], playlistOnly = false) {
     if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a registered device volume before reviewing changes.");
@@ -870,9 +870,16 @@ export default function App() {
     setBusy(true);
     setPlanning(true);
     setPlanProgress(undefined);
-    setMessage("Preparing review details… checking files and free space.");
+    setMessage(
+      `Preparing ${playlistOnly ? "playlist " : ""}review details… checking files and free space.`,
+    );
     try {
-      const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id, removalPaths);
+      const nextPlan = await window.rocksync.buildPlan(
+        profile.id,
+        selectedVolume.id,
+        removalPaths,
+        playlistOnly,
+      );
       if (!nextPlan) {
         setMessage("Choose and scan a library before building a plan.");
         return;
@@ -1011,7 +1018,7 @@ export default function App() {
     }
   }
 
-  async function beginSynchronise() {
+  async function beginSynchronise(playlistOnly = false) {
     if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a device before synchronising.");
@@ -1025,9 +1032,16 @@ export default function App() {
     setBusy(true);
     setPlanning(true);
     setPlanProgress(undefined);
-    setMessage("Preparing synchronisation… checking files and free space.");
+    setMessage(
+      `Preparing ${playlistOnly ? "playlist " : ""}synchronisation… checking files and free space.`,
+    );
     try {
-      const nextPlan = await window.rocksync.buildPlan(profile.id, selectedVolume.id);
+      const nextPlan = await window.rocksync.buildPlan(
+        profile.id,
+        selectedVolume.id,
+        undefined,
+        playlistOnly,
+      );
       if (!nextPlan) {
         setMessage("Choose and scan a music library first.");
         return;
@@ -1445,27 +1459,35 @@ export default function App() {
                 className="reviewButton"
                 disabled={actionDisabled}
                 onClick={() =>
-                  pendingAlbums && !needsRecovery ? reviewAlbums() : void openReview()
+                  pendingAlbums && !needsRecovery
+                    ? reviewAlbums()
+                    : void openReview(undefined, music)
                 }
                 title={
                   needsRecovery
                     ? "Review interrupted sync"
-                    : unavailable || "Compare library and device files"
+                    : unavailable ||
+                      (music
+                        ? "Compare assigned playlist tracks and catalogue files"
+                        : "Compare library and device files")
                 }
               >
-                Review changes
+                {music ? "Review playlist changes" : "Review changes"}
               </button>
               <button
                 type="button"
                 className="syncButton"
                 disabled={actionDisabled}
                 onClick={() =>
-                  pendingAlbums && !needsRecovery ? reviewAlbums() : void beginSynchronise()
+                  pendingAlbums && !needsRecovery ? reviewAlbums() : void beginSynchronise(music)
                 }
                 title={
                   needsRecovery
                     ? "Review interrupted sync"
-                    : unavailable || "Show the transfer summary"
+                    : unavailable ||
+                      (music
+                        ? "Show the assigned playlist transfer summary"
+                        : "Show the transfer summary")
                 }
               >
                 {autoChecking
@@ -1474,7 +1496,9 @@ export default function App() {
                     ? "Syncing…"
                     : profile?.syncPaused
                       ? "Resume sync"
-                      : "Synchronise"}
+                      : music
+                        ? "Synchronise playlists"
+                        : "Synchronise"}
               </button>
             </>
           )}

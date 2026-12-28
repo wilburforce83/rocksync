@@ -84,6 +84,7 @@ export interface RockSyncApi {
     profileId: string,
     volumeId: string,
     removalPaths?: string[],
+    playlistOnly?: boolean,
   ): Promise<PlanPreview | undefined>;
   reviewPlan(planId: string, operationIds: string[]): Promise<SyncPlan>;
   executePlan(planId: string): Promise<ExecutionReport>;

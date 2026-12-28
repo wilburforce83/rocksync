@@ -36,6 +36,8 @@ TrackIndex builds trigram postings for one live generation. This avoids relying 
 
 Schema 5 uses a stable playlist ID, library key, name and creation and modification times. Entry position within the list identifies each occurrence. Unmatched labels have no path authority. The main process accepts additions only from its current inventory, preserves existing missing references, rejects stale revisions and saves each edit in one transaction. Approved album relocation revises matching paths in the same transaction as the selection changes. Selecting a different library opens a separate playlist collection. The current product has no whole-library relocation command.
 
+The Playlists workspace sends a playlist-scoped review request. The main process still enumerates the complete authorised music directory and validates the mounted volume, marker and path safety. Content hashes are restricted to assigned playlist tracks and missing audio required before publication. The Synchronisation workspace continues to compare the full selected file set.
+
 View → Playlists opens the two panes. Search and browser sort affect only the library. Explicit order operations change playlist entries. Undo and redo cover the last 20 entry changes in the current editor session. The device column reports inventory presence only. Review still verifies the content.
 
 ## Playlist interchange

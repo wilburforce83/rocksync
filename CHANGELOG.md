@@ -6,6 +6,7 @@ All notable changes to RockSync are recorded here.
 
 - Added background metadata indexing, local search and an ordered playlist editor with offline playback.
 - Added desktop M3U interchange, separate device catalogue approval and reviewed Rockbox M3U8 publication. Automatic copying remains limited to the original manual selections.
+- Added playlist-scoped review from the Playlists workspace. It still scans the authorised music directory for safety, then hashes only assigned playlist tracks and their required transfers. The Synchronisation workspace keeps full file comparison.
 - Extended the synthetic test suite, disk-image checks and physical acceptance procedure. See [testing](docs/testing.md) for measured search performance and outstanding platform checks.
 
 ## 0.1.0-alpha.6
