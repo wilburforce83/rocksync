@@ -35,6 +35,9 @@ export type WindowCommand =
   | "shortcuts";
 
 export interface RockSyncApi {
+  musicPage(generation: string, offset: number): Promise<import("./music").MusicPage>;
+  searchMusic(generation: string, query: string): Promise<number[]>;
+  stopIndex(generation: string): Promise<void>;
   checkTags(): Promise<TagReport>;
   stopTagCheck(): Promise<void>;
   onTagProgress(callback: (progress: TagProgress) => void): () => void;

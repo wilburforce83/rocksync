@@ -3,6 +3,9 @@ import type { RockSyncApi } from "../shared/ipc";
 import type { SelectionRule, RecoveryProgress } from "../shared/types";
 
 const api: RockSyncApi = {
+  musicPage: (generation, offset) => ipcRenderer.invoke("music:page", generation, offset),
+  searchMusic: (generation, query) => ipcRenderer.invoke("music:search", generation, query),
+  stopIndex: (generation) => ipcRenderer.invoke("music:stop", generation),
   checkTags: () => ipcRenderer.invoke("tags:check"),
   stopTagCheck: () => ipcRenderer.invoke("tags:stop"),
   revealTrack: (generationId, relativePath) =>

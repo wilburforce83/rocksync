@@ -36,6 +36,7 @@ export interface TrackTags extends Credits {
   discs?: number;
   year?: number;
   genres?: string[];
+  duration?: number;
 }
 
 export async function readCredits(filename: string, signal: AbortSignal): Promise<TrackTags> {
@@ -67,6 +68,7 @@ export async function readCredits(filename: string, signal: AbortSignal): Promis
       discs: common.discTotal,
       year: common.year,
       genres: common.genres,
+      duration: format.duration,
     };
   } finally {
     await tokenizer.close();

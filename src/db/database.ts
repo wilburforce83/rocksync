@@ -1,3 +1,4 @@
+import { MusicCache } from "../music/catalogue";
 import { DatabaseSync } from "node:sqlite";
 import { deserialiseScan, serialiseScan } from "../shared/types";
 import type {
@@ -17,12 +18,14 @@ import type { FolderMove } from "../shared/organise";
 import type { JournalEntry } from "../sync/journal";
 
 export class AppDatabase {
+  readonly music: MusicCache;
   private readonly db: DatabaseSync;
 
   public constructor(filePath: string) {
     this.db = new DatabaseSync(filePath);
     this.db.exec("PRAGMA journal_mode = WAL");
     this.migrate();
+    this.music = new MusicCache(this.db);
   }
 
   private migrate(): void {

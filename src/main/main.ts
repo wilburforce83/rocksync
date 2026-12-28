@@ -1,3 +1,4 @@
+import { MusicCatalogue } from "../music/catalogue";
 import {
   app,
   BrowserWindow,
@@ -63,6 +64,7 @@ import {
 if (started) app.quit();
 
 let database: AppDatabase;
+let catalogue: MusicCatalogue | undefined;
 let currentScan: ScanResult | undefined;
 // Cached rows are for browsing only. Only a live scan can populate currentScan.
 let startupCache: ScanResult | undefined;
@@ -100,6 +102,9 @@ let albumPlan: { organiser: Organiser; device: boolean } | undefined;
 const librarySafeChannels = new Set([
   "organise:stop",
   "tags:stop",
+  "music:page",
+  "music:search",
+  "music:stop",
   "app:get-snapshot",
   "device:list-volumes",
   "window:appearance",
@@ -502,7 +507,10 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
     currentScan = undefined;
     throw error;
   });
+  if (database.getLibrary()?.rootPath !== result.root || isShuttingDown)
+    throw new Error("Library changed.");
   currentScan = result;
+  startIndex(result);
   database.upsertLibrary({
     ...library,
     lastScanGeneration: result.generationId,
@@ -1280,6 +1288,7 @@ app.on("before-quit", (event) => {
   const firstAttempt = !isShuttingDown;
   isShuttingDown = true;
   if (volumePollTimer) clearInterval(volumePollTimer);
+  catalogue?.stop.abort();
   shutdown.abort();
   manualPlanning?.abort();
   libraryTask?.stop.abort();
@@ -1888,4 +1897,35 @@ handle("organise:apply", (event, id: unknown, items: unknown) => {
     }
     return result;
   });
+});
+
+function startIndex(scan: ScanResult) {
+  catalogue?.stop.abort();
+  catalogue = new MusicCatalogue(scan);
+  void track(catalogue.run(database.music));
+}
+function liveMusic(generation: unknown) {
+  if (
+    !catalogue ||
+    catalogue.scan !== currentScan ||
+    currentScan.generationId !== generation ||
+    currentScan.root !== database.getLibrary()?.rootPath
+  )
+    throw new Error("Scan the library again.");
+  return catalogue;
+}
+handle("music:page", (event, generation: unknown, offset: unknown) => {
+  assertTrustedSender(event);
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0)
+    throw new Error("Invalid offset.");
+  return liveMusic(generation).page(offset);
+});
+handle("music:search", (event, generation: unknown, query: unknown) => {
+  assertTrustedSender(event);
+  if (typeof query !== "string" || query.length > 256) throw new Error("Invalid search.");
+  return liveMusic(generation).index.search(query);
+});
+handle("music:stop", (event, generation: unknown) => {
+  assertTrustedSender(event);
+  liveMusic(generation).stop.abort();
 });
