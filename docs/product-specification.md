@@ -244,7 +244,7 @@ Master deletion is not a supported operation. A directory removed from the maste
 3. Compute SHA-256 for candidate content comparisons, every copied file and any file that will be overwritten, removed or adopted. Cache hashes keyed to stable evidence and invalidate on size/time/identity change. A cached result must not authorise a destructive action without revalidating current content.
 4. Compare content independently of absolute host paths. Treat canonically equivalent NFC/NFD spellings across the library and device as one logical path while retaining each root's real display spelling for I/O. Conservative case and Unicode comparison still detects distinct spellings within one root; do not silently merge or rename those files. Flag genuine collisions for review.
 5. Keep the verified baseline and ownership records in local SQLite. Store only relative paths, fingerprints, profile ID and operation history needed to reconcile. Do not make the device marker an authoritative full manifest.
-6. A scan has a generation ID and completeness status. Failed/incomplete subtree enumeration is not evidence that files are absent. Use fresh evidence to recheck every operation before commit. A scan that detects a missing or replaced root blocks execution.
+6. A scan has a generation ID and completeness status. Failed/incomplete subtree enumeration is not evidence that files are absent. Use fresh evidence to recheck every approved operation before commit; execution need not re-hash unrelated files after review. A scan that detects a missing or replaced root blocks execution.
 7. Treat unrecognised or legacy content conservatively; never delete files based on extension or path alone.
 
 ### 5.4 Copy/commit/recovery sequence

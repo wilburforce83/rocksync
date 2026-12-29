@@ -414,6 +414,18 @@ it("builds a manual add-only plan without hashing existing device files", async 
   expect(plan.operations.map((operation) => operation.action)).toEqual(["add"]);
   expect(plan.operations[0].relativePath).toBe("new.flac");
   expect(sha256File).not.toHaveBeenCalled();
+
+  await invoke("plan:review", plan.id, [plan.operations[0].id]);
+  vi.mocked(scanDirectory).mockClear();
+  vi.mocked(sha256File).mockClear();
+  expect(await invoke("plan:execute", plan.id)).toMatchObject({
+    state: "completed",
+    completedOperations: 1,
+  });
+  // Execution verifies each approved copy while it transfers. It must not walk
+  // and hash the complete library/device again after the review was approved.
+  expect(scanDirectory).not.toHaveBeenCalled();
+  expect(sha256File).not.toHaveBeenCalled();
 }, 30000);
 
 it("discards the cached library when its root is offline", async () => {
@@ -652,7 +664,16 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   const changed = await remove(["87.flac"]);
   await invoke("plan:review", changed.id, ["remove:87.flac"]);
   await fs.writeFile(path.join(device, "87.flac"), "device changed independently");
-  await expect(invoke("plan:execute", changed.id)).rejects.toThrow(/changed/);
+  expect(await invoke<{ state: string; error?: string }>("plan:execute", changed.id)).toMatchObject(
+    {
+      state: "failed",
+      error: expect.stringMatching(/changed|verification/i),
+    },
+  );
+  expect(await cleanup()).toMatchObject({
+    cleanedOperations: 1,
+    remainingJobs: 0,
+  });
   await expect(remove(["87.flac"])).rejects.toThrow(/Cannot remove/);
   const blocked = await build();
   expect(blocked.blocked).toBe(true);

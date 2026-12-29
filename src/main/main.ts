@@ -107,9 +107,6 @@ const mounts = new Mounts(() => discovery);
 const planEvidence = new Map<
   string,
   {
-    paths: Set<string>;
-    devicePaths?: Set<string>;
-    playlistOnly: boolean;
     removalOnly: boolean;
     assertMount: () => Promise<void>;
   }
@@ -648,52 +645,6 @@ function indexEvidence(files: Map<string, FileEvidence>) {
   );
 }
 
-async function assertFreshPlanEvidence(plan: SyncPlan, signal: AbortSignal): Promise<void> {
-  if (!plan.libraryEvidenceHash || !plan.deviceEvidenceHash)
-    throw new Error("The plan has no complete evidence fingerprint; build a fresh plan.");
-  const libraryScan = await scanDirectory(plan.libraryRoot, { rootKind: "library", signal });
-  const deviceScan = await scanDirectory(plan.deviceMusicRoot, { rootKind: "device", signal });
-  const evidence = planEvidence.get(plan.id);
-  const scannedDeviceFiles = await hashScanFiles(
-    plan.deviceMusicRoot,
-    deviceScan,
-    plan.profileId,
-    evidence?.devicePaths,
-    (progress) =>
-      reportPlanProgress(
-        "hashing-device",
-        progress.completed,
-        progress.total,
-        progress.relativePath,
-      ),
-    signal,
-  );
-  const deviceFiles = evidence?.playlistOnly
-    ? restrictEvidence(scannedDeviceFiles, evidence.devicePaths ?? new Set())
-    : scannedDeviceFiles;
-  const scannedLibraryFiles = await hashScanFiles(
-    plan.libraryRoot,
-    libraryScan,
-    plan.profileId,
-    evidence?.paths,
-    (progress) =>
-      reportPlanProgress(
-        "hashing-library",
-        progress.completed,
-        progress.total,
-        progress.relativePath,
-      ),
-    signal,
-  );
-  const libraryFiles = evidence?.playlistOnly
-    ? restrictEvidence(scannedLibraryFiles, evidence.paths)
-    : scannedLibraryFiles;
-  if (hashEvidence(libraryFiles) !== plan.libraryEvidenceHash)
-    throw new Error("The library changed after review; build a fresh plan.");
-  if (hashEvidence(deviceFiles) !== plan.deviceEvidenceHash)
-    throw new Error("The device contents changed after review; build a fresh plan.");
-}
-
 function getMountedProfile(
   profileId: string,
   volumeId: string,
@@ -1079,9 +1030,6 @@ async function buildPlanForDevice(
   }
   plans.set(plan.id, plan);
   planEvidence.set(plan.id, {
-    paths: libraryHashPaths,
-    devicePaths,
-    playlistOnly,
     removalOnly: !!removalScope,
     assertMount,
   });
@@ -1150,7 +1098,9 @@ async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
       )
         throw new Error("The player playlist changed after review.");
     }
-    await assertFreshPlanEvidence(plan, session.signal);
+    // Do not repeat the complete library/device evidence pass here. Every approved
+    // operation revalidates its own source, destination and mount immediately
+    // before commit; an unrelated file cannot affect the reviewed transfer.
     await evidence.assertMount();
     const capacity = await readCapacity(musicRoot);
     const journal = new SqliteJournal(database);

@@ -948,8 +948,8 @@ export default function App() {
     if (reclaiming) setRemovals(undefined);
     setMessage(
       reclaiming
-        ? "Checking originals and device copies before removal…"
-        : "Verifying the library and device before copying…",
+        ? "Checking selected originals before removal…"
+        : "Starting the approved transfer…",
     );
     try {
       const result = await window.rocksync.executePlan(executablePlan.id);

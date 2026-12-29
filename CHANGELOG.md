@@ -9,6 +9,11 @@ All notable changes to RockSync are recorded here.
 - Added playlist-scoped review from the Playlists workspace. It still scans the authorised music directory for safety, then hashes only assigned playlist tracks and their required transfers. Review changes retains full file comparison.
 - Extended the synthetic test suite, disk-image checks and physical acceptance procedure. See [testing](docs/testing.md) for measured search performance and outstanding platform checks.
 
+## 0.1.0-alpha.9
+
+- Removed the duplicate whole-library/device evidence pass that ran after a reviewed plan was approved. Each approved operation still rechecks its own source, destination, mount and capacity immediately before commit.
+- Added a regression covering reviewed execution so approval proceeds directly to the verified transfer without rereading unrelated files.
+
 ## 0.1.0-alpha.8
 
 - Fixed canonical Unicode path matching between library and device files. NFC and NFD spellings are matched as one logical path while their real on-disk spelling is retained for safe reads, transfers and removals. Distinct case or Unicode spellings within one root remain blocked for review.
