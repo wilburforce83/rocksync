@@ -65,9 +65,11 @@ Each size used a fresh local SQLite file and synthetic FLAC headers with comment
 
 ## Playlist and playback checks
 
-On 28 December 2026, `ROCKSYNC_MAC_IMAGES=1 ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 ROCKSYNC_SEARCH_BENCH=1 npm run check` passed all 154 tests in 32 files, type checking, linting and formatting on macOS Apple Silicon. The separate Electron GUI and packaged smoke tests also passed.
+On 29 December 2026, `npm run check` passed 150 tests, with 5 platform-conditional skips, in 32 files, together with type checking, linting and formatting on macOS Apple Silicon. The separate Electron GUI and packaged smoke tests also passed.
 
-The latest playlist-scoped review regression passed as part of the suite. It scans the complete synthetic device inventory, hashes the two assigned tracks and one required library transfer, and does not read an unrelated device or library track. The normal Synchronisation workspace retains full file comparison.
+The latest playlist-scoped review regression passed as part of the suite. It scans the complete synthetic device inventory, hashes the two assigned tracks and one required library transfer, and does not read an unrelated device or library track. The normal Synchronisation workspace uses the safe-add-only plan, while Review changes retains full file comparison.
+
+The add-only regression passed as part of the suite. It found a new synthetic library track, proposed one add operation and performed zero content reads of an existing device track. The full comparison path remains covered by the manual review and removal tests.
 
 The [dark](screenshots/playlists-dark.png) and [light](screenshots/playlists-light.png) views use the synthetic Electron preload. Regenerate them with `ROCKSYNC_CAPTURE_PLAYLISTS=1 npm run test:e2e:gui`. The isolated GUI exercises multi-selection, addition, duplicates, undo, redo, playback and volume.
 

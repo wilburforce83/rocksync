@@ -316,7 +316,7 @@ it("hashes only assigned playlist tracks in a playlist-scoped review", async () 
   await invoke("app:get-snapshot", true);
   vi.mocked(sha256File).mockClear();
 
-  const plan = await invoke<SyncPlan>("plan:build", profile.id, volume.id, undefined, true);
+  const plan = await invoke<SyncPlan>("plan:build", profile.id, volume.id, undefined, "playlist");
   expect(plan.blocked).toBe(false);
   expect(plan.operations.map((operation) => operation.action)).toEqual(["add", "publish"]);
   expect(plan.operations.map((operation) => operation.relativePath)).toEqual([
@@ -343,6 +343,77 @@ it("hashes only assigned playlist tracks in a playlist-scoped review", async () 
   expect(
     vi.mocked(sha256File).mock.calls.some(([file]) => file === path.join(library, unrelated)),
   ).toBe(false);
+}, 30000);
+
+it("builds a manual add-only plan without hashing existing device files", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-add-only-"));
+  const library = path.join(root, "library");
+  const device = path.join(root, "player");
+  await fs.mkdir(library);
+  await fs.mkdir(device);
+  const existing = Buffer.from("existing managed audio");
+  await fs.writeFile(path.join(library, "existing.flac"), existing);
+  await fs.writeFile(path.join(device, "existing.flac"), existing);
+  await fs.writeFile(path.join(library, "new.flac"), Buffer.from("new audio"));
+  const volume: MountedVolume = {
+    id: "add-only-player",
+    label: "Add-only player",
+    mountPath: device,
+    volumeIdentity: "uuid:add-only-player",
+    identityConfidence: "high",
+    isRemovable: true,
+    isSystem: false,
+    isReadOnly: false,
+    rockboxIndicator: "not-found",
+  };
+  list.mockResolvedValue([volume]);
+  const profile = await registerDevice({
+    volumeRoot: device,
+    musicRelativePath: "",
+    label: "Add-only player",
+    volumeId: volume.volumeIdentity,
+  });
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.saveScanCache("library:primary", await scanDirectory(library, { rootKind: "library" }));
+  db.upsertDeviceProfile({ ...profile, autoSyncEnabled: false });
+  db.replaceSelectionRules([{ relativePath: "", scope: "folder", state: "include" }], profile.id);
+  const hash = await sha256File(path.join(library, "existing.flac"));
+  db.upsertManagedEntry({
+    profileId: profile.id,
+    relativePath: "existing.flac",
+    sourceSha256: hash,
+    deviceSha256: hash,
+    bytes: BigInt(existing.length),
+    verifiedAtMs: Date.now(),
+  });
+  const playlist = db.playlists.edit(
+    library,
+    {
+      kind: "save",
+      playlist: {
+        id: "",
+        name: "New songs",
+        modified: 0,
+        entries: [{ path: "new.flac" }],
+      },
+    },
+    new Map([["new.flac", true]]),
+  );
+  db.exports.assign(profile.id, playlist, true);
+  db.close();
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  await invoke("app:get-snapshot", true);
+  vi.mocked(sha256File).mockClear();
+
+  const plan = await invoke<SyncPlan>("plan:build", profile.id, volume.id, undefined, "add-only");
+  expect(plan.blocked).toBe(false);
+  expect(plan.operations.map((operation) => operation.action)).toEqual(["add"]);
+  expect(plan.operations[0].relativePath).toBe("new.flac");
+  expect(sha256File).not.toHaveBeenCalled();
 }, 30000);
 
 it("discards the cached library when its root is offline", async () => {

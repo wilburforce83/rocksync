@@ -205,6 +205,8 @@ export interface TransferInfo {
 
 export type PlanPreview = SyncPlan & { transferInfo?: TransferInfo };
 
+export type PlanMode = "full" | "add-only" | "playlist";
+
 export interface ExecutionReport {
   state: "completed" | "paused" | "cancelled" | "failed";
   completedOperations: number;

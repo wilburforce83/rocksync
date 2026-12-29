@@ -79,6 +79,7 @@ import {
   type RecoveryDetail,
   type RecoveryCleanupSummary,
   type PlanProgressPhase,
+  type PlanMode,
 } from "../shared/types";
 
 if (started) app.quit();
@@ -711,9 +712,12 @@ async function buildPlanForDevice(
   {
     removalScope,
     automatic = false,
-    playlistOnly = false,
-  }: { removalScope?: Set<string>; automatic?: boolean; playlistOnly?: boolean } = {},
+    mode = "full",
+  }: { removalScope?: Set<string>; automatic?: boolean; mode?: PlanMode } = {},
 ): Promise<SyncPlan | undefined> {
+  const addOnly = mode === "add-only";
+  const playlistOnly = mode === "playlist";
+  const fastAddOnly = automatic || addOnly;
   if (startupRefresh) throw new Error("Wait for the library refresh to finish.");
   if (recovering || database.hasRecoveryJobs(profileId))
     throw new Error("Resolve the interrupted sync before preparing another transfer.");
@@ -768,7 +772,7 @@ async function buildPlanForDevice(
     desired.conflicts.push("No playlists are assigned to this device.");
   let devicePaths = playlistOnly
     ? new Set(desired.tracks)
-    : automatic
+    : fastAddOnly
       ? new Set<string>()
       : removalScope;
   if (!devicePaths && deferredFolders.size) {
@@ -799,10 +803,10 @@ async function buildPlanForDevice(
     : scannedDeviceFiles;
   const libraryHashPaths = playlistOnly
     ? new Set(desired.tracks)
-    : automatic
+    : fastAddOnly
       ? new Set<string>()
       : (removalScope ?? new Set<string>());
-  if (!automatic && !playlistOnly && !removalScope) {
+  if (!automatic && !addOnly && !playlistOnly && !removalScope) {
     for (const entry of startedScan.entries) {
       if (
         entry.kind === "file" &&
@@ -854,7 +858,7 @@ async function buildPlanForDevice(
     device: deviceFiles,
     baseline,
     managed,
-    automatic: automatic
+    automatic: fastAddOnly
       ? new Map(managedEntries.map((entry) => [entry.relativePath, entry]))
       : undefined,
     removalScope,
@@ -863,7 +867,7 @@ async function buildPlanForDevice(
   const operations: PlanOperation[] = domainResult.operations.map((operation) => ({
     ...operation,
     approved: false,
-    ...(desired.tracks.has(operation.relativePath)
+    ...(!addOnly && desired.tracks.has(operation.relativePath)
       ? {
           playlistDependency: true,
           reason: operation.reason + " Required by an assigned playlist.",
@@ -949,7 +953,12 @@ async function buildPlanForDevice(
     op.sourceChangedAtMs = source?.changedAtMs;
   }
   domainResult.blockReasons.push(...desired.conflicts);
-  if (!automatic && !removalScope && (lists.length || status.exports.some((e) => e.remove))) {
+  if (
+    !automatic &&
+    !addOnly &&
+    !removalScope &&
+    (lists.length || status.exports.some((e) => e.remove))
+  ) {
     try {
       if (status.directory) {
         await assertNoLinkComponents(
@@ -1639,16 +1648,18 @@ handle("selection:get-rules", (event, profileId: unknown) => {
 });
 handle(
   "plan:build",
-  (event, profileId: unknown, volumeId: unknown, paths?: unknown, playlistOnly?: unknown) => {
+  (event, profileId: unknown, volumeId: unknown, paths?: unknown, mode?: unknown) => {
     assertTrustedSender(event);
     if (typeof profileId !== "string" || typeof volumeId !== "string")
       throw new Error("Invalid plan scope.");
     assertKnownProfile(profileId);
     if (manualPlanning || autoSyncRunning || sessions.busy)
       throw new Error("Wait for the current sync check to finish.");
-    if (playlistOnly !== undefined && typeof playlistOnly !== "boolean")
-      throw new Error("Invalid playlist plan scope.");
-    if (playlistOnly && paths !== undefined) throw new Error("Playlist plans cannot remove files.");
+    const planMode = mode === undefined ? "full" : mode;
+    if (!(["full", "add-only", "playlist"] as const).includes(planMode as PlanMode))
+      throw new Error("Invalid plan mode.");
+    if (planMode !== "full" && paths !== undefined)
+      throw new Error("Scoped add plans cannot remove files.");
     if (
       paths !== undefined &&
       (!Array.isArray(paths) ||
@@ -1668,7 +1679,7 @@ handle(
       : readUsbMbps(currentVolumes.find((volume) => volume.id === volumeId));
     return buildPlanForDevice(profileId, volumeId, signal, {
       removalScope,
-      playlistOnly: playlistOnly === true,
+      mode: planMode as PlanMode,
     })
       .then(async (plan) => {
         if (removalScope || !plan || plan.blocked || !plan.operations.length) return plan;

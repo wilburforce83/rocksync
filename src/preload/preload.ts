@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { RockSyncApi } from "../shared/ipc";
-import type { SelectionRule, RecoveryProgress } from "../shared/types";
+import type { PlanMode, SelectionRule, RecoveryProgress } from "../shared/types";
 
 const api: RockSyncApi = {
   musicPage: (generation, offset) => ipcRenderer.invoke("music:page", generation, offset),
@@ -59,12 +59,8 @@ const api: RockSyncApi = {
   setSelectionRules: (rules: SelectionRule[], profileId?: string) =>
     ipcRenderer.invoke("selection:set-rules", rules, profileId),
   getSelectionRules: (profileId: string) => ipcRenderer.invoke("selection:get-rules", profileId),
-  buildPlan: (
-    profileId: string,
-    volumeId: string,
-    removalPaths?: string[],
-    playlistOnly?: boolean,
-  ) => ipcRenderer.invoke("plan:build", profileId, volumeId, removalPaths, playlistOnly),
+  buildPlan: (profileId: string, volumeId: string, removalPaths?: string[], mode?: PlanMode) =>
+    ipcRenderer.invoke("plan:build", profileId, volumeId, removalPaths, mode),
   reviewPlan: (planId: string, operationIds: string[]) =>
     ipcRenderer.invoke("plan:review", planId, operationIds),
   executePlan: (planId: string) => ipcRenderer.invoke("plan:execute", planId),

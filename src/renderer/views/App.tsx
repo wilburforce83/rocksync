@@ -32,6 +32,7 @@ import type {
   ScanResult,
   SyncPlan,
   PlanPreview,
+  PlanMode,
 } from "../../shared/types";
 import brandIconUrl from "../../../assets/branding/app-icon.png";
 import { version } from "../../../package.json";
@@ -856,7 +857,7 @@ export default function App() {
     setReviewedOperationIds(initialReviewSelection(nextPlan, incomingStates));
   }
 
-  async function openReview(removalPaths?: string[], playlistOnly = false) {
+  async function openReview(removalPaths?: string[], mode: PlanMode = "full") {
     if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a registered device volume before reviewing changes.");
@@ -871,14 +872,14 @@ export default function App() {
     setPlanning(true);
     setPlanProgress(undefined);
     setMessage(
-      `Preparing ${playlistOnly ? "playlist " : ""}review details… checking files and free space.`,
+      `Preparing ${mode === "playlist" ? "playlist " : ""}review details… checking files and free space.`,
     );
     try {
       const nextPlan = await window.rocksync.buildPlan(
         profile.id,
         selectedVolume.id,
         removalPaths,
-        playlistOnly,
+        mode,
       );
       if (!nextPlan) {
         setMessage("Choose and scan a library before building a plan.");
@@ -1018,7 +1019,7 @@ export default function App() {
     }
   }
 
-  async function beginSynchronise(playlistOnly = false) {
+  async function beginSynchronise(mode: PlanMode = "add-only") {
     if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a device before synchronising.");
@@ -1033,18 +1034,31 @@ export default function App() {
     setPlanning(true);
     setPlanProgress(undefined);
     setMessage(
-      `Preparing ${playlistOnly ? "playlist " : ""}synchronisation… checking files and free space.`,
+      `Preparing ${mode === "playlist" ? "playlist " : ""}synchronisation… checking files and free space.`,
     );
     try {
-      const nextPlan = await window.rocksync.buildPlan(
+      let nextPlan = await window.rocksync.buildPlan(
         profile.id,
         selectedVolume.id,
         undefined,
-        playlistOnly,
+        mode,
       );
       if (!nextPlan) {
         setMessage("Choose and scan a music library first.");
         return;
+      }
+      if (mode === "add-only" && (nextPlan.blocked || !isSafeAutomaticAddPlan(nextPlan))) {
+        setMessage("Preparing a full review for the changes that need attention…");
+        nextPlan = await window.rocksync.buildPlan(
+          profile.id,
+          selectedVolume.id,
+          undefined,
+          "full",
+        );
+        if (!nextPlan) {
+          setMessage("Choose and scan a music library first.");
+          return;
+        }
       }
       preparePlan(nextPlan);
       if (!nextPlan.blocked && nextPlan.operations.length === 0) {
@@ -1461,7 +1475,7 @@ export default function App() {
                 onClick={() =>
                   pendingAlbums && !needsRecovery
                     ? reviewAlbums()
-                    : void openReview(undefined, music)
+                    : void openReview(undefined, music ? "playlist" : "full")
                 }
                 title={
                   needsRecovery
@@ -1479,7 +1493,9 @@ export default function App() {
                 className="syncButton"
                 disabled={actionDisabled}
                 onClick={() =>
-                  pendingAlbums && !needsRecovery ? reviewAlbums() : void beginSynchronise(music)
+                  pendingAlbums && !needsRecovery
+                    ? reviewAlbums()
+                    : void beginSynchronise(music ? "playlist" : "add-only")
                 }
                 title={
                   needsRecovery
@@ -1487,7 +1503,7 @@ export default function App() {
                     : unavailable ||
                       (music
                         ? "Show the assigned playlist transfer summary"
-                        : "Show the transfer summary")
+                        : "Copy newly selected files; use Review changes for removals or updates")
                 }
               >
                 {autoChecking

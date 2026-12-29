@@ -145,6 +145,8 @@ A progress panel shows current operation, exact file count, transferred bytes, v
 
 After successful sync, offer **Show device folder**, **Review result** and **Safely eject** only if a tested OS adapter supports a real safe eject action. Otherwise instruct the user to use the operating system's eject function. Never claim a volume has been safely removed without confirmation.
 
+The normal **Synchronise** action may prepare a reviewed safe-add-only plan for newly selected music and audio required by assigned playlists. It may use the current inventory and persisted verified ownership to avoid hashing unrelated existing device files. Playlist catalogue publication remains in the Playlists workspace. **Review changes** remains the full comparison path for removals, updates, imports, adoptions and conflicts. Any file that will be removed, overwritten or adopted receives current content verification before the operation.
+
 After transfer, remind the user that the Rockbox library database may need refreshing using the target's documented Database update procedure if they browse by tags. Do not mutate Rockbox's database, force a rebuild or assume identical menu labels on every firmware build.
 
 ### UX-06 Automatic sync

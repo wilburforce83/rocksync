@@ -17,6 +17,7 @@ import type {
   RecoveryCleanupSummary,
   RecoveryRestoreSummary,
   RecoveryProgress,
+  PlanMode,
 } from "./types";
 
 export type WindowCommand =
@@ -84,7 +85,7 @@ export interface RockSyncApi {
     profileId: string,
     volumeId: string,
     removalPaths?: string[],
-    playlistOnly?: boolean,
+    mode?: PlanMode,
   ): Promise<PlanPreview | undefined>;
   reviewPlan(planId: string, operationIds: string[]): Promise<SyncPlan>;
   executePlan(planId: string): Promise<ExecutionReport>;
