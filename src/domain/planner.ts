@@ -9,7 +9,7 @@ import type {
   PlanOperation,
   SelectionRule,
 } from "../shared/types";
-import { selectionLookup } from "./selection";
+import { pathIdentity, selectionLookup } from "./selection";
 
 export interface PlannerInput {
   library: Map<string, FileEvidence>;
@@ -38,7 +38,7 @@ export interface PlanResult {
 }
 
 function collisionKey(relativePath: string): string {
-  return relativePath.normalize("NFC").toLowerCase();
+  return pathIdentity(relativePath).toLowerCase();
 }
 
 export function isDeferred(relativePath: string, folders?: ReadonlySet<string>) {
@@ -51,58 +51,77 @@ export function isDeferred(relativePath: string, folders?: ReadonlySet<string>) 
 }
 
 export function buildPlan(input: PlannerInput): PlanResult {
-  const paths = new Set([
-    ...input.library.keys(),
-    ...input.device.keys(),
-    ...input.baseline.keys(),
-  ]);
   const comparisons: ComparisonResult[] = [];
   const operations: PlanOperation[] = [];
   const blockReasons: string[] = [];
-  const collisionGroups = new Map<string, string[]>();
-  for (const relativePath of input.library.keys()) {
-    const key = collisionKey(relativePath);
-    collisionGroups.set(key, [...(collisionGroups.get(key) ?? []), relativePath]);
-  }
-  for (const relativePath of input.device.keys()) {
-    const key = collisionKey(relativePath);
-    if (!collisionGroups.get(key)?.includes(relativePath))
-      collisionGroups.set(key, [...(collisionGroups.get(key) ?? []), relativePath]);
-  }
-  for (const relativePath of input.baseline.keys()) {
-    const key = collisionKey(relativePath);
-    if (!collisionGroups.get(key)?.includes(relativePath))
-      collisionGroups.set(key, [...(collisionGroups.get(key) ?? []), relativePath]);
-  }
-  const scopeKeys = input.removalScope && new Set([...input.removalScope].map(collisionKey));
-  for (const [key, relativePaths] of collisionGroups) {
-    if (scopeKeys && !scopeKeys.has(key)) continue;
-    const uniquePaths = [...new Set(relativePaths)];
-    if (uniquePaths.length > 1) {
+  type Side = "library" | "device" | "baseline";
+  type PathEvidence = { raw: string; evidence: FileEvidence };
+  type LogicalPath = {
+    identity: string;
+    library?: PathEvidence;
+    device?: PathEvidence;
+    baseline?: PathEvidence;
+  };
+  const logical = new Map<string, LogicalPath>();
+  const collisionGroups = new Map<string, Array<{ identity: string; raw: string; side: Side }>>();
+  const addEvidence = (side: Side, files: Map<string, FileEvidence>) => {
+    for (const [raw, evidence] of files) {
+      const identity = pathIdentity(raw);
+      const current = logical.get(identity) ?? { identity };
+      const existing = current[side];
+      if (existing && existing.raw !== raw) {
+        blockReasons.push(`Potential case or Unicode filename collision: ${existing.raw}, ${raw}.`);
+      } else {
+        current[side] = { raw, evidence };
+      }
+      logical.set(identity, current);
+      const key = collisionKey(raw);
+      const group = collisionGroups.get(key) ?? [];
+      if (!group.some((item) => item.identity === identity && item.side === side))
+        group.push({ identity, raw, side });
+      collisionGroups.set(key, group);
+    }
+  };
+  addEvidence("library", input.library);
+  addEvidence("device", input.device);
+  addEvidence("baseline", input.baseline);
+  const scopeIdentities = input.removalScope && new Set([...input.removalScope].map(pathIdentity));
+  for (const entries of collisionGroups.values()) {
+    if (scopeIdentities && !entries.some((entry) => scopeIdentities.has(entry.identity))) continue;
+    const identities = new Set(entries.map((entry) => entry.identity));
+    if (identities.size > 1) {
       blockReasons.push(
-        `Potential case or Unicode filename collision: ${uniquePaths.sort().join(", ")}.`,
+        `Potential case or Unicode filename collision: ${entries
+          .map((entry) => entry.raw)
+          .sort()
+          .join(", ")}.`,
       );
     }
   }
+  const managed = new Set([...input.managed].map(pathIdentity));
+  const automatic = input.automatic
+    ? new Map(
+        [...input.automatic].map(([relativePath, entry]) => [pathIdentity(relativePath), entry]),
+      )
+    : undefined;
+  const playlistTracks = new Set([...(input.playlistTracks ?? [])].map(pathIdentity));
+  const importApproved = new Set([...(input.importApproved ?? [])].map(pathIdentity));
+  const removalApproved = new Set([...(input.removalApproved ?? [])].map(pathIdentity));
   const isSelected = selectionLookup(input.rules);
-  for (const relativePath of [...paths].sort()) {
-    if (input.removalScope && !input.removalScope.has(relativePath)) continue;
+  for (const entry of [...logical.values()].sort((a, b) => a.identity.localeCompare(b.identity))) {
+    if (scopeIdentities && !scopeIdentities.has(entry.identity)) continue;
+    const relativePath =
+      entry.library?.raw ?? entry.device?.raw ?? entry.baseline?.raw ?? entry.identity;
     if (isDeferred(relativePath, input.deferredFolders)) continue;
     const selected =
-      !input.removalScope &&
-      (isSelected(relativePath) || !!input.playlistTracks?.has(relativePath));
-    if (input.automatic) {
-      const library = input.library.get(relativePath);
-      const device = input.device.get(relativePath);
-      const previous = input.automatic.get(relativePath);
+      !input.removalScope && (isSelected(relativePath) || playlistTracks.has(entry.identity));
+    if (automatic) {
+      const library = entry.library?.evidence;
+      const device = entry.device?.evidence;
+      const previous = automatic.get(entry.identity);
       // Only brand new selected paths are candidates. An occupied path can
       // never be verified, adopted, overwritten or removed by this check.
-      if (
-        device ||
-        previous ||
-        input.managed.has(relativePath) ||
-        input.baseline.has(relativePath)
-      ) {
+      if (device || previous || managed.has(entry.identity) || entry.baseline) {
         if (!selected && !device && library) continue;
         if (
           !selected ||
@@ -123,13 +142,13 @@ export function buildPlan(input: PlannerInput): PlanResult {
       }
     }
     const comparison = comparePath(relativePath, {
-      library: input.library.get(relativePath),
-      device: input.device.get(relativePath),
-      baseline: input.baseline.get(relativePath),
+      library: entry.library?.evidence,
+      device: entry.device?.evidence,
+      baseline: entry.baseline?.evidence,
       selected,
-      managed: input.managed.has(relativePath),
-      importApproved: input.importApproved?.has(relativePath),
-      removalApproved: input.removalApproved?.has(relativePath),
+      managed: managed.has(entry.identity),
+      importApproved: importApproved.has(entry.identity),
+      removalApproved: removalApproved.has(entry.identity),
     });
     comparisons.push(comparison);
     const bytes = comparison.bytes;
@@ -154,7 +173,7 @@ export function buildPlan(input: PlannerInput): PlanResult {
         bytes,
         requiresApproval: true,
       });
-    } else if (comparison.status === "adopt" && input.importApproved?.has(relativePath)) {
+    } else if (comparison.status === "adopt" && importApproved.has(entry.identity)) {
       operations.push({
         id,
         relativePath,
@@ -165,7 +184,7 @@ export function buildPlan(input: PlannerInput): PlanResult {
         requiresApproval: true,
         approved: true,
       });
-    } else if (comparison.status === "remove" && input.removalApproved?.has(relativePath)) {
+    } else if (comparison.status === "remove" && removalApproved.has(entry.identity)) {
       operations.push({
         id,
         relativePath,
@@ -176,7 +195,7 @@ export function buildPlan(input: PlannerInput): PlanResult {
         requiresApproval: true,
         approved: true,
       });
-    } else if (comparison.status === "device-only" && input.importApproved?.has(relativePath)) {
+    } else if (comparison.status === "device-only" && importApproved.has(entry.identity)) {
       operations.push({
         id,
         relativePath,

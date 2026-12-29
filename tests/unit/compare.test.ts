@@ -91,21 +91,37 @@ describe("sync comparison contract", () => {
     expect(result.operations).toHaveLength(0);
   });
 
-  it("blocks case and Unicode-equivalent path collisions", () => {
+  it("blocks case collisions and duplicate Unicode spellings within one side", () => {
     const result = buildPlan({
       library: new Map([
         ["Artist/Track.mp3", file("Artist/Track.mp3", "library")],
         ["Artist/Caf\u00e9.mp3", file("Artist/Caf\u00e9.mp3", "cafe")],
+        ["Artist/Cafe\u0301.mp3", file("Artist/Cafe\u0301.mp3", "duplicate-cafe")],
       ]),
-      device: new Map([
-        ["artist/track.mp3", file("artist/track.mp3", "device")],
-        ["Artist/Cafe\u0301.mp3", file("Artist/Cafe\u0301.mp3", "device-cafe")],
-      ]),
+      device: new Map([["artist/track.mp3", file("artist/track.mp3", "device")]]),
       baseline: new Map(),
       managed: new Set(),
       rules: [],
     });
     expect(result.blocked).toBe(true);
     expect(result.blockReasons.some((reason) => reason.includes("case or Unicode"))).toBe(true);
+  });
+
+  it("matches NFC and NFD spellings across the library and device", () => {
+    const libraryPath =
+      "Sigur R\u00c3\u00b3s/Sigur Ro\u0301s - Me\u00f0 Su\u00f0 I\u0301 Eyrum Vi\u00f0 Spilum Endalaust/01 - Gobbledigook.mp3";
+    const devicePath =
+      "Sigur RA\u0303\u00b3s/Sigur Ro\u0301s - Me\u00f0 Su\u00f0 I\u0301 Eyrum Vi\u00f0 Spilum Endalaust/01 - Gobbledigook.mp3";
+    const result = buildPlan({
+      library: new Map([[libraryPath, file(libraryPath, "same")]]),
+      device: new Map([[devicePath, file(devicePath, "same")]]),
+      baseline: new Map([[libraryPath, file(libraryPath, "same")]]),
+      managed: new Set([libraryPath]),
+      rules: [{ relativePath: "", state: "include", scope: "folder" }],
+    });
+    expect(result.blocked).toBe(false);
+    expect(result.comparisons).toHaveLength(1);
+    expect(result.comparisons[0].status).toBe("unchanged");
+    expect(result.operations).toHaveLength(0);
   });
 });

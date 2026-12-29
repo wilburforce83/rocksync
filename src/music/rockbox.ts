@@ -8,7 +8,7 @@ import { sha256File } from "../filesystem/scan";
 import { audioReference, libraryKey } from "./catalogue";
 import type { Playlist, PlaylistDevice } from "../shared/music";
 import type { FileEvidence, PlanOperation, SelectionRule } from "../shared/types";
-import { ruleStateLookup } from "../domain/selection";
+import { pathIdentity, ruleStateLookup } from "../domain/selection";
 
 function lengthCheck(value: string) {
   if (Buffer.byteLength(value) > 240)
@@ -76,8 +76,11 @@ export async function checkCatalogue(
 export async function sameStorage(root: string, relative: string, allowMissing = false) {
   portable(relative);
   const dev = (await fs.lstat(root)).dev;
-  let current = root;
-  for (const component of relative.split("/")) {
+  const resolved = resolveAuthorisedPath(root, relative);
+  const rootResolved = path.resolve(root);
+  const actualRelative = path.relative(rootResolved, resolved);
+  let current = rootResolved;
+  for (const component of actualRelative ? actualRelative.split(path.sep) : []) {
     current = path.join(current, component);
     let stat;
     try {
@@ -93,7 +96,7 @@ export async function sameStorage(root: string, relative: string, allowMissing =
 export async function existingHash(root: string, file: string, signal?: AbortSignal) {
   const names = (await fs.readdir(root)).filter((name) => key(name) === key(file));
   if (!names.length) return;
-  if (names.length !== 1 || names[0] !== file)
+  if (names.length !== 1)
     throw new Error("Case or Unicode filename collision. Choose another playlist name.");
   const target = resolveAuthorisedPath(root, file);
   await assertNoLinkComponents(root, target, false);
@@ -101,6 +104,8 @@ export async function existingHash(root: string, file: string, signal?: AbortSig
 }
 export function desiredTracks(lists: Playlist[], rules: SelectionRule[], removals?: Set<string>) {
   const tracks = new Set<string>();
+  const identities = new Set<string>();
+  const removalIdentities = removals && new Set([...removals].map(pathIdentity));
   const state = ruleStateLookup(rules);
   const conflicts: string[] = [];
   for (const list of lists)
@@ -109,12 +114,14 @@ export function desiredTracks(lists: Playlist[], rules: SelectionRule[], removal
         if (!removals) conflicts.push(list.name + " · relink " + unmatched);
         continue;
       }
-      if (tracks.has(file)) continue;
-      if (removals?.has(file))
+      const identity = pathIdentity(file);
+      if (identities.has(identity)) continue;
+      if (removalIdentities?.has(identity))
         conflicts.push(list.name + " needs " + file + ". Unassign the playlist before removal.");
       if (!removals && state(file) === "exclude")
         conflicts.push(list.name + " · explicitly excluded: " + file);
       tracks.add(file);
+      identities.add(identity);
     }
   return { tracks, conflicts };
 }
@@ -140,8 +147,13 @@ export async function planCatalogue(input: Input) {
   const wanted = new Set<string>();
   const checked = new Set<string>();
   const transfers = new Map(
-    operations.filter((op) => op.direction === "outbound").map((op) => [op.relativePath, op]),
+    operations
+      .filter((op) => op.direction === "outbound")
+      .map((op) => [pathIdentity(op.relativePath), op]),
   );
+  const evidenceFor = (files: Map<string, FileEvidence>, relativePath: string) =>
+    files.get(relativePath) ??
+    [...files].find(([candidate]) => pathIdentity(candidate) === pathIdentity(relativePath))?.[1];
   const unavailable = exclusive
     ? undefined
     : "Exclusive recovery moves unavailable. Keep this copy and use another playlist name.";
@@ -158,11 +170,15 @@ export async function planCatalogue(input: Input) {
     if (old?.remove) throw new Error("Unassign " + list.name + " before removing its device copy.");
     const tracks = list.entries.map((e) => {
       const name = e.path;
-      if (!name || !input.library.get(name)?.sha256)
+      const libraryEntry = name ? evidenceFor(input.library, name) : undefined;
+      if (!name || !libraryEntry?.sha256)
         throw new Error(list.name + " · missing or unresolved: " + (name ?? e.unmatched));
-      const sha256 = input.library.get(name)!.sha256!;
-      const transfer = transfers.get(name);
-      if (transfer?.unavailable || (!transfer && input.device.get(name)?.sha256 !== sha256))
+      const sha256 = libraryEntry.sha256;
+      const transfer = transfers.get(pathIdentity(name));
+      if (
+        transfer?.unavailable ||
+        (!transfer && evidenceFor(input.device, name)?.sha256 !== sha256)
+      )
         throw new Error(list.name + " · cannot verify " + name);
       return { path: name, sha256, requires: transfer?.id };
     });

@@ -11,11 +11,23 @@ export function normaliseRelativePath(relativePath: string): string {
   return normalised
     .split("/")
     .filter((component) => Boolean(component) && component !== ".")
-    .join("/");
+    .join("/")
+    .normalize("NFC");
+}
+
+/** Canonical Unicode spelling used only to match equivalent path identities. */
+export function pathIdentity(relativePath: string): string {
+  return normaliseRelativePath(relativePath);
 }
 
 export function isSameOrDescendant(path: string, ancestor: string): boolean {
-  return ancestor === "" || path === ancestor || path.startsWith(`${ancestor}/`);
+  const normalisedPath = normaliseRelativePath(path);
+  const normalisedAncestor = normaliseRelativePath(ancestor);
+  return (
+    normalisedAncestor === "" ||
+    normalisedPath === normalisedAncestor ||
+    normalisedPath.startsWith(`${normalisedAncestor}/`)
+  );
 }
 
 export function getSelectionRule(
@@ -83,13 +95,14 @@ export function ruleStateLookup(rules: SelectionRule[]) {
       rule.state,
     );
   return (path: string) => {
-    let state = files.get(path) ?? folders.get(path);
+    const normalisedPath = normaliseRelativePath(path);
+    let state = files.get(normalisedPath) ?? folders.get(normalisedPath);
     for (
-      let end = path.lastIndexOf("/");
+      let end = normalisedPath.lastIndexOf("/");
       state === undefined && end > 0;
-      end = path.lastIndexOf("/", end - 1)
+      end = normalisedPath.lastIndexOf("/", end - 1)
     )
-      state = folders.get(path.slice(0, end));
+      state = folders.get(normalisedPath.slice(0, end));
     return state ?? folders.get("");
   };
 }
@@ -132,8 +145,10 @@ export function selectFiles(
   rules: SelectionRule[],
   state: SelectionRule["state"],
 ) {
-  const files = new Set(paths);
-  const next = rules.filter((rule) => rule.scope !== "file" || !files.has(rule.relativePath));
+  const files = new Set(paths.map(pathIdentity));
+  const next = rules.filter(
+    (rule) => rule.scope !== "file" || !files.has(pathIdentity(rule.relativePath)),
+  );
   for (const relativePath of files) next.push({ relativePath, state, scope: "file" });
   return next;
 }

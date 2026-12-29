@@ -45,7 +45,7 @@ import { readCapacity } from "../filesystem/space";
 import { isAudioPath } from "../domain/library-stats";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { isAllowedMusicFile, validateRelativePath } from "../filesystem/path-guard";
-import { normaliseRelativePath } from "../domain/selection";
+import { normaliseRelativePath, pathIdentity } from "../domain/selection";
 import { isDeferred, buildPlan as buildDomainPlan } from "../domain/planner";
 import { isSafeAutomaticAddPlan } from "../domain/autosync";
 import { createImmutablePlan, hashEvidence } from "../domain/plan";
@@ -585,8 +585,10 @@ async function hashScanFiles(
       ? database.getManagedEntries(profileId).map((entry) => [entry.relativePath, entry])
       : [],
   );
+  const hashPaths = pathsToHash && new Set([...pathsToHash].map(pathIdentity));
   const hashableEntries = scan.entries.filter(
-    (entry) => entry.kind === "file" && (!pathsToHash || pathsToHash.has(entry.relativePath)),
+    (entry) =>
+      entry.kind === "file" && (!hashPaths || hashPaths.has(pathIdentity(entry.relativePath))),
   );
   const total = hashableEntries.length;
   let completed = 0;
@@ -602,7 +604,7 @@ async function hashScanFiles(
   for (const entry of scan.entries) {
     signal.throwIfAborted();
     if (entry.kind !== "file") continue;
-    if (pathsToHash && !pathsToHash.has(entry.relativePath)) {
+    if (hashPaths && !hashPaths.has(pathIdentity(entry.relativePath))) {
       files.set(entry.relativePath, { ...entry });
       continue;
     }
@@ -636,7 +638,14 @@ function restrictEvidence(
   files: Map<string, FileEvidence>,
   paths: ReadonlySet<string>,
 ): Map<string, FileEvidence> {
-  return new Map([...files].filter(([relativePath]) => paths.has(relativePath)));
+  const identities = new Set([...paths].map(pathIdentity));
+  return new Map([...files].filter(([relativePath]) => identities.has(pathIdentity(relativePath))));
+}
+
+function indexEvidence(files: Map<string, FileEvidence>) {
+  return new Map(
+    [...files].map(([relativePath, evidence]) => [pathIdentity(relativePath), evidence]),
+  );
 }
 
 async function assertFreshPlanEvidence(plan: SyncPlan, signal: AbortSignal): Promise<void> {
@@ -757,10 +766,10 @@ async function buildPlanForDevice(
     database
       .albumMoves(library.rootPath, profileId)
       .flatMap(({ from, to }) => [from, to])
-      .map((p) => p.normalize("NFC").toLowerCase()),
+      .map((p) => pathIdentity(p).toLowerCase()),
   );
   const managedEntries = database.getManagedEntries(profileId);
-  const managed = new Set(managedEntries.map((entry) => entry.relativePath));
+  const managed = new Set(managedEntries.map((entry) => pathIdentity(entry.relativePath)));
   const rules = database.getSelectionRules(profileId);
   const status = database.exports.status(profileId, library.rootPath);
   const lists =
@@ -768,6 +777,7 @@ async function buildPlanForDevice(
       ? database.playlists.list(library.rootPath).filter((p) => status.ids.includes(p.id))
       : [];
   const desired = desiredTracks(lists, rules, removalScope);
+  const desiredIdentities = new Set([...desired.tracks].map(pathIdentity));
   if (playlistOnly && !lists.length && !status.exports.some((entry) => entry.remove))
     desired.conflicts.push("No playlists are assigned to this device.");
   let devicePaths = playlistOnly
@@ -801,6 +811,7 @@ async function buildPlanForDevice(
   const deviceFiles = playlistOnly
     ? restrictEvidence(scannedDeviceFiles, devicePaths ?? new Set())
     : scannedDeviceFiles;
+  const deviceEvidence = indexEvidence(deviceFiles);
   const libraryHashPaths = playlistOnly
     ? new Set(desired.tracks)
     : fastAddOnly
@@ -811,9 +822,9 @@ async function buildPlanForDevice(
       if (
         entry.kind === "file" &&
         !isDeferred(entry.relativePath, deferredFolders) &&
-        (desired.tracks.has(entry.relativePath) ||
-          deviceFiles.has(entry.relativePath) ||
-          managed.has(entry.relativePath))
+        (desiredIdentities.has(pathIdentity(entry.relativePath)) ||
+          deviceEvidence.has(pathIdentity(entry.relativePath)) ||
+          managed.has(pathIdentity(entry.relativePath)))
       )
         libraryHashPaths.add(entry.relativePath);
     }
@@ -836,9 +847,10 @@ async function buildPlanForDevice(
   const libraryFiles = playlistOnly
     ? restrictEvidence(scannedLibraryFiles, libraryHashPaths)
     : scannedLibraryFiles;
+  const libraryEvidence = indexEvidence(libraryFiles);
   const baseline = new Map<string, FileEvidence>(
     managedEntries
-      .filter((entry) => !playlistOnly || desired.tracks.has(entry.relativePath))
+      .filter((entry) => !playlistOnly || desiredIdentities.has(pathIdentity(entry.relativePath)))
       .map((entry) => [
         entry.relativePath,
         {
@@ -859,7 +871,7 @@ async function buildPlanForDevice(
     baseline,
     managed,
     automatic: fastAddOnly
-      ? new Map(managedEntries.map((entry) => [entry.relativePath, entry]))
+      ? new Map(managedEntries.map((entry) => [pathIdentity(entry.relativePath), entry]))
       : undefined,
     removalScope,
     rules,
@@ -867,14 +879,14 @@ async function buildPlanForDevice(
   const operations: PlanOperation[] = domainResult.operations.map((operation) => ({
     ...operation,
     approved: false,
-    ...(!addOnly && desired.tracks.has(operation.relativePath)
+    ...(!addOnly && desiredIdentities.has(pathIdentity(operation.relativePath))
       ? {
           playlistDependency: true,
           reason: operation.reason + " Required by an assigned playlist.",
         }
       : {}),
-    sourceSha256: libraryFiles.get(operation.relativePath)?.sha256,
-    expectedDestinationSha256: deviceFiles.get(operation.relativePath)?.sha256,
+    sourceSha256: libraryEvidence.get(pathIdentity(operation.relativePath))?.sha256,
+    expectedDestinationSha256: deviceEvidence.get(pathIdentity(operation.relativePath))?.sha256,
   }));
   const operationPaths = new Set(operations.map((operation) => operation.relativePath));
   for (const comparison of domainResult.comparisons) {
@@ -889,7 +901,7 @@ async function buildPlanForDevice(
         bytes: comparison.bytes,
         requiresApproval: true,
         approved: false,
-        sourceSha256: deviceFiles.get(comparison.relativePath)?.sha256,
+        sourceSha256: deviceEvidence.get(pathIdentity(comparison.relativePath))?.sha256,
       });
     } else if (comparison.status === "remove") {
       operations.push({
@@ -901,11 +913,12 @@ async function buildPlanForDevice(
           ? "Remove this device copy and exclude it from future syncs."
           : comparison.reason,
         removeAndExclude: Boolean(removalScope),
-        sourceSha256: libraryFiles.get(comparison.relativePath)?.sha256,
+        sourceSha256: libraryEvidence.get(pathIdentity(comparison.relativePath))?.sha256,
         bytes: comparison.bytes,
         requiresApproval: true,
         approved: false,
-        expectedDestinationSha256: deviceFiles.get(comparison.relativePath)?.sha256,
+        expectedDestinationSha256: deviceEvidence.get(pathIdentity(comparison.relativePath))
+          ?.sha256,
       });
     } else if (comparison.status === "adopt") {
       operations.push({
@@ -917,8 +930,9 @@ async function buildPlanForDevice(
         bytes: comparison.bytes,
         requiresApproval: true,
         approved: false,
-        sourceSha256: libraryFiles.get(comparison.relativePath)?.sha256,
-        expectedDestinationSha256: deviceFiles.get(comparison.relativePath)?.sha256,
+        sourceSha256: libraryEvidence.get(pathIdentity(comparison.relativePath))?.sha256,
+        expectedDestinationSha256: deviceEvidence.get(pathIdentity(comparison.relativePath))
+          ?.sha256,
       });
     }
   }
@@ -933,10 +947,10 @@ async function buildPlanForDevice(
             op.expectedDestinationSha256 === op.sourceSha256 &&
             database.ownsVerifiedCopy(profileId, op.relativePath, op.sourceSha256),
         )
-        .map((op) => op.relativePath),
+        .map((op) => pathIdentity(op.relativePath)),
     );
     for (const file of removalScope) {
-      if (!confirmed.has(file))
+      if (!confirmed.has(pathIdentity(file)))
         throw new Error(
           `Cannot remove “${file}”. Refresh the device and choose unchanged managed copies with matching library originals.`,
         );
@@ -948,7 +962,9 @@ async function buildPlanForDevice(
   const libraryCaps = await describeVolume(library.rootPath);
   assignMethods(operations, deviceCaps, libraryCaps, automatic);
   for (const op of operations) {
-    const source = (op.direction === "inbound" ? deviceFiles : libraryFiles).get(op.relativePath);
+    const source = (op.direction === "inbound" ? deviceEvidence : libraryEvidence).get(
+      pathIdentity(op.relativePath),
+    );
     op.sourceModifiedAtMs = source?.modifiedAtMs;
     op.sourceChangedAtMs = source?.changedAtMs;
   }
@@ -997,10 +1013,10 @@ async function buildPlanForDevice(
   const deviceInventory = new Map(
     deviceScan.entries
       .filter((entry): entry is FileEvidence => entry.kind === "file")
-      .map((entry) => [entry.relativePath, entry]),
+      .map((entry) => [pathIdentity(entry.relativePath), entry]),
   );
   const existingManagedBytes = managedEntries.reduce(
-    (total, entry) => total + (deviceInventory.get(entry.relativePath)?.bytes ?? 0n),
+    (total, entry) => total + (deviceInventory.get(pathIdentity(entry.relativePath))?.bytes ?? 0n),
     0n,
   );
   const unmanagedMusicBytes = deviceScan.totalBytes - existingManagedBytes;
@@ -1044,7 +1060,7 @@ async function buildPlanForDevice(
   if (automatic) {
     // Share the verified mount's listing with the browser. No second device walk.
     for (const entry of deviceScan.entries)
-      if (entry.kind === "file") entry.managed = managed.has(entry.relativePath);
+      if (entry.kind === "file") entry.managed = managed.has(pathIdentity(entry.relativePath));
     sendToWindow("sync:inventory", {
       profileId,
       volumeId,
@@ -1508,9 +1524,11 @@ handle("device:scan", async (event, profileId: unknown, volumeId: unknown) => {
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; scan stopped.");
   const result = await scanDirectory(musicRoot, { rootKind: "device" });
-  const managed = new Set(database.getManagedEntries(profileId).map((entry) => entry.relativePath));
+  const managed = new Set(
+    database.getManagedEntries(profileId).map((entry) => pathIdentity(entry.relativePath)),
+  );
   for (const entry of result.entries)
-    if (entry.kind === "file") entry.managed = managed.has(entry.relativePath);
+    if (entry.kind === "file") entry.managed = managed.has(pathIdentity(entry.relativePath));
   return result;
 });
 handle("device:choose-music-directory", async (event, volumeId: unknown) => {
