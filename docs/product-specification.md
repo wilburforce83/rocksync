@@ -121,11 +121,11 @@ The main window is a desktop workbench, not a dashboard.
 
 Example only: all displayed data must be derived from actual scans and a current plan, never baked into production UI.
 
-Left pane: the master library tree, tri-state checkboxes, logical size, selected size and state. Right pane: the physical device tree with clear status, plus selections for incoming import and explicit device removal. Both views support search, sorting, expanding/collapsing, multi-selection and keyboard navigation. Use virtualised rows or incremental rendering for large libraries.
+Left pane: the master library tree, tri-state checkboxes, logical size, selected size and state. Right pane: the physical device tree with clear status and controls only for incoming device-only imports. Both views support search, sorting, expanding/collapsing and keyboard navigation. Use virtualised rows or incremental rendering for large libraries.
 
-The master tree selection means **desired on this device**. The right tree is the **actual device contents**, not a second copy of the selection. The user may select device-only files to import, select either side for comparison and explicitly mark managed files for removal. Keep outbound selection, incoming approval and removal intent visually and logically distinct.
+The master tree selection means **desired on this device**. The right tree is the **actual device contents**, not a second copy of the selection. The user may select device-only files to import. Deselecting a managed item in the master tree creates removal intent for the next reviewed sync; the device pane never authors removal intent. Keep outbound selection, incoming approval and removal intent visually and logically distinct.
 
-A per-profile persistent selection is a folder include/exclude rule set. Selecting a parent includes future child music automatically unless specifically excluded. Deselecting a child overrides its ancestor. Re-selecting an ancestor must clearly offer to retain or clear prior child exclusions. For v1, file-level overrides are allowed within selected folders; the UI must distinguish inherited state from explicit overrides. No repeated copies of the same physical target path.
+A per-profile persistent selection is a folder include/exclude rule set. Selecting or deselecting a parent replaces all descendant rules, so the parent selection overrides earlier child choices and applies to future child music. A child may then be selected or deselected as an explicit exception. For v1, file-level overrides are allowed within selected folders; the UI must distinguish inherited state from explicit overrides. No repeated copies of the same physical target path.
 
 When disconnected, show the last scan and saved selections labelled with their timestamp. The user may edit the desired selection and see an estimate from the last known capacity, but cannot execute a write until a fresh device scan succeeds.
 
@@ -228,9 +228,9 @@ The sync engine is a pure planner plus a separate, privileged executor. It must 
 | L and D changed independently from B | Conflict | No automatic action; choose skip, import as new file or explicitly restore device from L with backup |
 | L and D exist but differ and no B | Unmanaged collision | No automatic action; review and keep both or skip; explicit restore only if user confirms target ownership and backup |
 | D exists, L absent, no B | Device-only | Offer import or leave untouched; never automatically remove or import |
-| D exists, L absent, B exists | Library file missing | Show stale/missing-source result; hold device copy; no inferred deletion; user may explicitly remove managed copy or import |
+| D exists, L absent, B exists | Library file missing | Show a resolution choice: explicitly remove the verified managed copy to match the library, or retain it as an unmanaged device file; never infer deletion |
 | L exists, D absent, B exists, selected | Missing device copy | Show proposed restore; confirmed manual action unless safe vacancy rules and explicit profile policy allow restoration |
-| D exists, not selected, previously managed, still matches B | Propose device-only removal | Separate explicit approval |
+| D exists, not selected by the library tree, previously managed, still matches B | Propose device-only removal | Separate explicit approval in the normal sync review |
 | D exists, not selected, unmanaged or changed | Retain / review | No automatic deletion; explicit removal only allowed for a managed, verified unchanged file in v1 |
 | L only, not selected | No action | None |
 | Any uncertain evidence, incomplete root, invalid path, ambiguous device or insufficient capacity | Block affected plan (or entire plan for identity/root/capacity failure) | No automatic action |
@@ -242,7 +242,7 @@ Master deletion is not a supported operation. A directory removed from the maste
 ### 5.3 Comparison, hashing and manifests
 
 1. Use normalised relative paths within explicitly bound roots. Retain real display spelling; do not lowercase actual filenames or alter bytes.
-2. Use size and modified time as fast scan hints and cached hash preconditions only, never as sole authority for destructive actions. FAT-family timestamp granularity, time shifts, same-size changes, case and Unicode normalisation differences must be considered.
+2. Use the normalised relative path and byte size as the default fast inventory reference. Modified time, change time and file identity remain useful hints but do not make the routine review authoritative. A same-size edit may therefore be missed until Verify all files or an operation-specific check. Never use this shortcut as authority for destructive actions. FAT-family timestamp granularity, time shifts, same-size changes, case and Unicode normalisation differences must be considered.
 3. Compute SHA-256 for candidate content comparisons, every copied file and any file that will be overwritten, removed or adopted. Cache hashes keyed to stable evidence and invalidate on size/time/identity change. A cached result must not authorise a destructive action without revalidating current content.
 4. Compare content independently of absolute host paths. Treat canonically equivalent NFC/NFD spellings across the library and device as one logical path while retaining each root's real display spelling for I/O. Conservative case and Unicode comparison still detects distinct spellings within one root; do not silently merge or rename those files. Flag genuine collisions for review.
 5. Keep the verified baseline and ownership records in local SQLite. Store only relative paths, fingerprints, profile ID and operation history needed to reconcile. Do not make the device marker an authoritative full manifest.

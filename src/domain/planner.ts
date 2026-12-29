@@ -17,6 +17,8 @@ export interface PlannerInput {
   device: Map<string, FileEvidence>;
   baseline: Map<string, FileEvidence>;
   managed: Set<string>;
+  /** Device-only paths the user explicitly chose to retain unmanaged. */
+  unmanaged?: ReadonlySet<string>;
   rules: SelectionRule[];
   playlistTracks?: ReadonlySet<string>;
   capacity?: CapacitySnapshot;
@@ -103,6 +105,7 @@ export function buildPlan(input: PlannerInput): PlanResult {
     }
   }
   const managed = new Set([...input.managed].map(pathIdentity));
+  const unmanaged = new Set([...(input.unmanaged ?? [])].map(pathIdentity));
   const automatic = input.automatic
     ? new Map(
         [...input.automatic].map(([relativePath, entry]) => [pathIdentity(relativePath), entry]),
@@ -132,9 +135,24 @@ export function buildPlan(input: PlannerInput): PlanResult {
       const library = entry.library?.evidence;
       const device = entry.device?.evidence;
       const previous = automatic.get(entry.identity);
+      // A path removed from both roots has no work for automatic sync. Keep
+      // the managed record as history so a later reappearance is still
+      // recognised, but do not turn an intentional external cleanup into a
+      // blocking “check before copying” warning.
+      if (!library && !device) continue;
       // Only brand new selected paths are candidates. An occupied path can
       // never be verified, adopted, overwritten or removed by this check.
       if (device || previous || managed.has(entry.identity) || entry.baseline) {
+        // A user-approved unmanaged copy is intentionally outside the sync
+        // set. Keep it in place without blocking every later automatic check.
+        if (
+          unmanaged.has(entry.identity) &&
+          device &&
+          !library &&
+          !previous &&
+          !managed.has(entry.identity)
+        )
+          continue;
         if (!selected && !device && library) continue;
         if (
           !selected ||
@@ -202,6 +220,40 @@ export function buildPlan(input: PlannerInput): PlanResult {
         requiresApproval: true,
         approved: true,
       });
+    } else if (
+      comparison.status === "library-missing" &&
+      managed.has(entry.identity) &&
+      entry.device &&
+      entry.baseline
+    ) {
+      const resolutionGroup = `missing-source:${entry.identity}`;
+      const trustedHash = entry.baseline.evidence.sha256;
+      operations.push({
+        id: `remove-missing:${relativePath}`,
+        relativePath,
+        direction: "device",
+        action: "remove",
+        reason:
+          "The library copy is missing. Remove this managed copy from the device to match the library.",
+        bytes,
+        requiresApproval: true,
+        removeAndExclude: true,
+        sourceMissing: true,
+        resolutionGroup,
+        sourceSha256: trustedHash,
+        expectedDestinationSha256: trustedHash,
+      });
+      operations.push({
+        id: `unmanage-missing:${relativePath}`,
+        relativePath,
+        direction: "device",
+        action: "unmanage",
+        reason: "The library copy is missing. Keep this device copy as an unmanaged file.",
+        bytes,
+        requiresApproval: true,
+        sourceMissing: true,
+        resolutionGroup,
+      });
     } else if (comparison.status === "device-only" && importApproved.has(entry.identity)) {
       operations.push({
         id,
@@ -218,7 +270,8 @@ export function buildPlan(input: PlannerInput): PlanResult {
       comparison.status === "unknown" ||
       comparison.status === "conflict" ||
       comparison.status === "collision" ||
-      comparison.status === "library-missing"
+      (comparison.status === "library-missing" &&
+        !(managed.has(entry.identity) && entry.device && entry.baseline))
     ) {
       blockReasons.push(`${relativePath}: ${comparison.reason}`);
     }

@@ -3,6 +3,7 @@ import { PlaylistStore } from "./playlists";
 import { libraryKey, MusicCache } from "../music/catalogue";
 import { DatabaseSync } from "node:sqlite";
 import { deserialiseScan, serialiseScan } from "../shared/types";
+import { pathIdentity } from "../domain/selection";
 import type {
   DeviceProfile,
   LibraryRecord,
@@ -74,6 +75,12 @@ export class AppDatabase {
         verified_at_ms INTEGER NOT NULL,
         PRIMARY KEY(profile_id, relative_path)
       );
+      CREATE TABLE IF NOT EXISTS unmanaged_entry (
+        profile_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        marked_at_ms INTEGER NOT NULL,
+        PRIMARY KEY(profile_id, relative_path)
+      );
       CREATE TABLE IF NOT EXISTS sync_job_operation (
         job_id TEXT NOT NULL,
         operation_id TEXT NOT NULL,
@@ -141,7 +148,7 @@ export class AppDatabase {
       this.db.exec("ALTER TABLE managed_entry ADD COLUMN library_key TEXT");
     if (!managed.has("needs_check"))
       this.db.exec("ALTER TABLE managed_entry ADD COLUMN needs_check INTEGER NOT NULL DEFAULT 0");
-    this.db.exec("UPDATE schema_version SET version=7 WHERE version < 7");
+    this.db.exec("UPDATE schema_version SET version=8 WHERE version < 8");
   }
 
   public getLibrary(): LibraryRecord | undefined {
@@ -303,12 +310,18 @@ export class AppDatabase {
   }
 
   public ownsVerifiedCopy(profileId: string, relativePath: string, sha256: string) {
-    return Boolean(
-      this.db
-        .prepare(
-          "SELECT 1 FROM managed_entry WHERE profile_id=? AND relative_path=? AND source_sha256=? AND device_sha256=?",
-        )
-        .get(profileId, relativePath, sha256, sha256),
+    const exact = this.db
+      .prepare(
+        "SELECT 1 FROM managed_entry WHERE profile_id=? AND relative_path=? AND source_sha256=? AND device_sha256=?",
+      )
+      .get(profileId, relativePath, sha256, sha256);
+    if (exact) return true;
+    const identity = pathIdentity(relativePath);
+    return this.getManagedEntries(profileId).some(
+      (entry) =>
+        pathIdentity(entry.relativePath) === identity &&
+        entry.sourceSha256 === sha256 &&
+        entry.deviceSha256 === sha256,
     );
   }
 
@@ -414,6 +427,44 @@ export class AppDatabase {
     this.db
       .prepare("DELETE FROM managed_entry WHERE profile_id = ? AND relative_path = ?")
       .run(profileId, relativePath);
+    const identity = pathIdentity(relativePath);
+    for (const entry of this.getManagedEntries(profileId))
+      if (pathIdentity(entry.relativePath) === identity)
+        this.db
+          .prepare("DELETE FROM managed_entry WHERE profile_id = ? AND relative_path = ?")
+          .run(profileId, entry.relativePath);
+  }
+
+  public getUnmanagedEntries(profileId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT relative_path FROM unmanaged_entry WHERE profile_id = ? ORDER BY relative_path",
+        )
+        .all(profileId) as Array<{ relative_path: string }>
+    ).map((row) => row.relative_path);
+  }
+
+  public markUnmanagedEntry(profileId: string, relativePath: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO unmanaged_entry (profile_id, relative_path, marked_at_ms)
+         VALUES (?, ?, ?)
+         ON CONFLICT(profile_id, relative_path) DO UPDATE SET marked_at_ms=excluded.marked_at_ms`,
+      )
+      .run(profileId, relativePath, Date.now());
+  }
+
+  public forgetUnmanagedEntry(profileId: string, relativePath: string): void {
+    this.db
+      .prepare("DELETE FROM unmanaged_entry WHERE profile_id = ? AND relative_path = ?")
+      .run(profileId, relativePath);
+    const identity = pathIdentity(relativePath);
+    for (const entry of this.getUnmanagedEntries(profileId))
+      if (pathIdentity(entry) === identity)
+        this.db
+          .prepare("DELETE FROM unmanaged_entry WHERE profile_id = ? AND relative_path = ?")
+          .run(profileId, entry);
   }
 
   public albumMoves(root: string, profile = "") {
@@ -595,14 +646,19 @@ export class AppDatabase {
           libraryKey: root && libraryKey(root),
           verifiedAtMs: Date.now(),
         });
+        this.forgetUnmanagedEntry(profileId, operation.relativePath);
       } else if (operation.action === "remove") {
         this.deleteManagedEntry(profileId, operation.relativePath);
+        this.forgetUnmanagedEntry(profileId, operation.relativePath);
         if (operation.removeAndExclude)
           this.db
             .prepare(`INSERT INTO selection_rule (profile_id, relative_path, state, scope)
             VALUES (?, ?, 'exclude', 'file')
             ON CONFLICT(profile_id, relative_path, scope) DO UPDATE SET state='exclude'`)
             .run(profileId, operation.relativePath);
+      } else if (operation.action === "unmanage") {
+        this.deleteManagedEntry(profileId, operation.relativePath);
+        this.markUnmanagedEntry(profileId, operation.relativePath);
       }
       this.db.exec("COMMIT");
     } catch (error) {

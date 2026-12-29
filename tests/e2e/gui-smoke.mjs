@@ -141,7 +141,7 @@ async function run() {
     "document.querySelector('.volumeSelector')?.selectedOptions[0].text.startsWith('Synthetic Clip Zip')",
   );
   await waitFor(
-    "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
+    "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Pending removal'",
   );
   assert.ok(!(await evaluate("document.querySelector('.appToolbar img')")));
   window.setContentSize(1024, 645);
@@ -274,7 +274,7 @@ async function run() {
   await waitFor("!document.querySelector('dialog')");
   const badgeColour = () =>
     evaluate("getComputedStyle(document.querySelector('.libraryPane .treeStatus')).color");
-  assert.equal(await badgeColour(), "rgb(240, 151, 146)");
+  assert.equal(await badgeColour(), "rgb(240, 194, 111)");
   await click(".statusBar button", "Resolve sync issue");
   await waitFor("document.querySelector('.recoveryOperation')");
   await click(".recoveryHint button", "Show technical details");
@@ -381,8 +381,10 @@ async function run() {
   await click(".syncActions .syncButton");
   await click(".syncSummaryPanel .syncButton");
   await visible(".transferStrip progress");
-  await waitFor("document.querySelector('.libraryPane .treeStatus')?.textContent === 'On device'");
-  assert.equal(await badgeColour(), "rgb(131, 198, 154)");
+  await waitFor(
+    "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Pending removal'",
+  );
+  assert.equal(await badgeColour(), "rgb(240, 194, 111)");
   await click('.devicePaneWrap [aria-label="Expand all folders"]');
   await waitFor("document.querySelector('.deviceTree').innerText.includes('cover.jpg')");
   await click('.devicePaneWrap [aria-label="Collapse all folders"]');
@@ -433,21 +435,18 @@ async function run() {
   await waitFor(
     "document.querySelector('.libraryPane [aria-label=\"Select Artist\"]').indeterminate",
   );
+  assert.ok(
+    !(await evaluate(
+      "document.querySelector('.deviceTree [aria-label=\"Deselect Artist/Album/track.mp3 for sync\"]')",
+    )),
+  );
+  await waitFor(
+    "document.querySelector('.libraryPane .treeStatus')?.textContent === 'Partially on device'",
+  );
   await click('.deviceTree [aria-label="Expand Artist"]');
   await click('.deviceTree [aria-label="Expand Artist/Album"]');
   await click('.deviceTree [aria-label="Expand Artist/Second"]');
   await click('.deviceTree [aria-label="Expand Artist/Second/Disc 1"]');
-  await waitFor(
-    "document.querySelector('.deviceTree [aria-label=\"Deselect Artist/Second/Disc 1/song.flac for sync\"]').checked",
-  );
-  await click('.deviceTree [aria-label="Deselect Artist/Album/track.mp3 for sync"]');
-  await waitFor(
-    "document.querySelector('.libraryPane [aria-label=\"Select Artist/Album/track.mp3\"]')",
-  );
-  await click('.deviceTree [aria-label="Select Artist for sync"]');
-  await waitFor(
-    "document.querySelector('.libraryPane [aria-label=\"Deselect Artist/Album/cover.jpg\"]')",
-  );
 
   await click('.deviceTree [aria-label="Collapse Artist"]');
   const deviceFilter = (value) =>
@@ -471,32 +470,18 @@ async function run() {
   await waitFor(
     "document.querySelector('.deviceTree [aria-label=\"Deselect Unlisted for import\"]')",
   );
+  await click('.libraryPane [aria-label="Deselect Artist/Album/track.mp3"]');
+  await waitFor(
+    "[...document.querySelectorAll('.libraryPane .treeStatus')].some((node) => node.textContent === 'Pending removal')",
+  );
   await click('.libraryPane [aria-label="Collapse Artist"]');
   assert.doesNotMatch(await body(), /track\.mp3/);
-  await click(".removeTool");
-  await click('.deviceTree [aria-label="Select Artist for removal"]');
-  assert.ok(
-    !(await evaluate(
-      `document.querySelector('.deviceTree [aria-label="Select Unlisted for removal"]')`,
-    )),
-  );
-  await click('.deviceTree [aria-label="Expand Artist"]');
-  await click('.deviceTree [aria-label="Deselect Artist/Second for removal"]');
-  await waitFor(
-    `document.querySelector('.deviceTree [aria-label="Select Artist for removal"]').indeterminate`,
-  );
-  await click(".devicePaneWrap button", "Review removal");
+  window.webContents.send("fixture:review", "library-removal");
+  await click(".syncActions .reviewButton");
   await visible(".destructiveButton");
   assert.match(await body(), /Remove 1 file/);
-  await click(".reviewPanel button", "Close");
-  await click(".devicePaneWrap button", "Cancel");
-  assert.equal(await librarySelection(), beforeImports);
-  await click('.devicePaneWrap [aria-label="Collapse all folders"]');
-  await focus(".deviceTree");
-  await key("Delete");
-  await waitFor("document.querySelector('.removalBar').textContent.includes('2 selected')");
-  await key("Escape");
-  await waitFor("!document.querySelector('.removalBar')");
+  await click(".destructiveButton", "Remove 1 file");
+  await waitFor("document.body.textContent.includes('Removed 1 file from the device')");
   // The whole player was cleared. Stage all missing copies, then make a folder
   // and file exception without having to render the other 125 albums.
   window.setSize(900, 600);
@@ -540,9 +525,9 @@ async function run() {
   );
   window.webContents.send("fixture:review", "mixed");
   await click(".syncActions .reviewButton");
-  await selected(1);
+  await selected(2);
   await click(".reviewGroup button", "Restore all");
-  await selected(3);
+  await selected(4);
   await capture("review-mixed");
   await click(".reviewGroup[data-action=restore] .reviewDisclosure");
   await click(".reviewFolder button", "Artist");
@@ -553,23 +538,17 @@ async function run() {
     ),
   );
   await click(".reviewGroup[data-action=restore] .reviewDisclosure");
-  for (const action of ["update", "import", "remove", "adopt"]) {
+  for (const action of ["update", "import", "adopt"]) {
     await click(".reviewGroup[data-action=" + action + "] button", "Select all");
-    await selected(4);
+    await selected(5);
     await click(".reviewGroup[data-action=" + action + "] button", "Clear");
-    await selected(3);
+    await selected(4);
   }
   await click(".reviewPanel button", "Close");
   window.setSize(1180, 760);
 
-  // Removal in a search must not silently include siblings outside the result.
+  // Device search remains an inventory aid; it cannot create removal intent.
   await type(".devicePaneWrap input[type=search]", "track.mp3");
-  await click(".removeTool");
-  await click('.deviceTree [aria-label="Select Artist for removal"]');
-  await waitFor("document.querySelector('.removalBar').textContent.includes('1 selected')");
-  await click(".devicePaneWrap button", "Review removal");
-  await click(".destructiveButton", "Remove 1 file");
-  await waitFor("document.body.textContent.includes('Removed 1 file from the device')");
   await waitFor("document.querySelector('.deviceTree').textContent.includes('No matching files')");
   await type(".devicePaneWrap input[type=search]", "");
   await waitFor("document.querySelector('.deviceTree').textContent.includes('Artist')");
@@ -669,11 +648,12 @@ async function run() {
   );
   await click(".settingsPanel button", "Done");
   await capture("workbench-dark");
-  await libraryView("missing");
-  await click(".removeTool");
-  await click('.deviceTree [aria-label="Select Amber Lines/Coastal Sketches for removal"]');
+  await libraryView("all");
+  await click('.libraryPane [aria-label="Deselect Amber Lines/Coastal Sketches"]');
+  await waitFor(
+    "[...document.querySelectorAll('.libraryPane .treeStatus')].some((node) => node.textContent === 'Pending removal')",
+  );
   await capture("manage-device");
-  await click(".devicePaneWrap button", "Cancel");
   await libraryView("all");
   // A hidden window on X11 and Windows can coalesce multiple resizes. Give
   // CI a mapped window and verify the actual renderer viewport at each zoom.

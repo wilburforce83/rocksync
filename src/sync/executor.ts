@@ -26,6 +26,7 @@ import {
   updateVerifiedFile,
   parkManaged,
   removeVerifiedCopy,
+  removeVerifiedOrphanCopy,
   assertVacant,
 } from "./copy";
 
@@ -120,6 +121,21 @@ async function executeOperation(
   if (!operation.approved && operation.requiresApproval)
     throw new Error(`Operation ${operation.relativePath} has not been approved.`);
   if (operation.unavailable) throw new Error(operation.unavailable);
+  if (operation.action === "unmanage") {
+    if (operation.direction !== "device" || !operation.sourceMissing)
+      throw new Error("Only a reviewed missing-library copy can be kept unmanaged.");
+    const devicePath = resolveAuthorisedPath(context.plan.deviceMusicRoot, operation.relativePath);
+    await assertNoLinkComponents(context.plan.deviceMusicRoot, devicePath, false);
+    try {
+      const stat = await fs.lstat(devicePath);
+      if (!stat.isFile() || stat.isSymbolicLink())
+        throw new Error("The unmanaged copy is not a regular file.");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    await beforeCommit();
+    return { bytes: 0n };
+  }
   if (
     operation.method === "direct" &&
     (operation.action !== "add" || operation.direction !== "outbound")
@@ -263,19 +279,33 @@ async function executeOperation(
         !context.ownsCopy?.(operation.relativePath, hash)
       )
         throw new Error("Removal needs a verified managed copy and explicit approval.");
-      await removeVerifiedCopy(
-        context.plan.libraryRoot,
-        context.plan.deviceMusicRoot,
-        operation.relativePath,
-        operation.bytes,
-        hash,
-        {
-          signal: context.signal,
-          onActivity,
-          beforeCommit,
-          ownsCopy: () => context.ownsCopy!(operation.relativePath, hash),
-        },
-      );
+      if (operation.sourceMissing)
+        await removeVerifiedOrphanCopy(
+          context.plan.deviceMusicRoot,
+          operation.relativePath,
+          operation.bytes,
+          hash,
+          {
+            signal: context.signal,
+            onActivity,
+            beforeCommit,
+            ownsCopy: () => context.ownsCopy!(operation.relativePath, hash),
+          },
+        );
+      else
+        await removeVerifiedCopy(
+          context.plan.libraryRoot,
+          context.plan.deviceMusicRoot,
+          operation.relativePath,
+          operation.bytes,
+          hash,
+          {
+            signal: context.signal,
+            onActivity,
+            beforeCommit,
+            ownsCopy: () => context.ownsCopy!(operation.relativePath, hash),
+          },
+        );
       return { bytes: operation.bytes };
     }
     const recoveryDirectory = path.join(

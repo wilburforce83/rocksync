@@ -214,12 +214,28 @@ const mixed = [
 ];
 let reviewPlan = plan;
 let emptyReview = false;
+let fixtureRules = [];
 ipcRenderer.on("fixture:empty-review", () => {
   emptyReview = true;
 });
 let approvedIds = [];
 ipcRenderer.on("fixture:review", (_, mode) => {
-  reviewPlan = { ...plan, id: mode, operations: mode === "restore" ? restores : mixed };
+  const removal = {
+    ...plan.operations[0],
+    id: "remove:track",
+    action: "remove",
+    removeAndExclude: true,
+    direction: "device",
+    requiresApproval: true,
+    relativePath: scan.entries[0].relativePath,
+    bytes: scan.entries[0].bytes,
+    reason: "This library item is deselected; remove its managed device copy.",
+  };
+  reviewPlan = {
+    ...plan,
+    id: mode,
+    operations: mode === "restore" ? restores : mode === "library-removal" ? [removal] : mixed,
+  };
 });
 
 // Metadata only. Exercise scrolling past thousands of files without touching a library.
@@ -409,7 +425,7 @@ contextBridge.exposeInMainWorld("rocksync", {
         lastScanAtMs: scan.scannedAtMs,
       },
       scan,
-      rules: [],
+      rules: fixtureRules,
       volumes: [volume, setupVolume, readOnlyVolume],
       deviceProfiles: [profile],
       activeProfileId: profile.id,
@@ -429,7 +445,10 @@ contextBridge.exposeInMainWorld("rocksync", {
   registerDevice: async () => setupProfile,
   setAutoSync: async (_id, enabled) => ({ ...profile, autoSyncEnabled: enabled }),
   renameDeviceProfile: async (_id, label) => ({ ...profile, label }),
-  setSelectionRules: async (rules) => rules,
+  setSelectionRules: async (rules) => {
+    fixtureRules = rules;
+    return rules;
+  },
   getSelectionRules: async () =>
     dense
       ? [
@@ -444,7 +463,7 @@ contextBridge.exposeInMainWorld("rocksync", {
           "Quiet Maps",
           "Winter Light",
         ].map((relativePath) => ({ relativePath, state: "include", scope: "folder" }))
-      : [],
+      : fixtureRules,
   buildPlan: async (profileId, _volumeId, removals, mode) => {
     if (!removals && (mode === "full" || emptyReview)) {
       if (emptyReview && mode !== "review") throw new Error("Expected a targeted check");
@@ -512,7 +531,7 @@ contextBridge.exposeInMainWorld("rocksync", {
     };
   },
   executePlan: async (id) => {
-    if (id === "remove") {
+    if (id === "remove" || id === "library-removal") {
       if (approvedIds.size !== 1 || !approvedIds.has("remove:track"))
         throw new Error("Wrong removal approval");
       deviceScan.entries = deviceScan.entries.filter(
@@ -575,7 +594,7 @@ contextBridge.exposeInMainWorld("rocksync", {
         volumes: [volume, setupVolume, readOnlyVolume],
         scan: deviceScan,
         library: scan,
-        rules: [],
+        rules: fixtureRules,
       });
     ipcRenderer.on("fixture:inventory", listener);
     return () => ipcRenderer.removeListener("fixture:inventory", listener);

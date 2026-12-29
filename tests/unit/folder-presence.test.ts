@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import type { ScanResult, ScanEntry } from "../../src/shared/types";
+import type { FileEvidence, ScanEntry, ScanResult } from "../../src/shared/types";
 import { FolderPresence } from "../../src/renderer/folder-presence";
 
-const file = (relativePath: string, bytes = 10n, sha256?: string): ScanEntry => ({
+const file = (relativePath: string, bytes = 10n, sha256?: string): FileEvidence => ({
   relativePath,
   bytes,
   sha256,
@@ -59,6 +59,30 @@ it("tracks actual files at every level independent of selection and updates only
   expect(
     new FolderPresence(library, scan(file("Other/b.mp3"), file("other/B.MP3"))).status("Other"),
   ).toBe("Partially on device");
+});
+it("marks matching managed files as pending removal when their library selection is cleared", () => {
+  const library = scan(file("Artist/Album/keep.flac"), file("Artist/Album/remove.flac"));
+  const device = scan(
+    { ...file("Artist/Album/keep.flac"), managed: true },
+    { ...file("Artist/Album/remove.flac"), managed: true },
+  );
+  const folders = new FolderPresence(library, device);
+  const states = new Map([
+    ["Artist/Album/keep.flac", "checked" as const],
+    ["Artist/Album/remove.flac", "unchecked" as const],
+    ["Artist/Album", "mixed" as const],
+    ["Artist", "mixed" as const],
+  ]);
+  expect(folders.pendingRemoval("Artist/Album/remove.flac", states)).toBe(true);
+  expect(folders.pendingRemoval("Artist/Album", states)).toBe(true);
+  expect(folders.pendingRemoval("Artist/Album/keep.flac", states)).toBe(false);
+  expect(folders.pendingRemoval("Other", states)).toBe(false);
+  expect(
+    new FolderPresence(library, scan(file("Artist/Album/remove.flac"))).pendingRemoval(
+      "Artist/Album/remove.flac",
+      states,
+    ),
+  ).toBe(false);
 });
 it("indexes 50,000 files without a device read or a rescan per commit", () => {
   const entries = Array.from({ length: 50000 }, (_, i) =>

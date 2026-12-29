@@ -8,7 +8,7 @@ export function initialReviewSelection(plan: SyncPlan, imports: ReadonlyMap<stri
       if (op.unavailable) continue;
       if (
         (op.action === "add" && op.direction === "outbound") ||
-        (op.action === "remove" && op.direction === "device" && op.removeAndExclude) ||
+        (op.action === "remove" && op.direction === "device" && !op.sourceMissing) ||
         (op.action === "import" && imports.get(op.relativePath) === "checked")
       )
         selected.add(op.id);
@@ -66,11 +66,28 @@ export function setReviewSelection(
   current: ReadonlySet<string>,
   operations: PlanOperation[],
   include: boolean,
+  allOperations: PlanOperation[] = operations,
 ) {
   const next = new Set(current);
+  if (!include) {
+    for (const op of operations) next.delete(op.id);
+    return next;
+  }
+  const groups = new Set(
+    operations
+      .filter((op) => !op.unavailable && op.resolutionGroup)
+      .map((op) => op.resolutionGroup!),
+  );
+  for (const op of allOperations)
+    if (op.resolutionGroup && groups.has(op.resolutionGroup)) next.delete(op.id);
+  const chosen = new Set<string>();
   for (const op of operations) {
-    if (include && !op.unavailable) next.add(op.id);
-    else next.delete(op.id);
+    if (op.unavailable) continue;
+    if (op.resolutionGroup) {
+      if (chosen.has(op.resolutionGroup)) continue;
+      chosen.add(op.resolutionGroup);
+    }
+    next.add(op.id);
   }
   return next;
 }

@@ -160,8 +160,12 @@ export interface PlanOperation {
     identity: string;
     tracks: { path: string; sha256: string; requires?: string }[];
   };
-  /** Explicit device-browser request to reclaim space and exclude this copy from sync. */
+  /** Direct removal that unlinks the verified device copy and excludes its path. */
   removeAndExclude?: boolean;
+  /** The library source has disappeared; the user must choose a resolution. */
+  sourceMissing?: boolean;
+  /** Operations with the same key are mutually exclusive and require one choice. */
+  resolutionGroup?: string;
   method?: TransferMethod;
   sourceModifiedAtMs?: number;
   sourceChangedAtMs?: number;
@@ -178,7 +182,8 @@ export interface PlanOperation {
     | "update"
     | "remove"
     | "import"
-    | "adopt";
+    | "adopt"
+    | "unmanage";
   reason: string;
   bytes: bigint;
   requiresApproval: boolean;

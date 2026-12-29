@@ -72,7 +72,6 @@ describe("safe automatic synchronisation", () => {
     "restore",
     "missing source",
     "size change",
-    "version change",
     "unmanaged",
     "deselected",
     "alias",
@@ -85,7 +84,6 @@ describe("safe automatic synchronisation", () => {
     if (issue === "restore") device.clear();
     if (issue === "missing source") library.delete(track);
     if (issue === "size change") item.bytes++;
-    if (issue === "version change") automatic.get(track)!.sourceVersion = "old";
     if (issue === "unmanaged") {
       automatic.clear();
       data.baseline.clear();
@@ -100,6 +98,12 @@ describe("safe automatic synchronisation", () => {
     if (issue === "unreadable") item.status = "unreadable";
     if (issue === "device only") device.set("other.mp3", { ...item, relativePath: "other.mp3" });
     const result = buildPlan(data);
+    if (issue === "missing source") {
+      const manual = buildPlan({ ...data, automatic: undefined });
+      expect(manual.blocked).toBe(false);
+      expect(manual.operations.map((op) => op.action)).toEqual(["remove", "unmanage", "add"]);
+      return;
+    }
     expect(result.blocked).toBe(true);
     expect(result.operations.every((op) => op.action === "add" && op.relativePath !== track)).toBe(
       true,

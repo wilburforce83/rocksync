@@ -395,6 +395,69 @@ describe("verified sync executor on synthetic roots", () => {
     expect((await journal.list(plan.id))[0].backupPath).toContain(".rocksync-recovery");
   });
 
+  it("removes a managed device copy when its library source is missing", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const relativePath = "Artist/Album/orphan.mp3";
+    const devicePath = path.join(deviceMusicRoot, relativePath);
+    await fs.mkdir(path.dirname(devicePath), { recursive: true });
+    await fs.writeFile(devicePath, "orphan-device-content");
+    const hash = await sha256File(devicePath);
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: `remove-missing:${relativePath}`,
+        relativePath,
+        direction: "device",
+        action: "remove",
+        removeAndExclude: true,
+        sourceMissing: true,
+        reason: "missing library source",
+        bytes: 21n,
+        requiresApproval: true,
+        approved: true,
+        sourceSha256: hash,
+        expectedDestinationSha256: hash,
+      },
+    ]);
+    const result = await executePlan({
+      plan,
+      profile,
+      reserveBytes: 1n,
+      journal: new MemoryJournal(),
+      ownsCopy: () => true,
+    });
+    expect(result.state).toBe("completed");
+    await expect(fs.stat(devicePath)).rejects.toThrow();
+  });
+
+  it("keeps a missing-source device copy when the user chooses unmanaged", async () => {
+    const { libraryRoot, deviceMusicRoot, profile } = await fixture();
+    const relativePath = "Artist/Album/retained.mp3";
+    const devicePath = path.join(deviceMusicRoot, relativePath);
+    await fs.mkdir(path.dirname(devicePath), { recursive: true });
+    await fs.writeFile(devicePath, "retained-device-content");
+    const plan = makePlan(profile, libraryRoot, deviceMusicRoot, [
+      {
+        id: `unmanage-missing:${relativePath}`,
+        relativePath,
+        direction: "device",
+        action: "unmanage",
+        sourceMissing: true,
+        reason: "missing library source",
+        bytes: 23n,
+        requiresApproval: true,
+        approved: true,
+      },
+    ]);
+    const result = await executePlan({
+      plan,
+      profile,
+      reserveBytes: 1n,
+      journal: new MemoryJournal(),
+    });
+    expect(result.state).toBe("completed");
+    expect(await fs.readFile(devicePath, "utf8")).toBe("retained-device-content");
+  });
+
   it("stops before copying when the mounted-device identity changes", async () => {
     const { libraryRoot, deviceMusicRoot, profile } = await fixture();
     const source = path.join(libraryRoot, "Artist/Album/disconnected.mp3");

@@ -101,7 +101,7 @@ export async function compareInventories(input: Comparison) {
     : mode === "playlist"
       ? required
       : undefined;
-  const needsHash = (file: FileEvidence, player: boolean) => {
+  const needsHash = (file: FileEvidence) => {
     const key = pathIdentity(file.relativePath);
     if (scope) return scope.has(key);
     if (mode === "add-only") return false;
@@ -110,10 +110,10 @@ export async function compareInventories(input: Comparison) {
     const l = sources.get(key);
     const d = copies.get(key);
     const previous = prior.get(key);
-    // New files are read during the verified transfer. Restores and imports
-    // get an explicit fingerprint for their review.
-    if (!d) return !!previous && (selected(key) || required.has(key));
-    if (!l) return player && !previous;
+    // A missing counterpart is already decisive inventory evidence. The
+    // verified copy engine hashes a source while transferring it, and imports
+    // remain opt-in, so a routine review does not pre-hash either side.
+    if (!d || !l) return false;
     if (
       previous &&
       (selected(key) || required.has(key)) &&
@@ -124,8 +124,8 @@ export async function compareInventories(input: Comparison) {
     }
     return true;
   };
-  const left = [...library.values()].filter((file) => needsHash(file, false));
-  const right = [...device.values()].filter((file) => needsHash(file, true));
+  const left = [...library.values()].filter(needsHash);
+  const right = [...device.values()].filter(needsHash);
   let completed = 0;
   let last = -Infinity;
   const total = left.length + right.length;

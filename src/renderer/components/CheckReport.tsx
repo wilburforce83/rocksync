@@ -54,7 +54,7 @@ export default function CheckReport({ stats }: { stats: CheckStats }) {
       <span>Library · {hashDetails(stats.library)}</span>
       {stats.skippedPairs > 0 && (
         <span>
-          {stats.skippedPairs.toLocaleString()} managed pairs checked by file details only. Choose
+          {stats.skippedPairs.toLocaleString()} managed pairs checked by path and size only. Choose
           Verify all files to check every byte.
         </span>
       )}

@@ -21,7 +21,7 @@ function operation(
     direction:
       action === "import"
         ? "inbound"
-        : action === "remove" || action === "adopt"
+        : action === "remove" || action === "adopt" || action === "unmanage"
           ? "device"
           : "outbound",
     relativePath: path,
@@ -87,9 +87,12 @@ describe("bulk change review", () => {
     );
     const groups = groupReview(operations);
     const plan = preview(operations);
-    expect([...initialReviewSelection(plan, new Map())]).toEqual(["add:add.mp3"]);
+    expect([...initialReviewSelection(plan, new Map())]).toEqual([
+      "add:add.mp3",
+      "remove:remove.mp3",
+    ]);
     const selected = initialReviewSelection(plan, new Map([["import.mp3", "checked"]]));
-    expect([...selected]).toEqual(["add:add.mp3", "import:import.mp3"]);
+    expect([...selected]).toEqual(["add:add.mp3", "import:import.mp3", "remove:remove.mp3"]);
     for (const [action, group] of groups) {
       const id = action + ":" + action + ".mp3";
       const result = setReviewSelection(selected, group, true);
@@ -102,5 +105,24 @@ describe("bulk change review", () => {
     expect(
       initialReviewSelection(preview(operations, true), new Map([["import.mp3", "checked"]])).size,
     ).toBe(0);
+  });
+
+  it("keeps missing-source resolution choices mutually exclusive", () => {
+    const operations = [
+      {
+        ...operation("remove", "missing.flac"),
+        sourceMissing: true,
+        resolutionGroup: "missing:missing.flac",
+      },
+      {
+        ...operation("unmanage", "missing.flac"),
+        sourceMissing: true,
+        resolutionGroup: "missing:missing.flac",
+      },
+    ];
+    const remove = setReviewSelection(new Set(), [operations[0]], true, operations);
+    expect([...remove]).toEqual([operations[0].id]);
+    const keep = setReviewSelection(remove, [operations[1]], true, operations);
+    expect([...keep]).toEqual([operations[1].id]);
   });
 });

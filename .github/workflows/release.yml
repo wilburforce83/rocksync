@@ -13,7 +13,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   publish:
-    name: Verify downloads and publish pre-release
+    name: Verify downloads and publish release candidate
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -47,9 +47,9 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.md <<'EOF'
-          ## RockSync desktop pre-release
+          ## RockSync desktop release candidate
 
-          This build repairs the invalid macOS bundle signature in alpha.4. Each native build now starts the app extracted from its final package before publication. The checksums match the download filenames.
+          This is an explicitly labelled release candidate. Each native build starts the app extracted from its final package before publication, and the checksums match the download filenames.
 
           - **Mac** — choose the darwin-arm64 ZIP for Apple silicon or darwin-x64 for Intel. Extract the ZIP and move RockSync.app into Applications. Both builds have ad hoc signatures for integrity. They lack Apple Developer ID signing and notarisation, so Gatekeeper may block downloaded copies. See [Apple's guidance](https://support.apple.com/en-gb/102445). Keep macOS security protections enabled.
           - **Windows x64** — use the unsigned Setup.exe. The installed payload was tested on a hosted Windows runner. Physical Windows testing remains limited.
@@ -58,7 +58,7 @@ jobs:
           Keep a backup and review the first sync carefully. The Help window covers setup, transfers and recovery. Download all four files and SHA256SUMS.txt to the same folder to check them with `shasum -a 256 -c SHA256SUMS.txt`.
           EOF
           gh release create "$GITHUB_REF_NAME" packages/* --verify-tag --draft --prerelease \
-            --title "RockSync $GITHUB_REF_NAME" --notes-file release-notes.md
+            --title "RockSync Release Candidate $GITHUB_REF_NAME" --notes-file release-notes.md
           api="repos/$GITHUB_REPOSITORY/releases"
           gh api "$api" | jq -e --arg tag "$GITHUB_REF_NAME" \
             '.[] | select(.draft and .tag_name == $tag and (.assets | length) == 5)' > draft.json

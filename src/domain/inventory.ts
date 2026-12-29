@@ -1,8 +1,10 @@
 import type { FileEvidence, ManagedEntry, PairDetails } from "../shared/types";
 import { pathIdentity } from "./selection";
 
-// Only eligible to leave an existing pair alone. Never return a digest or
-// authorise a copy, adoption, replacement or removal from file details.
+// Only eligible to leave an existing pair alone. The routine check deliberately
+// uses the cheap inventory contract: a verified managed path with the same
+// byte count on both sides is treated as present. It never returns a digest or
+// authorises a copy, adoption, replacement or removal from file details.
 export function matchesInventory(
   source: FileEvidence,
   device: FileEvidence,
@@ -17,19 +19,10 @@ export function matchesInventory(
     !prior.sourceSha256 ||
     prior.sourceSha256 !== prior.deviceSha256 ||
     prior.bytes !== source.bytes ||
-    prior.bytes !== device.bytes ||
-    (prior.sourceVersion && prior.sourceVersion !== source.version) ||
-    (prior.deviceVersion && prior.deviceVersion !== device.version)
+    prior.bytes !== device.bytes
   )
     return false;
-  if (prior.sourceModifiedAtMs === undefined && prior.deviceModifiedAtMs === undefined) {
-    // Older verified copies preserved the source time, subject to FAT rounding.
-    return Math.abs(source.modifiedAtMs - device.modifiedAtMs) <= 2000;
-  }
-  return (
-    prior.sourceModifiedAtMs === source.modifiedAtMs &&
-    prior.deviceModifiedAtMs === device.modifiedAtMs
-  );
+  return true;
 }
 
 export function checkedPairs(

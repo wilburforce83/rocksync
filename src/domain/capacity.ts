@@ -36,8 +36,16 @@ export function calculateCapacity(
       (operation) =>
         operation.direction === "device" &&
         operation.action === "remove" &&
-        !operation.removeAndExclude &&
-        operation.method === undefined &&
+        operation.approved === true &&
+        (operation.removeAndExclude || operation.method === undefined),
+    )
+    .reduce((total, operation) => total + allocate(operation.bytes), 0n);
+  const immediateReleasesBytes = operations
+    .filter(
+      (operation) =>
+        operation.direction === "device" &&
+        operation.action === "remove" &&
+        operation.removeAndExclude &&
         operation.approved === true,
     )
     .reduce((total, operation) => total + allocate(operation.bytes), 0n);
@@ -67,8 +75,10 @@ export function calculateCapacity(
     devicePeak - deviceBytes > snapshot.temporaryPeakBytes
       ? devicePeak - deviceBytes
       : allocate(snapshot.temporaryPeakBytes);
-  const peakFreeBytes = snapshot.freeBytes - additionsBytes - temporaryBytes;
-  // Explicit removals need no staging space. Never budget their bytes for other transfers.
+  const peakFreeBytes =
+    snapshot.freeBytes + immediateReleasesBytes - additionsBytes - temporaryBytes;
+  // Direct removals need no staging space and release their allocation before
+  // later copies. Recoverable removals stay allocated in their backup.
   const removalOnly =
     operations.length > 0 &&
     operations.every(

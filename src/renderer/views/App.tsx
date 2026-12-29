@@ -83,7 +83,6 @@ export default function App() {
   const [showReadOnlyVolumes, setShowReadOnlyVolumes] = useState(false);
   const deviceRequest = useRef(0);
   const [loadingDevice, setLoadingDevice] = useState(false);
-  const [removals, setRemovals] = useState<Set<string>>();
   const [importRules, setImportRules] = useState<SelectionRule[]>([]);
   const [deviceScan, setDeviceScan] = useState<ScanResult>();
   const [preview, setPreview] = useState<{ source: FolderPresence; scan: ScanResult }>();
@@ -367,7 +366,6 @@ export default function App() {
   );
   useEffect(() => {
     setImportRules([]);
-    setRemovals(undefined);
   }, [deviceScan, snapshot.scan]);
   const displayedProfile = profileForSelectedVolume()?.id;
   const presence = useMemo(
@@ -428,10 +426,7 @@ export default function App() {
     () =>
       window.rocksync.onAutomaticInventory(
         ({ profileId, volumeId, volumes, scan, library, rules, manual }) => {
-          if (
-            snapshot.library?.rootPath !== library.root ||
-            (!manual && (removals || importRules.length))
-          )
+          if (snapshot.library?.rootPath !== library.root || (!manual && importRules.length))
             return;
           const visible = getVisibleVolumes(volumes, library.root, showReadOnlyVolumes);
           const volume = visible.find((item) => item.id === volumeId);
@@ -458,14 +453,7 @@ export default function App() {
           }
         },
       ),
-    [
-      snapshot.library,
-      snapshot.deviceProfiles,
-      selectedVolume,
-      showReadOnlyVolumes,
-      removals,
-      importRules,
-    ],
+    [snapshot.library, snapshot.deviceProfiles, selectedVolume, showReadOnlyVolumes, importRules],
   );
 
   useEffect(
@@ -952,7 +940,6 @@ export default function App() {
     setStoppingId(undefined);
     setManualPlanId(executablePlan.id);
     const reclaiming = executablePlan.operations.some((op) => op.removeAndExclude && op.approved);
-    if (reclaiming) setRemovals(undefined);
     setMessage(
       reclaiming
         ? "Checking selected originals before removal…"
@@ -1242,7 +1229,7 @@ export default function App() {
           : !profile
             ? "Set up the device first"
             : "";
-  const actionDisabled = needsRecovery ? recoveryBusy : transferBusy || !!removals || !!unavailable;
+  const actionDisabled = needsRecovery ? recoveryBusy : transferBusy || !!unavailable;
   const editingDisabled =
     transferBusy || (!!selectedVolume && (!profile || selectedVolume.isReadOnly));
   const savedProfile = snapshot.deviceProfiles.find((item) => item.id === snapshot.activeProfileId);
@@ -1351,17 +1338,11 @@ export default function App() {
             title={
               needsRecovery
                 ? "Resolve the interrupted sync first"
-                : importRules.length || removals
-                  ? "Finish the import or removal selection first"
+                : importRules.length
+                  ? "Finish the import selection first"
                   : "Organise library folders using local artist tags"
             }
-            disabled={
-              transferBusy ||
-              !snapshot.library ||
-              needsRecovery ||
-              !!removals ||
-              !!importRules.length
-            }
+            disabled={transferBusy || !snapshot.library || needsRecovery || !!importRules.length}
             onClick={() => setOrganising({ label: snapshot.library!.rootPath })}
           >
             Organise…
@@ -1566,7 +1547,7 @@ export default function App() {
                 locate={located}
                 key={snapshot.library?.rootPath}
                 entries={snapshot.scan.entries}
-                disabled={editingDisabled || !!removals}
+                disabled={editingDisabled}
                 tagWarnings={warnings}
                 onTagWarning={transferBusy ? undefined : setTagScope}
                 states={libraryStates}
@@ -1629,11 +1610,6 @@ export default function App() {
                 disabled={editingDisabled || !snapshot.scan?.complete || !displayedScan.complete}
                 states={libraryStates}
                 imports={incomingStates}
-                removal={{
-                  selected: removals,
-                  change: setRemovals,
-                  review: (paths) => void openReview(paths),
-                }}
                 onSelectAll={() =>
                   setImportRules([{ relativePath: "", state: "include", scope: "folder" }])
                 }
@@ -1894,8 +1870,8 @@ export default function App() {
               <dd>← → · Enter</dd>
               <dt>Toggle selection</dt>
               <dd>Space</dd>
-              <dt>Mark device item for removal</dt>
-              <dd>Delete / Backspace</dd>
+              <dt>Mark a managed copy for removal</dt>
+              <dd>Deselect it in the library pane</dd>
               <dt>Centre focused divider</dt>
               <dd>Enter</dd>
               <dt>Review changes</dt>
@@ -2094,7 +2070,7 @@ export default function App() {
               onSelect={(operations, include) => {
                 setReviewError("");
                 setReviewedOperationIds((current) =>
-                  setReviewSelection(current, operations, include),
+                  setReviewSelection(current, operations, include, plan.operations),
                 );
               }}
             />

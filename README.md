@@ -32,7 +32,7 @@ Use the toolbar to open or scan a library, choose a mounted device, refresh the 
 
 On opening, RockSync shows the saved library listing while it checks file details in the background. A cached listing cannot authorise a transfer. With **Copy new selections automatically** enabled, connecting the player checks for new selections. RockSync verifies each new copy.
 
-**Synchronise** and **Review changes** check both inventories and skip reading unchanged managed pairs. Changed or uncertain pairs get a content comparison. Older records may need a first comparison to learn each file's timestamp. Edits that preserve size and timestamps can escape a quick check, especially on FAT32 and exFAT.
+**Synchronise** and **Review changes** check both inventories and skip reading unchanged managed pairs using their relative path and size. Changed or uncertain pairs get a content comparison. A same-size edit can escape a quick check, especially on FAT32 and exFAT; use **Verify all files** when you need byte-level certainty.
 
 **Verify all files** in the device pane reads every supported library and player file, including unselected tracks. To benchmark, run **Review changes**, then **Verify all files**, then **Review changes** again. Close each report without approving transfers. Compare the total time, number of files hashed and device MiB/s. The two readers can overlap, and the operating system may cache repeated reads.
 
@@ -57,7 +57,7 @@ Click **Name** or **Size** to sort either pane. Drag the divider or focus it and
 | ↑ / ↓ · Home / End · Page Up / Page Down | Move through visible items |
 | ← / → | Collapse or expand a folder, move to its parent or enter its children |
 | Space | Toggle the current selection |
-| Delete / Backspace | Mark the focused device item for removal review |
+| Delete / Backspace | No destructive action; use the library selection and Review changes |
 | Cmd/Ctrl + Shift + M | Check library tags |
 | Cmd/Ctrl + Shift + O | Organise albums |
 | Cmd/Ctrl + Shift + Enter | Review changes |
@@ -102,23 +102,25 @@ Saved choices follow the new paths for every profile. Automatic copying waits fo
 
 ## Choosing music and stopping a large sync
 
-Expand an artist, album or disc in either pane to reach its songs. A folder checkbox selects the whole branch, including future files. Uncheck a subfolder or song to make an exception. Clicking the parent again replaces those exceptions. A mixed checkbox means some descendants are selected. The player remembers its own selection.
+Expand an artist, album or disc in either pane to reach its songs. A folder checkbox selects the whole branch, including future files. Uncheck a subfolder or song to make an exception. Clicking the parent again replaces all earlier child exceptions, so the parent choice is authoritative. A mixed checkbox means some descendants are selected. The player pane reports actual contents; its checkboxes are reserved for device-only imports.
 
-The library shows **On device** in green for complete folders and **Partially on device** in red for incomplete ones. This compares the last complete scans by relative path, size and any available hashes, including supported companion files. It updates after committed copies. A badge describes the inventory. RockSync checks current contents before replacing, removing or adopting a copy. On the right, shared items control the same selection. Device-only items can be marked for import and require a separate review.
+The library shows **On device** in green for complete folders and **Partially on device** in red for incomplete ones. When a matching managed copy is deselected, it shows **Pending removal** until the reviewed sync completes. This compares the last complete scans by relative path, size and any available hashes, including supported companion files. RockSync checks current contents before replacing, removing or adopting a copy. Device-only items can be marked for import and require a separate review.
 
 Use **Stop after this file** to finish the current item. Wait for the stopped message, then eject the player through your operating system. Reconnect, select the player and choose **Resume sync**. RockSync rebuilds the plan, checks what is already present and asks again about imports and destructive changes. **Cancel** interrupts the current copy and may require recovery. **Copy new selections automatically** is an opt-in setting for each player. A stopped player stays paused across restarts.
 
 ## Making room on the player
 
-1. In the device pane choose **Remove…**. Tick artists, albums or individual tracks. A search limits new folder ticks to matching files. The count includes earlier choices even if a new search hides them.
-2. Choose **Review removal…** to check the player, paths and total size. Expand folders to make exceptions. Closing the review or cancelling leaves both the player and the sync selection unchanged.
-3. Confirm **Remove…** with the file count. This permanently deletes only the reviewed device copies. Each must still match its managed record and the library original. Device-only and unmanaged music stays protected. Empty directories may remain.
+1. In the library pane, deselect an artist, album, folder or track. A parent choice replaces earlier child exceptions, while a later child choice can still make a deliberate exception.
+2. Matching managed copies show **Pending removal**. Choose **Review changes** to inspect the paths, current evidence and total space before anything is changed.
+3. Approve the removal operations and choose **Synchronise selected**. RockSync permanently removes only the reviewed device copies after rechecking ownership and current bytes. The library originals and unmanaged/device-only files stay protected.
 
-RockSync excludes each removed file from this player’s selection, keeps the library originals and reads the available space again. To copy something back, tick it in the library. Removing copies has its own review so you can free space even when the rest of your selected library would exceed the player’s capacity.
+To copy a removed track back, select it in the library again and approve the resulting addition. Removal and copying use the same library-side selection model, so a large library can be arranged for a smaller player without switching panes.
 
 ## Restoring missing music
 
 If you removed music from a registered player, choose **Review changes** and click **Restore all** under **Restore to device**. This selects the missing copies of your chosen library files, including files in collapsed folders. Expand an artist or album to make exceptions. Each type of change has separate selection controls. Check the other groups too, as new additions and any imports you marked may already be selected.
+
+If a managed device file no longer has a library source, Review changes offers two explicit choices: **Remove from device** to make the player match the library, or **Keep on device as unmanaged** to retain the file without blocking later synchronisation. The latter decision is remembered for that player.
 
 Choose **Continue with selected** to check space and approve your choices, then **Synchronise selected** to start copying. You can use **Edit selection** before starting. Unavailable files stay excluded. In the device pane, **Device only** lets you mark or clear all device-only files for import review.
 

@@ -158,21 +158,9 @@
   width: var(--control-height);
   padding: 0;
 }
-.discloseAll .icon,
-.removeTool .icon {
+.discloseAll .icon {
   width: 14px;
   height: 14px;
-}
-.treeStatus.removalText,
-.removalText {
-  color: var(--error);
-}
-.removalBar {
-  padding: 4px 11px;
-  font-size: 12px;
-  color: var(--text);
-  background: color-mix(in srgb, var(--error) 10%, var(--app-background));
-  border-top: 1px solid var(--line);
 }
 @container (max-width: 415px) {
   .paneTools {

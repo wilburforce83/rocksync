@@ -82,6 +82,62 @@ describe("local SQLite records", () => {
     }
   });
 
+  it("persists an explicit unmanaged device copy choice", () => {
+    const database = new AppDatabase(":memory:");
+    try {
+      database.markUnmanagedEntry("player", "Artist/Cafe\u0301.flac");
+      expect(database.getUnmanagedEntries("player")).toEqual(["Artist/Cafe\u0301.flac"]);
+      database.forgetUnmanagedEntry("player", "Artist/Caf\u00e9.flac");
+      expect(database.getUnmanagedEntries("player")).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("commits an unmanage resolution by dropping ownership without deleting bytes", async () => {
+    const database = new AppDatabase(":memory:");
+    try {
+      database.upsertManagedEntry({
+        profileId: "player",
+        relativePath: "Artist/track.flac",
+        sourceSha256: "hash",
+        deviceSha256: "hash",
+        bytes: 12n,
+        verifiedAtMs: 1,
+      });
+      const operation: PlanOperation = {
+        id: "unmanage:Artist/track.flac",
+        relativePath: "Artist/track.flac",
+        direction: "device",
+        action: "unmanage",
+        sourceMissing: true,
+        reason: "source missing",
+        bytes: 12n,
+        requiresApproval: true,
+        approved: true,
+      };
+      const plan = createImmutablePlan({
+        id: "unmanage-plan",
+        profileId: "player",
+        libraryRoot: "/library",
+        deviceMusicRoot: "/device",
+        libraryScanGeneration: "library",
+        deviceScanGeneration: "device",
+        operations: [operation],
+        blocked: false,
+        blockReasons: [],
+      });
+      database.startSyncJob(plan);
+      const journal = new SqliteJournal(database);
+      await journal.append(pendingJournalEntry(plan.id, operation));
+      await journal.commit!(plan.id, "player", operation, { bytes: 0n });
+      expect(database.getManagedEntries("player")).toEqual([]);
+      expect(database.getUnmanagedEntries("player")).toEqual(["Artist/track.flac"]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("estimates speed per profile from completed, comparable copies only", async () => {
     const database = new AppDatabase(":memory:");
     const journal = new SqliteJournal(database);

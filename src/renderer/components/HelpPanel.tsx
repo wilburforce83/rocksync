@@ -31,9 +31,9 @@ export default function HelpPanel({ close, openShortcuts }: HelpPanelProps) {
               <li>Select Synchronise, review the summary, then confirm the transfer.</li>
             </ol>
             <p>
-              Synchronise and Review changes check file details on both sides. RockSync skips
-              unchanged managed pairs, compares files that need attention and verifies every new
-              copy. Device sync never removes library originals.
+              Synchronise and Review changes check the current path and size inventory on both
+              sides. RockSync skips unchanged managed pairs, compares files that need attention and
+              verifies every new copy. Device sync never removes library originals.
             </p>
             <p>
               Choose Verify all files in the Device pane to read every supported file. This can find
@@ -74,9 +74,18 @@ export default function HelpPanel({ close, openShortcuts }: HelpPanelProps) {
               <h3>Managing a smaller player</h3>
               <ul>
                 <li>Expand the Device pane to inspect albums and tracks.</li>
-                <li>Mark device items for removal, then review the removal before applying it.</li>
-                <li>Use Review changes to restore missing selected library files.</li>
-                <li>Device-only files are retained until you explicitly approve a removal.</li>
+                <li>Deselect library items to mark matching managed copies for removal.</li>
+                <li>
+                  Review changes before applying any removal; library originals stay untouched.
+                </li>
+                <li>
+                  If a managed device file is no longer in the library, choose whether to remove it
+                  or keep it as an unmanaged copy in Review changes.
+                </li>
+                <li>
+                  Device-only files are retained until you explicitly approve an import or leave
+                  them alone.
+                </li>
               </ul>
             </div>
           </section>
@@ -92,10 +101,11 @@ export default function HelpPanel({ close, openShortcuts }: HelpPanelProps) {
             <figure className="helpFigure">
               <img
                 src={manageDeviceUrl}
-                alt="RockSync device pane showing managed music and removal controls"
+                alt="RockSync device pane showing managed music and import controls"
               />
               <figcaption>
-                Device contents are grouped so whole albums can be reviewed together.
+                Device contents are grouped for inspection; removal intent comes from the library
+                tree.
               </figcaption>
             </figure>
           </section>

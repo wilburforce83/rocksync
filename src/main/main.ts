@@ -658,6 +658,9 @@ async function buildPlanForDevice(
   );
   const managedEntries = database.getManagedEntries(profileId);
   const managed = new Set(managedEntries.map((entry) => pathIdentity(entry.relativePath)));
+  const unmanaged = new Set(
+    database.getUnmanagedEntries(profileId).map((entry) => pathIdentity(entry)),
+  );
   const rules = database.getSelectionRules(profileId);
   const status = database.exports.status(profileId, library.rootPath);
   const lists =
@@ -709,6 +712,7 @@ async function buildPlanForDevice(
     device: deviceFiles,
     baseline,
     managed,
+    unmanaged,
     inventoryOnly,
     libraryKey: key,
     automatic: fastAddOnly
@@ -726,13 +730,19 @@ async function buildPlanForDevice(
           reason: operation.reason + " Required by an assigned playlist.",
         }
       : {}),
-    sourceSha256: libraryEvidence.get(pathIdentity(operation.relativePath))?.sha256,
-    expectedDestinationSha256: deviceEvidence.get(pathIdentity(operation.relativePath))?.sha256,
+    sourceSha256:
+      operation.sourceSha256 ?? libraryEvidence.get(pathIdentity(operation.relativePath))?.sha256,
+    expectedDestinationSha256:
+      operation.expectedDestinationSha256 ??
+      deviceEvidence.get(pathIdentity(operation.relativePath))?.sha256,
   }));
   const operationPaths = new Set(operations.map((operation) => operation.relativePath));
   for (const comparison of domainResult.comparisons) {
     if (operationPaths.has(comparison.relativePath)) continue;
-    if (comparison.status === "device-only") {
+    if (
+      comparison.status === "device-only" &&
+      !unmanaged.has(pathIdentity(comparison.relativePath))
+    ) {
       operations.push({
         id: `import:${comparison.relativePath}`,
         relativePath: comparison.relativePath,
@@ -752,8 +762,8 @@ async function buildPlanForDevice(
         action: "remove",
         reason: removalScope
           ? "Remove this device copy and exclude it from future syncs."
-          : comparison.reason,
-        removeAndExclude: Boolean(removalScope),
+          : "This library item is deselected; remove its managed device copy.",
+        removeAndExclude: true,
         sourceSha256: libraryEvidence.get(pathIdentity(comparison.relativePath))?.sha256,
         bytes: comparison.bytes,
         requiresApproval: true,
@@ -854,12 +864,26 @@ async function buildPlanForDevice(
   capacity.masterFreeBytes = masterCapacity.freeBytes;
   capacity.masterReserveBytes = masterCapacity.reserveBytes;
   capacity.masterMeasured = masterCapacity.measured;
-  const capacityResult = calculateCapacity(
-    capacity,
+  // Direct removals are executed before copies, so the initial estimate may
+  // show the space that the default removal selection will release. The final
+  // approval pass recalculates this using only the operations the user kept.
+  operations.sort((a, b) => {
+    const aRemoval =
+      a.action === "remove" && a.direction === "device" && a.removeAndExclude ? 1 : 0;
+    const bRemoval =
+      b.action === "remove" && b.direction === "device" && b.removeAndExclude ? 1 : 0;
+    return bRemoval - aRemoval;
+  });
+  const capacityOperations = (
     removalScope
       ? operations
-      : operations.filter((op) => !op.unavailable && op.direction === "outbound"),
-  );
+      : operations.filter(
+          (op) =>
+            !op.unavailable &&
+            (op.direction === "outbound" || (op.direction === "device" && op.action === "remove")),
+        )
+  ).map((op) => (op.removeAndExclude && op.action === "remove" ? { ...op, approved: true } : op));
+  const capacityResult = calculateCapacity(capacity, capacityOperations);
   signal.throwIfAborted();
   const plan = createImmutablePlan({
     id: newId(),
@@ -1611,6 +1635,20 @@ handle("plan:review", async (event, planId: unknown, operationIds: unknown) => {
   if ([...approved].some((id) => !knownIds.has(id)))
     throw new Error("The review contains an operation that is not in the plan.");
   const selected = plan.operations.filter((op) => approved.has(op.id));
+  const resolutionGroups = new Map<string, PlanOperation[]>();
+  for (const operation of plan.operations) {
+    if (!operation.resolutionGroup) continue;
+    const group = resolutionGroups.get(operation.resolutionGroup) ?? [];
+    group.push(operation);
+    resolutionGroups.set(operation.resolutionGroup, group);
+  }
+  for (const [groupId, choices] of resolutionGroups) {
+    const chosen = choices.filter((operation) => approved.has(operation.id));
+    if (chosen.length !== 1)
+      throw new Error(
+        `Choose either remove or keep unmanaged for ${choices[0]?.relativePath ?? groupId}.`,
+      );
+  }
   checkDependencies(selected);
   if (selected.some((op) => op.unavailable))
     throw new Error("A selected file cannot be transferred safely.");
@@ -1624,7 +1662,9 @@ handle("plan:review", async (event, planId: unknown, operationIds: unknown) => {
       masterMeasured: master.measured,
       masterAllocationUnitBytes: master.allocationUnitBytes,
     },
-    selected,
+    selected.map((op) =>
+      op.removeAndExclude && op.action === "remove" ? { ...op, approved: true } : op,
+    ),
   );
   if (!budget.fits) throw new Error(budget.reason);
   if (plans.get(planId) !== plan) throw new Error("The plan changed. Review changes again.");

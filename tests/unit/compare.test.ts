@@ -79,6 +79,64 @@ describe("sync comparison contract", () => {
     expect(result.status).not.toBe("remove");
   });
 
+  it("offers an explicit remove-or-unmanage choice for a missing managed source", () => {
+    const result = buildPlan({
+      library: new Map(),
+      device: new Map([["album/track.mp3", file("album/track.mp3", "old")]]),
+      baseline: new Map([["album/track.mp3", file("album/track.mp3", "old")]]),
+      managed: new Set(["album/track.mp3"]),
+      rules: [{ relativePath: "", state: "include", scope: "folder" }],
+    });
+    expect(result.blocked).toBe(false);
+    expect(result.operations.map((operation) => operation.action)).toEqual(["remove", "unmanage"]);
+    expect(result.operations[0].resolutionGroup).toBe(result.operations[1].resolutionGroup);
+    expect(result.operations[0]).toMatchObject({
+      sourceMissing: true,
+      removeAndExclude: true,
+      sourceSha256: "old",
+      expectedDestinationSha256: "old",
+    });
+  });
+
+  it("does not block automatic checks after an unmanaged orphan is retained", () => {
+    const result = buildPlan({
+      library: new Map(),
+      device: new Map([["album/track.mp3", file("album/track.mp3", "device")]]),
+      baseline: new Map(),
+      managed: new Set(),
+      unmanaged: new Set(["album/track.mp3"]),
+      automatic: new Map(),
+      rules: [{ relativePath: "", state: "include", scope: "folder" }],
+    });
+    expect(result).toMatchObject({ blocked: false, operations: [] });
+  });
+
+  it("accepts a managed path that has been removed from both roots", () => {
+    const result = comparePath("album/track.mp3", {
+      baseline: file("album/track.mp3", "old"),
+      selected: true,
+      managed: true,
+    });
+    expect(result).toMatchObject({
+      status: "retain",
+      requiresApproval: false,
+    });
+    expect(result.reason).toMatch(/absent from both/);
+  });
+
+  it("does not block a review when a managed path is absent from both roots", () => {
+    const result = buildPlan({
+      library: new Map(),
+      device: new Map(),
+      baseline: new Map([["album/track.mp3", file("album/track.mp3", "old")]]),
+      managed: new Set(["album/track.mp3"]),
+      rules: [{ relativePath: "", state: "include", scope: "folder" }],
+    });
+    expect(result.blocked).toBe(false);
+    expect(result.operations).toHaveLength(0);
+    expect(result.comparisons[0].status).toBe("retain");
+  });
+
   it("keeps incoming imports opt-in and separate from outbound additions", () => {
     const result = buildPlan({
       library: new Map(),

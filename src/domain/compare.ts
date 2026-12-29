@@ -13,6 +13,16 @@ export function comparePath(relativePath: string, input: ComparisonInput): Compa
   const { library: l, device: d, baseline: b, selected, managed } = input;
   const bytes = l?.bytes ?? d?.bytes ?? 0n;
   if (!l && !d) {
+    if (b) {
+      return {
+        relativePath,
+        status: "retain",
+        reason:
+          "This managed path is absent from both the library and device; no action is required.",
+        bytes,
+        requiresApproval: false,
+      };
+    }
     return {
       relativePath,
       status: "unknown",

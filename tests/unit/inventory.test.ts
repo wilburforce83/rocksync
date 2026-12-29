@@ -19,10 +19,10 @@ const pair: ManagedEntry = {
   verifiedAtMs: 18000,
 };
 
-it("allows FAT rounding for old pairs, then uses each verified timestamp independently", () => {
+it("uses path and size for the routine managed-pair check", () => {
   expect(matchesInventory(file, { ...file, modifiedAtMs: 13000 }, pair)).toBe(true);
   const player = { ...file, modifiedAtMs: 10000 };
-  expect(matchesInventory(file, player, pair)).toBe(false);
+  expect(matchesInventory(file, player, pair)).toBe(true);
   const current = {
     ...pair,
     libraryKey: "a",
@@ -31,12 +31,13 @@ it("allows FAT rounding for old pairs, then uses each verified timestamp indepen
   };
   expect(matchesInventory(file, player, current, "a")).toBe(true);
   expect(matchesInventory(file, player, current, "b")).toBe(false);
-  expect(matchesInventory(file, { ...player, modifiedAtMs: 10001 }, current, "a")).toBe(false);
-  expect(matchesInventory(file, player, { ...current, deviceVersion: "changed" }, "a")).toBe(false);
+  expect(matchesInventory(file, { ...player, modifiedAtMs: 10001 }, current, "a")).toBe(true);
+  expect(matchesInventory(file, player, { ...current, deviceVersion: "changed" }, "a")).toBe(true);
   expect(matchesInventory(file, player, { ...current, needsCheck: true }, "a")).toBe(false);
   expect(matchesInventory(file, player, { ...current, deviceSha256: "different" }, "a")).toBe(
     false,
   );
+  expect(matchesInventory(file, { ...player, bytes: 901n }, pair)).toBe(false);
 });
 
 it("leaves unchecked ownership alone and remembers even identical edits on both sides", () => {

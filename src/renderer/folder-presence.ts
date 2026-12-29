@@ -1,4 +1,5 @@
 import type { DeviceChange, FileEvidence, ScanResult } from "../shared/types";
+import type { TriState } from "../domain/selection";
 
 const key = (path: string) => path.normalize("NFC").toLowerCase();
 function parents(path: string, visit: (parent: string) => void) {
@@ -12,6 +13,7 @@ export class FolderPresence {
   private readonly present = new Map<string, FileEvidence | null>();
   private readonly folders = new Map<string, { total: number; matches: number; exists: boolean }>();
   private readonly listeners = new Map<string, Set<() => void>>();
+  private pendingCache = new WeakMap<ReadonlyMap<string, TriState>, Set<string>>();
   // Invalidates filtered views on the next batched inventory render.
   revision = 0;
   private readonly changes = new Map<string, DeviceChange>();
@@ -79,6 +81,30 @@ export class FolderPresence {
     return folder.matches === folder.total ? "On device" : "Partially on device";
   }
 
+  pendingRemoval(relativePath: string, states: ReadonlyMap<string, TriState>) {
+    return this.pendingFor(states).has(key(relativePath));
+  }
+
+  private pendingFor(states: ReadonlyMap<string, TriState>) {
+    const cached = this.pendingCache.get(states);
+    if (cached) return cached;
+    const pending = new Set<string>();
+    for (const [path, entry] of this.wanted) {
+      if (
+        !entry ||
+        !this.present.has(path) ||
+        this.present.get(path)?.managed !== true ||
+        states.get(entry.relativePath) !== "unchecked" ||
+        !this.matches(path, this.present.get(path))
+      )
+        continue;
+      pending.add(path);
+      parents(path, (parent) => pending.add(parent));
+    }
+    this.pendingCache.set(states, pending);
+    return pending;
+  }
+
   subscribe(relativePath: string, listener: () => void) {
     const path = key(relativePath);
     const set = this.listeners.get(path) ?? new Set();
@@ -91,6 +117,7 @@ export class FolderPresence {
   }
 
   apply(batch: DeviceChange[]) {
+    this.pendingCache = new WeakMap();
     this.revision++;
     const changed = new Set<string>();
     for (const item of batch) {

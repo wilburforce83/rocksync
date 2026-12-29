@@ -14,7 +14,7 @@ const operation = (bytes: bigint, action: PlanOperation["action"] = "add"): Plan
 });
 
 describe("capacity model", () => {
-  it("permits verified removals on full devices without spending projected gains", () => {
+  it("credits verified direct removals before additions on a full device", () => {
     const snapshot = {
       capacityBytes: 10000n,
       freeBytes: 0n,
@@ -28,11 +28,12 @@ describe("capacity model", () => {
     expect(op.unavailable).toBeUndefined();
     expect(calculateCapacity(snapshot, [op])).toMatchObject({
       fits: true,
-      releasesBytes: 0n,
-      projectedFreeBytes: 0n,
+      releasesBytes: 5000n,
+      projectedFreeBytes: 5000n,
     });
-    expect(calculateCapacity(snapshot, [op, operation(50n)]).fits).toBe(false);
+    expect(calculateCapacity(snapshot, [op, operation(50n)]).fits).toBe(true);
     expect(calculateCapacity({ ...snapshot, measured: false }, [op]).fits).toBe(false);
+    expect(calculateCapacity(snapshot, [{ ...op, approved: false }]).releasesBytes).toBe(0n);
   });
   it("budgets the extra staging file for serial no-clobber transfers on both sides", () => {
     const result = calculateCapacity(

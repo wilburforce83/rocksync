@@ -15,6 +15,7 @@ const actions = {
   replace: ["Replace playlists", "Select playlist replacements"],
   retire: ["Remove device playlists", "Select playlist removals"],
   adopt: ["Adopt matching device files", "Select all matches"],
+  unmanage: ["Keep on device as unmanaged", "Keep all as unmanaged"],
 } satisfies Record<PlanOperation["action"], [string, string]>;
 
 interface Selection {
@@ -185,9 +186,25 @@ function ReviewGroup({
 
 export default function ReviewList({ plan, ...selection }: Selection & { plan: PlanPreview }) {
   const groups = useMemo(() => groupReview(plan.operations), [plan.operations]);
+  const missingSourceChoices = useMemo(
+    () =>
+      new Set(
+        plan.operations
+          .map((operation) => operation.resolutionGroup)
+          .filter((group): group is string => Boolean(group)),
+      ),
+    [plan.operations],
+  );
   return (
     <div className="reviewList">
       {plan.checks && <CheckReport stats={plan.checks} />}
+      {missingSourceChoices.size > 0 && (
+        <p className="reviewReason">
+          Some managed files are no longer in the library. For each one, choose either “Remove from
+          device” to match the library, or “Keep on device as unmanaged” to retain it without
+          blocking future synchronisation.
+        </p>
+      )}
       {plan.blocked && (
         <div className="planBlock" role="alert">
           <strong>Sync blocked</strong>

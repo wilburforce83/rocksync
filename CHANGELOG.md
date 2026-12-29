@@ -9,6 +9,24 @@ All notable changes to RockSync are recorded here.
 - Added playlist-scoped review from the Playlists workspace. It scans the authorised music directory for safety, then hashes only assigned playlist tracks and their required transfers.
 - Extended the synthetic test suite, disk-image checks and physical acceptance procedure. See [testing](docs/testing.md) for measured search performance and outstanding platform checks.
 
+## 0.1.0-rc.1
+
+- Added an explicit resolution for managed device files whose library source is missing: remove the verified device copy to match the library, or retain it as an unmanaged copy.
+- Persisted unmanaged retention decisions so future automatic checks do not block on the retained files.
+- Added per-file mutually exclusive review choices and device-hash verification before orphan removal.
+
+## 0.1.0-alpha.12
+
+- Moved managed device removal intent into the library selection: deselecting a matching artist, album or track now proposes a reviewed device removal while keeping the master library untouched.
+- Added a **Pending removal** library status and removed device-pane removal controls. The device pane remains an inventory view with explicit controls only for importing device-only files.
+- Kept parent selection authoritative by clearing descendant rules when a folder is selected or deselected, with synthetic coverage for large-tree selection and reviewed removal execution.
+
+## 0.1.0-alpha.11
+
+- Made routine synchronisation checks use the current relative path and size inventory for verified managed pairs, without hashing unchanged songs.
+- Stopped routine checks from hashing missing counterparts; a managed path removed from both the library and device is now a no-op instead of a blocking “No evidence” result.
+- Kept SHA-256 verification for full checks, changed or unresolved pairs, transfers, adoptions and removals, with updated guidance and regression coverage.
+
 ## 0.1.0-alpha.10
 
 - Synchronise and Review changes check both inventories once and target content reads to the files that need comparison. Unchanged managed pairs no longer trigger a second pass when there is nothing to copy or one file needs attention.

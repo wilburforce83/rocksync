@@ -11,7 +11,12 @@ export function assignMethods(
 ) {
   for (const op of operations) {
     const caps = op.direction === "inbound" ? library : device;
-    if (op.action === "adopt" || (op.action === "remove" && op.removeAndExclude)) continue;
+    if (
+      op.action === "adopt" ||
+      op.action === "unmanage" ||
+      (op.action === "remove" && op.removeAndExclude)
+    )
+      continue;
     if ((op.action === "remove" || op.action === "update") && !device.exclusive)
       op.unavailable =
         "This filesystem cannot safely move the original to recovery. The original will stay on the player.";

@@ -141,6 +141,33 @@ export async function removeVerifiedCopy(
   }
 }
 
+// A library-missing resolution can remove only the device copy. The source is
+// intentionally absent, so verify the current device bytes against the last
+// managed hash and ownership record before unlinking it.
+export async function removeVerifiedOrphanCopy(
+  deviceRoot: string,
+  relativePath: string,
+  bytes: bigint,
+  hash: string,
+  options: CopyOptions & { beforeCommit: () => Promise<void>; ownsCopy: () => boolean },
+) {
+  const target = resolveAuthorisedPath(deviceRoot, relativePath);
+  await assertNoLinkComponents(deviceRoot, target, false);
+  const device = await openRegularFile(target);
+  try {
+    const copy = await verifiedHandle(device, bytes, hash, options, "checking-file");
+    await options.beforeCommit();
+    await assertNoLinkComponents(deviceRoot, target, false);
+    checkVersion(copy, await fs.lstat(target));
+    checkCancelled(options.signal);
+    if (!options.ownsCopy()) throw new Error("Device copy is no longer managed.");
+    await fs.unlink(target);
+  } finally {
+    await device.close();
+  }
+  await syncDirectory(path.dirname(target));
+}
+
 async function copyVerifiedFileInternal(
   sourceRoot: string,
   sourceRelativePath: string,

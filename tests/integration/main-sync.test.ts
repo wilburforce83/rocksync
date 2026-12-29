@@ -234,8 +234,8 @@ it("opens from cache and limits automatic checks to inventory, including preflig
   });
   expect(sha256File).not.toHaveBeenCalled();
   if (process.env.ROCKSYNC_BENCH === "1") console.log("Manual check", quick.checks);
-  // Same size and timestamp are not proof. Only an explicit comparison may
-  // evaluate this existing pair, and must recognise the changed contents.
+  // Same-size edits are deliberately outside the routine path-and-size check.
+  // Verify all files remains the explicit way to find them.
   const target = path.join(device, "0.flac");
   const stat = await fs.stat(target);
   await fs.writeFile(target, Buffer.alloc(fixture.length, 8));
@@ -499,6 +499,128 @@ it("builds a manual add-only plan without hashing existing device files", async 
     library: { hashed: 1 },
     device: { hashed: 1 },
   });
+
+  // Clearing a library selection proposes a direct, reviewed removal while
+  // leaving the master-library file untouched.
+  await fs.writeFile(path.join(library, "existing.flac"), existing);
+  await invoke(
+    "selection:set-rules",
+    [
+      { relativePath: "", scope: "folder", state: "include" },
+      { relativePath: "existing.flac", scope: "file", state: "exclude" },
+    ],
+    profile.id,
+  );
+  const removal = await invoke<PlanPreview>(
+    "plan:build",
+    profile.id,
+    volume.id,
+    undefined,
+    "review",
+  );
+  expect(removal.operations).toHaveLength(1);
+  expect(removal.operations[0]).toMatchObject({
+    action: "remove",
+    direction: "device",
+    relativePath: "existing.flac",
+    removeAndExclude: true,
+  });
+  await invoke("plan:review", removal.id, [removal.operations[0].id]);
+  expect(await invoke("plan:execute", removal.id)).toMatchObject({
+    state: "completed",
+    completedOperations: 1,
+  });
+  await expect(fs.stat(path.join(device, "existing.flac"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await fs.readFile(path.join(library, "existing.flac"))).toEqual(existing);
+}, 30000);
+
+it("resolves removed library sources by deleting or retaining unmanaged device copies", async () => {
+  vi.stubGlobal("MAIN_WINDOW_VITE_DEV_SERVER_URL", undefined);
+  vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-missing-source-"));
+  const library = path.join(root, "library");
+  const device = path.join(root, "player");
+  await fs.mkdir(library);
+  await fs.mkdir(device);
+  const volume: MountedVolume = {
+    id: "missing-source-player",
+    label: "Missing source player",
+    mountPath: device,
+    volumeIdentity: "uuid:missing-source-player",
+    identityConfidence: "high",
+    isRemovable: true,
+    isSystem: false,
+    isReadOnly: false,
+    rockboxIndicator: "not-found",
+  };
+  list.mockResolvedValue([volume]);
+  const profile = await registerDevice({
+    volumeRoot: device,
+    musicRelativePath: "",
+    label: "Missing source player",
+    volumeId: volume.volumeIdentity,
+  });
+  const files = [
+    ["remove.flac", Buffer.from("remove this managed copy")],
+    ["keep.flac", Buffer.from("keep this unmanaged copy")],
+  ] as const;
+  const db = new AppDatabase(path.join(root, "rocksync.sqlite"));
+  db.upsertLibrary({ id: "primary-library", rootPath: library });
+  db.upsertDeviceProfile({ ...profile, autoSyncEnabled: false });
+  db.replaceSelectionRules([{ relativePath: "", scope: "folder", state: "include" }], profile.id);
+  for (const [relativePath, content] of files) {
+    await fs.writeFile(path.join(library, relativePath), content);
+    await fs.writeFile(path.join(device, relativePath), content);
+    const hash = await sha256File(path.join(library, relativePath));
+    db.upsertManagedEntry({
+      profileId: profile.id,
+      relativePath,
+      sourceSha256: hash,
+      deviceSha256: hash,
+      bytes: BigInt(content.length),
+      verifiedAtMs: Date.now(),
+    });
+  }
+  db.saveScanCache("library:primary", await scanDirectory(library, { rootKind: "library" }));
+  db.close();
+  await import("../../src/main/main");
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  await invoke("app:get-snapshot", true);
+  await fs.rm(path.join(library, "remove.flac"));
+  await fs.rm(path.join(library, "keep.flac"));
+  await invoke("library:scan");
+  const plan = await invoke<PlanPreview>("plan:build", profile.id, volume.id, undefined, "review");
+  expect(plan.blocked).toBe(false);
+  expect(plan.operations).toHaveLength(4);
+  const remove = plan.operations.find(
+    (operation) => operation.relativePath === "remove.flac" && operation.action === "remove",
+  );
+  const keep = plan.operations.find(
+    (operation) => operation.relativePath === "keep.flac" && operation.action === "unmanage",
+  );
+  expect(remove).toMatchObject({ sourceMissing: true, removeAndExclude: true });
+  expect(keep).toMatchObject({ sourceMissing: true, action: "unmanage" });
+  await invoke("plan:review", plan.id, [remove!.id, keep!.id]);
+  expect(await invoke("plan:execute", plan.id)).toMatchObject({
+    state: "completed",
+    completedOperations: 2,
+  });
+  await expect(fs.stat(path.join(device, "remove.flac"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(path.join(device, "keep.flac"), "utf8")).toBe(
+    "keep this unmanaged copy",
+  );
+  const next = await invoke<PlanPreview>("plan:build", profile.id, volume.id, undefined, "review");
+  expect(next).toMatchObject({ blocked: false, operations: [] });
+  const automatic = await invoke<PlanPreview>(
+    "plan:build",
+    profile.id,
+    volume.id,
+    undefined,
+    "add-only",
+  );
+  expect(automatic).toMatchObject({ blocked: false, operations: [] });
 }, 30000);
 
 it("discards the cached library when its root is offline", async () => {
@@ -678,7 +800,7 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   await fs.utimes(path.join(device, "2.flac"), changedTime, changedTime);
   expect(await quick()).toMatchObject({
     operations: [],
-    checks: { skippedPairs: 87, device: { hashed: 1 }, library: { hashed: 1 } },
+    checks: { skippedPairs: 88, device: { hashed: 0 }, library: { hashed: 0 } },
   });
   expect((await quick()).checks?.skippedPairs).toBe(88);
   expect(await fs.readdir(library)).toHaveLength(88);
@@ -690,8 +812,8 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   const restore = await quick();
   expect(restore.checks).toMatchObject({
     skippedPairs: 85,
-    device: { hashed: 1 },
-    library: { hashed: 3 },
+    device: { hashed: 0 },
+    library: { hashed: 0 },
   });
   const groups = groupReview(restore.operations);
   expect(groups.get("restore")?.map((op) => op.relativePath)).toEqual(missing);
