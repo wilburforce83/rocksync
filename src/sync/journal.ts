@@ -1,4 +1,4 @@
-import type { CopyCheckpoint, PlanOperation } from "../shared/types";
+import type { CopyCheckpoint, PairDetails, PlanOperation } from "../shared/types";
 import type { AppDatabase } from "../db/database";
 
 export type JournalState =
@@ -31,7 +31,7 @@ export interface JournalStore {
     jobId: string,
     profileId: string,
     operation: PlanOperation,
-    result: { bytes: bigint; sha256?: string; sourceVersion?: string; deviceVersion?: string },
+    result: PairDetails & { bytes: bigint; sha256?: string },
   ): Promise<void>;
   append(entry: JournalEntry): Promise<void>;
   update(jobId: string, operationId: string, update: Partial<JournalEntry>): Promise<void>;
@@ -69,7 +69,7 @@ export class SqliteJournal implements JournalStore {
     jobId: string,
     profileId: string,
     operation: PlanOperation,
-    result: { bytes: bigint; sha256?: string; sourceVersion?: string; deviceVersion?: string },
+    result: PairDetails & { bytes: bigint; sha256?: string },
   ) {
     this.database.commitOperation(jobId, profileId, operation, result);
   }

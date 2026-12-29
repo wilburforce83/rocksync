@@ -11,7 +11,7 @@ import { AppDatabase } from "../../src/db/database";
 import { registerDevice, DEVICE_MARKER_NAME } from "../../src/devices/registration";
 import { createImmutablePlan } from "../../src/domain/plan";
 import { scanDirectory, sha256File } from "../../src/filesystem/scan";
-import type { AppSnapshot, MountedVolume, SyncPlan } from "../../src/shared/types";
+import type { AppSnapshot, MountedVolume, PlanPreview, SyncPlan } from "../../src/shared/types";
 
 // Only Electron's window and the OS volume list are simulated. Exercise the actual
 // main-process handlers with SQLite, marker checks and exclusively temporary roots.
@@ -222,6 +222,18 @@ it("opens from cache and limits automatic checks to inventory, including preflig
   expect(await fs.readFile(path.join(device, "new.flac"), "utf8")).toBe("new file");
   expect(sha256File).not.toHaveBeenCalled();
   expect(sent.mock.calls.filter(([name]) => name === "sync:inventory")).toHaveLength(2);
+  const quick = await invoke<PlanPreview>("plan:build", profile.id, volume.id, undefined, "review");
+  expect(quick).toMatchObject({
+    blocked: false,
+    operations: [],
+    checks: {
+      skippedPairs: count + 1,
+      device: { files: count + 1, hashed: 0 },
+      library: { hashed: 0 },
+    },
+  });
+  expect(sha256File).not.toHaveBeenCalled();
+  if (process.env.ROCKSYNC_BENCH === "1") console.log("Manual check", quick.checks);
   // Same size and timestamp are not proof. Only an explicit comparison may
   // evaluate this existing pair, and must recognise the changed contents.
   const target = path.join(device, "0.flac");
@@ -232,11 +244,44 @@ it("opens from cache and limits automatic checks to inventory, including preflig
   await invoke("library:scan");
   await waitForStatus("waiting");
   expect(sha256File).not.toHaveBeenCalled();
-  const manual = await invoke<SyncPlan>("plan:build", profile.id, volume.id);
+  const manual = await invoke<PlanPreview>("plan:build", profile.id, volume.id, undefined, "full");
   expect(manual.blocked).toBe(true);
+  expect(manual.checks).toMatchObject({
+    device: { hashed: count + 1 },
+    library: { hashed: count + 1 },
+  });
+  const total = (count + 1) * 2;
+  expect(sent).toHaveBeenCalledWith(
+    "plan:progress",
+    expect.objectContaining({
+      completed: total,
+      total,
+      reads: expect.objectContaining({
+        device: expect.objectContaining({ hashed: count + 1 }),
+        library: expect.objectContaining({ hashed: count + 1 }),
+      }),
+    }),
+  );
   expect(manual.blockReasons.join(" ")).toMatch(/0.flac.*changed/);
   expect(vi.mocked(sha256File).mock.calls.some(([file]) => file === target)).toBe(true);
   expect(await fs.readFile(target)).toEqual(Buffer.alloc(fixture.length, 8));
+  vi.mocked(sha256File).mockClear();
+  const flagged = await invoke<PlanPreview>(
+    "plan:build",
+    profile.id,
+    volume.id,
+    undefined,
+    "review",
+  );
+  expect(flagged).toMatchObject({
+    blocked: true,
+    checks: {
+      skippedPairs: count,
+      device: { hashed: 1, bytes: BigInt(fixture.length) },
+      library: { hashed: 1 },
+    },
+  });
+  expect(sha256File).toHaveBeenCalledTimes(2);
 }, 30000);
 
 it("hashes only assigned playlist tracks in a playlist-scoped review", async () => {
@@ -409,7 +454,20 @@ it("builds a manual add-only plan without hashing existing device files", async 
   await invoke("app:get-snapshot", true);
   vi.mocked(sha256File).mockClear();
 
-  const plan = await invoke<SyncPlan>("plan:build", profile.id, volume.id, undefined, "add-only");
+  const addOnly = await invoke<SyncPlan>(
+    "plan:build",
+    profile.id,
+    volume.id,
+    undefined,
+    "add-only",
+  );
+  const plan = await invoke<PlanPreview>("plan:build", profile.id, volume.id, undefined, "review");
+  expect(plan.operations).toEqual(addOnly.operations);
+  expect(plan.checks).toMatchObject({
+    skippedPairs: 1,
+    library: { hashed: 0 },
+    device: { hashed: 0 },
+  });
   expect(plan.blocked).toBe(false);
   expect(plan.operations.map((operation) => operation.action)).toEqual(["add"]);
   expect(plan.operations[0].relativePath).toBe("new.flac");
@@ -426,6 +484,21 @@ it("builds a manual add-only plan without hashing existing device files", async 
   // and hash the complete library/device again after the review was approved.
   expect(scanDirectory).not.toHaveBeenCalled();
   expect(sha256File).not.toHaveBeenCalled();
+  // A local edit since the last Scan should be discovered and affect only this pair.
+  await fs.writeFile(path.join(library, "existing.flac"), "edited library bytes");
+  const update = await invoke<PlanPreview>(
+    "plan:build",
+    profile.id,
+    volume.id,
+    undefined,
+    "review",
+  );
+  expect(update.operations.map((op) => op.action)).toEqual(["update"]);
+  expect(update.checks).toMatchObject({
+    skippedPairs: 1,
+    library: { hashed: 1 },
+    device: { hashed: 1 },
+  });
 }, 30000);
 
 it("discards the cached library when its root is offline", async () => {
@@ -597,13 +670,29 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
   });
   expect(await fs.readFile(path.join(device, "87.flac"), "utf8")).toBe("fixture-87");
   expect(await build()).toMatchObject({ blocked: false, operations: [] });
+  const quick = () => invoke<PlanPreview>("plan:build", profile.id, volume.id, undefined, "review");
+  vi.mocked(sha256File).mockClear();
+  expect(await quick()).toMatchObject({ operations: [], checks: { skippedPairs: 88 } });
+  expect(sha256File).not.toHaveBeenCalled();
+  const changedTime = new Date(1000000000000);
+  await fs.utimes(path.join(device, "2.flac"), changedTime, changedTime);
+  expect(await quick()).toMatchObject({
+    operations: [],
+    checks: { skippedPairs: 87, device: { hashed: 1 }, library: { hashed: 1 } },
+  });
+  expect((await quick()).checks?.skippedPairs).toBe(88);
   expect(await fs.readdir(library)).toHaveLength(88);
   expect((await fs.readdir(device)).filter((name) => name.endsWith(".flac"))).toHaveLength(88);
   // Simulate clearing multiple managed copies while device-only music remains.
   const missing = ["0.flac", "24.flac", "87.flac"];
   for (const name of missing) await fs.unlink(path.join(device, name));
   await fs.writeFile(path.join(device, "unlisted.flac"), "device only");
-  const restore = await build();
+  const restore = await quick();
+  expect(restore.checks).toMatchObject({
+    skippedPairs: 85,
+    device: { hashed: 1 },
+    library: { hashed: 3 },
+  });
   const groups = groupReview(restore.operations);
   expect(groups.get("restore")?.map((op) => op.relativePath)).toEqual(missing);
   expect(groups.get("import")).toHaveLength(1);
@@ -674,6 +763,10 @@ it("recovers on restart, blocks the wrong device, clears the journal, transfers 
     cleanedOperations: 1,
     remainingJobs: 0,
   });
+  expect(await fs.readFile(path.join(device, "87.flac"), "utf8")).toBe(
+    "device changed independently",
+  );
+  expect(await fs.readFile(path.join(library, "87.flac"), "utf8")).toBe("fixture-87");
   await expect(remove(["87.flac"])).rejects.toThrow(/Cannot remove/);
   const blocked = await build();
   expect(blocked.blocked).toBe(true);
@@ -874,8 +967,12 @@ it("binds playlist publication to reviewed dependencies and detects external cha
   await import("../../src/main/main");
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
   await invoke("app:get-snapshot", true);
-  const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id);
+  const build = () => invoke<SyncPlan>("plan:build", profile.id, volume.id, undefined, "playlist");
   expect((await build()).blocked).toBe(true);
+  // Verifying ordinary files never requires or publishes a playlist catalogue.
+  const verify = await invoke<PlanPreview>("plan:build", profile.id, volume.id, undefined, "full");
+  expect(verify.blocked).toBe(false);
+  expect(verify.operations.map((op) => op.action)).toEqual(["add"]);
   expect(await invoke("playlist:tracks", profile.id)).toEqual([name]);
   expect(
     (await invoke<import("../../src/shared/music").PlaylistDevice>("playlist:device", other.id))

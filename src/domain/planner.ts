@@ -1,4 +1,5 @@
 import { comparePath } from "./compare";
+import { matchesInventory } from "./inventory";
 import { calculateCapacity } from "./capacity";
 import type {
   CapacityResult,
@@ -23,6 +24,9 @@ export interface PlannerInput {
   removalApproved?: Set<string>;
   /** In an automatic check, leave existing managed pairs out of content comparison. */
   automatic?: ReadonlyMap<string, ManagedEntry>;
+  libraryKey?: string;
+  /** Only previously managed, selected pairs with unchanged inventory details. */
+  inventoryOnly?: ReadonlySet<string>;
   /** Compare just the requested files, keeping possible path aliases in the collision check. */
   removalScope?: ReadonlySet<string>;
   /** Neither end of a deferred folder move is a new file or an import. */
@@ -115,6 +119,15 @@ export function buildPlan(input: PlannerInput): PlanResult {
     if (isDeferred(relativePath, input.deferredFolders)) continue;
     const selected =
       !input.removalScope && (isSelected(relativePath) || playlistTracks.has(entry.identity));
+    if (
+      selected &&
+      managed.has(entry.identity) &&
+      entry.library &&
+      entry.device &&
+      entry.baseline &&
+      input.inventoryOnly?.has(entry.identity)
+    )
+      continue;
     if (automatic) {
       const library = entry.library?.evidence;
       const device = entry.device?.evidence;
@@ -128,13 +141,7 @@ export function buildPlan(input: PlannerInput): PlanResult {
           !library ||
           !device ||
           !previous ||
-          library.status !== "complete" ||
-          device.status !== "complete" ||
-          previous.sourceSha256 !== previous.deviceSha256 ||
-          previous.bytes !== device.bytes ||
-          previous.bytes !== library.bytes ||
-          (previous.sourceVersion && previous.sourceVersion !== library.version) ||
-          (previous.deviceVersion && previous.deviceVersion !== device.version)
+          !matchesInventory(library, device, previous, input.libraryKey)
         ) {
           blockReasons.push(`Check “${relativePath}” in Review changes before copying new files.`);
         }

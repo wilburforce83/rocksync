@@ -12,6 +12,7 @@ import TransferProgress, {
   TransferEstimate,
 } from "../components/TransferProgress";
 import ReviewList from "../components/ReviewList";
+import CheckReport, { checkSummary, hashDetails } from "../components/CheckReport";
 import { initialReviewSelection, setReviewSelection } from "../review-selection";
 import Modal from "../components/Modal";
 import AlbumOrganiser, { type AlbumTarget } from "../components/AlbumOrganiser";
@@ -57,12 +58,9 @@ function displayError(error: unknown, fallback: string): string {
 }
 
 function describePlanProgress(progress: PlanProgress): string {
+  if (progress.phase === "scanning-device") return "Reading file details…";
   const phase =
-    progress.phase === "scanning-device"
-      ? "Scanning device files"
-      : progress.phase === "hashing-device"
-        ? "Checking device contents"
-        : "Checking library files that need comparison";
+    progress.phase === "hashing-device" ? "Comparing files · Device" : "Comparing files · Library";
   return `${phase} · ${progress.completed}/${progress.total}${progress.relativePath ? ` · ${progress.relativePath}` : ""}`;
 }
 
@@ -429,8 +427,12 @@ export default function App() {
   useEffect(
     () =>
       window.rocksync.onAutomaticInventory(
-        ({ profileId, volumeId, volumes, scan, library, rules }) => {
-          if (snapshot.library?.rootPath !== library.root || removals || importRules.length) return;
+        ({ profileId, volumeId, volumes, scan, library, rules, manual }) => {
+          if (
+            snapshot.library?.rootPath !== library.root ||
+            (!manual && (removals || importRules.length))
+          )
+            return;
           const visible = getVisibleVolumes(volumes, library.root, showReadOnlyVolumes);
           const volume = visible.find((item) => item.id === volumeId);
           const registered = snapshot.deviceProfiles.filter((profile) =>
@@ -857,7 +859,10 @@ export default function App() {
     setReviewedOperationIds(initialReviewSelection(nextPlan, incomingStates));
   }
 
-  async function openReview(removalPaths?: string[], mode: PlanMode = "full") {
+  async function openReview(
+    removalPaths?: string[],
+    mode: PlanMode = removalPaths ? "full" : "review",
+  ) {
     if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a registered device volume before reviewing changes.");
@@ -872,7 +877,9 @@ export default function App() {
     setPlanning(true);
     setPlanProgress(undefined);
     setMessage(
-      `Preparing ${mode === "playlist" ? "playlist " : ""}review details… checking files and free space.`,
+      mode === "full" && !removalPaths
+        ? "Verifying all library and device files…"
+        : "Checking file details and free space…",
     );
     try {
       const nextPlan = await window.rocksync.buildPlan(
@@ -907,7 +914,7 @@ export default function App() {
     setBusy(true);
     try {
       const approved = await window.rocksync.reviewPlan(plan.id, [...reviewedOperationIds]);
-      setPlan({ ...approved, transferInfo: plan.transferInfo });
+      setPlan({ ...approved, transferInfo: plan.transferInfo, checks: plan.checks });
       setReviewApproval(approved.immutableHash);
       setMessage("Selection approved.");
     } catch (error: unknown) {
@@ -1019,7 +1026,7 @@ export default function App() {
     }
   }
 
-  async function beginSynchronise(mode: PlanMode = "add-only") {
+  async function beginSynchronise(mode: PlanMode = "review") {
     if (snapshot.recoveryJobs.length > 0) return openRecovery();
     if (!selectedVolume) {
       setMessage("Select a device before synchronising.");
@@ -1037,7 +1044,7 @@ export default function App() {
       `Preparing ${mode === "playlist" ? "playlist " : ""}synchronisation… checking files and free space.`,
     );
     try {
-      let nextPlan = await window.rocksync.buildPlan(
+      const nextPlan = await window.rocksync.buildPlan(
         profile.id,
         selectedVolume.id,
         undefined,
@@ -1047,26 +1054,17 @@ export default function App() {
         setMessage("Choose and scan a music library first.");
         return;
       }
-      if (mode === "add-only" && (nextPlan.blocked || !isSafeAutomaticAddPlan(nextPlan))) {
-        setMessage("Preparing a full review for the changes that need attention…");
-        nextPlan = await window.rocksync.buildPlan(
-          profile.id,
-          selectedVolume.id,
-          undefined,
-          "full",
-        );
-        if (!nextPlan) {
-          setMessage("Choose and scan a music library first.");
-          return;
-        }
-      }
       preparePlan(nextPlan);
       if (!nextPlan.blocked && nextPlan.operations.length === 0) {
         if (profile.syncPaused) {
           await window.rocksync.finishEmptyPlan(nextPlan.id);
           setPaused(profile.id, false);
         }
-        setMessage("Already up to date.", "success");
+        const detail = nextPlan.checks ? " " + checkSummary(nextPlan.checks) : "";
+        setMessage(
+          (mode === "playlist" ? "No playlist changes." : "No changes proposed.") + detail,
+          "success",
+        );
         return;
       }
       if (nextPlan.blocked || !isSafeAutomaticAddPlan(nextPlan)) {
@@ -1475,7 +1473,7 @@ export default function App() {
                 onClick={() =>
                   pendingAlbums && !needsRecovery
                     ? reviewAlbums()
-                    : void openReview(undefined, music ? "playlist" : "full")
+                    : void openReview(undefined, music ? "playlist" : "review")
                 }
                 title={
                   needsRecovery
@@ -1483,7 +1481,7 @@ export default function App() {
                     : unavailable ||
                       (music
                         ? "Compare assigned playlist tracks and catalogue files"
-                        : "Compare library and device files")
+                        : "Check file details and compare changes with the last verified copies")
                 }
               >
                 {music ? "Review playlist changes" : "Review changes"}
@@ -1495,7 +1493,7 @@ export default function App() {
                 onClick={() =>
                   pendingAlbums && !needsRecovery
                     ? reviewAlbums()
-                    : void beginSynchronise(music ? "playlist" : "add-only")
+                    : void beginSynchronise(music ? "playlist" : "review")
                 }
                 title={
                   needsRecovery
@@ -1611,6 +1609,16 @@ export default function App() {
               path={deviceScan?.root ?? selectedVolume?.mountPath ?? "No device selected"}
               stats={deviceStats}
               scan={displayedScan}
+              action={
+                <button
+                  type="button"
+                  disabled={actionDisabled || needsRecovery || !!pendingAlbums}
+                  title="Read every library and device file with SHA-256. This can take a long time. No music changes during verification."
+                  onClick={() => void openReview(undefined, "full")}
+                >
+                  Verify all files
+                </button>
+              }
             />
             {profile && displayedScan ? (
               <FileBrowser
@@ -1917,6 +1925,12 @@ export default function App() {
               max={planProgress?.total || 1}
               value={planProgress?.total ? planProgress.completed : undefined}
             />
+            {planProgress?.reads && (
+              <div className="checkReport">
+                <span>Device · {hashDetails(planProgress.reads.device)}</span>
+                <span>Library · {hashDetails(planProgress.reads.library)}</span>
+              </div>
+            )}
             <small>No files will change during these checks.</small>
             <button type="button" onClick={() => void cancelPlanning()}>
               Cancel
@@ -1995,6 +2009,7 @@ export default function App() {
               </button>
             </header>
             <div className="syncSummaryBody">
+              {plan.checks && <CheckReport stats={plan.checks} />}
               <dl className="syncSummaryStats">
                 <dt>Copy to device</dt>
                 <dd>
@@ -2051,7 +2066,11 @@ export default function App() {
             <header className="reviewHeader">
               <div>
                 <h2 id="review-title">
-                  {removalReview ? `Remove from ${profile?.label ?? "device"}?` : "Review changes"}
+                  {removalReview
+                    ? `Remove from ${profile?.label ?? "device"}?`
+                    : plan.checks?.mode === "full"
+                      ? "Full verification results"
+                      : "Review changes"}
                 </h2>
                 <span role="status">
                   {countLabel(plan.operations.length, "change")} ·{" "}

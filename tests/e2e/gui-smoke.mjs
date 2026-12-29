@@ -354,6 +354,18 @@ async function run() {
   await waitFor(
     "!document.querySelector('dialog') && !document.body.innerText.includes('Review folder moves')",
   );
+  await click(".devicePaneWrap .paneLocation button", "Verify all files");
+  await visible(".reviewPanel .checkReport");
+  assert.match(await body(), /Full verification in 520 ms · 8 of 8 device files hashed/);
+  assert.match(await body(), /16\.00 MiB\/s/);
+  assert.ok(await evaluate("document.querySelector('.reviewPanel .syncButton').disabled"));
+  await click(".reviewPanel button", "Close");
+  window.webContents.send("fixture:empty-review");
+  await click(".syncActions .syncButton");
+  await waitFor(
+    "document.body.textContent.includes('Quick check in 20 ms · 0 of 8 device files hashed')",
+  );
+  assert.ok(await evaluate("!document.querySelector('dialog')"));
   await click(".syncActions .syncButton");
   await visible(".syncSummaryPanel .syncButton");
   assert.match(await body(), /USB link 480 Mb\/s/);

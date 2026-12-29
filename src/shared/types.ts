@@ -66,13 +66,20 @@ export interface DeviceProfile {
   syncPaused?: boolean;
 }
 
-export interface ManagedEntry {
+export interface PairDetails {
+  sourceVersion?: string;
+  deviceVersion?: string;
+  sourceModifiedAtMs?: number;
+  deviceModifiedAtMs?: number;
+}
+
+export interface ManagedEntry extends PairDetails {
   profileId: string;
   relativePath: string;
   sourceSha256: string;
   deviceSha256: string;
-  sourceVersion?: string;
-  deviceVersion?: string;
+  libraryKey?: string;
+  needsCheck?: boolean;
   bytes: bigint;
   verifiedAtMs: number;
 }
@@ -203,9 +210,26 @@ export interface TransferInfo {
   inboundBps?: number;
 }
 
-export type PlanPreview = SyncPlan & { transferInfo?: TransferInfo };
+export interface CheckStats {
+  mode: PlanMode | "removal";
+  elapsedMs: number;
+  inventoryMs: number;
+  skippedPairs: number;
+  tagMatches?: { library: string; device: string }[];
+  device: HashStats;
+  library: HashStats;
+}
 
-export type PlanMode = "full" | "add-only" | "playlist";
+export interface HashStats {
+  files: number;
+  hashed: number;
+  bytes: bigint;
+  elapsedMs: number;
+}
+
+export type PlanPreview = SyncPlan & { transferInfo?: TransferInfo; checks?: CheckStats };
+
+export type PlanMode = "full" | "add-only" | "playlist" | "review";
 
 export interface ExecutionReport {
   state: "completed" | "paused" | "cancelled" | "failed";
@@ -248,6 +272,7 @@ export interface PlanProgress {
   completed: number;
   total: number;
   relativePath?: string;
+  reads?: { library: HashStats; device: HashStats };
 }
 
 export type AutomaticSyncState =

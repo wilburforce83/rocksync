@@ -17,7 +17,10 @@ import {
   existingHash,
 } from "../music/rockbox";
 import { exists } from "../organise/folders";
-import { MusicCatalogue } from "../music/catalogue";
+import { libraryKey, MusicCatalogue } from "../music/catalogue";
+import { checkedPairs } from "../domain/inventory";
+import { possibleTagMatches } from "./tag-matches";
+import { compareInventories, indexEvidence, readBoth, sameListing } from "./comparison";
 import {
   app,
   BrowserWindow,
@@ -46,7 +49,7 @@ import { isAudioPath } from "../domain/library-stats";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { isAllowedMusicFile, validateRelativePath } from "../filesystem/path-guard";
 import { normaliseRelativePath, pathIdentity } from "../domain/selection";
-import { isDeferred, buildPlan as buildDomainPlan } from "../domain/planner";
+import { buildPlan as buildDomainPlan } from "../domain/planner";
 import { isSafeAutomaticAddPlan } from "../domain/autosync";
 import { createImmutablePlan, hashEvidence } from "../domain/plan";
 import { describeVolume } from "../sync/io";
@@ -80,6 +83,7 @@ import {
   type RecoveryCleanupSummary,
   type PlanProgressPhase,
   type PlanMode,
+  type PlanPreview,
 } from "../shared/types";
 
 if (started) app.quit();
@@ -547,6 +551,11 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
   });
   if (database.getLibrary()?.rootPath !== result.root || isShuttingDown)
     throw new Error("Library changed.");
+  acceptLibraryScan(library, result);
+  return result;
+}
+
+function acceptLibraryScan(library: LibraryRecord, result: ScanResult) {
   currentScan = result;
   startIndex(result);
   database.upsertLibrary({
@@ -556,93 +565,6 @@ async function scanCurrentLibrary(): Promise<ScanResult | undefined> {
     lastScanAtMs: result.scannedAtMs,
   });
   database.saveScanCache("library:primary", result);
-  return result;
-}
-
-async function hashScanFiles(
-  root: string,
-  scan: ScanResult,
-  profileId: string,
-  pathsToHash?: ReadonlySet<string>,
-  onProgress?: (progress: { completed: number; total: number; relativePath: string }) => void,
-  signal = shutdown.signal,
-): Promise<Map<string, FileEvidence>> {
-  if (!scan.complete) throw new Error("A complete scan is required before a plan can be built.");
-  const files = new Map<string, FileEvidence>();
-  if (pathsToHash?.size === 0) {
-    signal.throwIfAborted();
-    for (const entry of scan.entries)
-      if (entry.kind === "file") files.set(entry.relativePath, entry);
-    return files;
-  }
-  const caps = await describeVolume(root);
-  const canReuse = caps.exclusive && !caps.fat && !caps.exfat;
-  const prior = new Map(
-    canReuse
-      ? database.getManagedEntries(profileId).map((entry) => [entry.relativePath, entry])
-      : [],
-  );
-  const hashPaths = pathsToHash && new Set([...pathsToHash].map(pathIdentity));
-  const hashableEntries = scan.entries.filter(
-    (entry) =>
-      entry.kind === "file" && (!hashPaths || hashPaths.has(pathIdentity(entry.relativePath))),
-  );
-  const total = hashableEntries.length;
-  let completed = 0;
-  let lastReport = 0;
-  const report = (relativePath: string) => {
-    completed++;
-    const now = Date.now();
-    if (completed === total || now - lastReport >= 100) {
-      lastReport = now;
-      onProgress?.({ completed, total, relativePath });
-    }
-  };
-  for (const entry of scan.entries) {
-    signal.throwIfAborted();
-    if (entry.kind !== "file") continue;
-    if (hashPaths && !hashPaths.has(pathIdentity(entry.relativePath))) {
-      files.set(entry.relativePath, { ...entry });
-      continue;
-    }
-    const filePath = path.resolve(root, ...entry.relativePath.split("/"));
-    const key = JSON.stringify([profileId, scan.rootKind, filePath]);
-    const version = canReuse && entry.version;
-    const cached = fileHashCache.get(key);
-    const baseline = prior.get(entry.relativePath);
-    let sha256 = version && cached?.version === version ? cached.sha256 : undefined;
-    if (!sha256 && version && baseline && baseline.bytes === entry.bytes) {
-      if (scan.rootKind === "library" && baseline.sourceVersion === version)
-        sha256 = baseline.sourceSha256;
-      if (scan.rootKind === "device" && baseline.deviceVersion === version)
-        sha256 = baseline.deviceSha256;
-    }
-    if (!sha256) {
-      await assertNoLinkComponents(root, filePath, false);
-      sha256 = await sha256File(filePath, signal, entry);
-      if (version) {
-        if (fileHashCache.size >= 50000) fileHashCache.delete(fileHashCache.keys().next().value!);
-        fileHashCache.set(key, { version, sha256 });
-      }
-    }
-    files.set(entry.relativePath, { ...entry, sha256 });
-    report(entry.relativePath);
-  }
-  return files;
-}
-
-function restrictEvidence(
-  files: Map<string, FileEvidence>,
-  paths: ReadonlySet<string>,
-): Map<string, FileEvidence> {
-  const identities = new Set([...paths].map(pathIdentity));
-  return new Map([...files].filter(([relativePath]) => identities.has(pathIdentity(relativePath))));
-}
-
-function indexEvidence(files: Map<string, FileEvidence>) {
-  return new Map(
-    [...files].map(([relativePath, evidence]) => [pathIdentity(relativePath), evidence]),
-  );
 }
 
 function getMountedProfile(
@@ -674,7 +596,8 @@ async function buildPlanForDevice(
     automatic = false,
     mode = "full",
   }: { removalScope?: Set<string>; automatic?: boolean; mode?: PlanMode } = {},
-): Promise<SyncPlan | undefined> {
+): Promise<PlanPreview | undefined> {
+  const start = performance.now();
   const addOnly = mode === "add-only";
   const playlistOnly = mode === "playlist";
   const fastAddOnly = automatic || addOnly;
@@ -692,25 +615,39 @@ async function buildPlanForDevice(
   if ((await countMatchingMarkers(profile)) !== 1)
     throw new Error("This device marker is duplicated or ambiguous; writes are disabled.");
   const assertMount = await mounts.bind(volume, musicRoot, library.rootPath);
-  const startedScan = currentScan;
-  if (!startedScan.complete)
+  const initialScan = currentScan;
+  if (!initialScan.complete)
     throw new Error("A complete library scan is required before planning.");
-  if (!automatic) reportPlanProgress("scanning-device", 0, 1);
-  const deviceScan = await scanDirectory(musicRoot, {
-    rootKind: "device",
+  if (!automatic) reportPlanProgress("scanning-device", 0, 0);
+  const [listing, deviceScan] = await readBoth(
     signal,
-    onProgress: automatic
-      ? (count) =>
-          reportAutomaticSync(
-            "checking",
-            `Reading file details on ${profile.label} · ${count.toLocaleString()} found`,
-            profile.id,
-          )
-      : undefined,
-  });
-  if (!automatic) reportPlanProgress("scanning-device", 1, 1);
-  // An empty set retains every path in the evidence and collision checks
-  // but reads no song bodies. Preflight must use exactly the same scope.
+    (stop) =>
+      fastAddOnly || removalScope || playlistOnly
+        ? Promise.resolve(initialScan)
+        : scanDirectory(library.rootPath, { rootKind: "library", signal: stop }),
+    (stop) =>
+      scanDirectory(musicRoot, {
+        rootKind: "device",
+        signal: stop,
+        onProgress: automatic
+          ? (count) =>
+              reportAutomaticSync(
+                "checking",
+                `Reading file details on ${profile.label} · ${count.toLocaleString()} found`,
+                profile.id,
+              )
+          : undefined,
+      }),
+  );
+  const startedScan =
+    listing === initialScan || sameListing(initialScan, listing) ? initialScan : listing;
+  const inventoryMs = performance.now() - start;
+  if (currentScan !== initialScan || database.getLibrary()?.rootPath !== library.rootPath)
+    throw new Error("The library changed during planning.");
+  if (!startedScan.complete || !deviceScan.complete)
+    throw new Error(
+      "A complete library and player scan is required. Check both drives and scan again.",
+    );
   if (database.albumMoves(library.rootPath).length)
     throw new Error("Open Organise to resolve the interrupted album move first.");
   const deferredFolders = new Set(
@@ -731,73 +668,24 @@ async function buildPlanForDevice(
   const desiredIdentities = new Set([...desired.tracks].map(pathIdentity));
   if (playlistOnly && !lists.length && !status.exports.some((entry) => entry.remove))
     desired.conflicts.push("No playlists are assigned to this device.");
-  let devicePaths = playlistOnly
-    ? new Set(desired.tracks)
-    : fastAddOnly
-      ? new Set<string>()
-      : removalScope;
-  if (!devicePaths && deferredFolders.size) {
-    // Keep pending paths in collision and inventory evidence without reading
-    // their audio again when the user chooses Review other files.
-    devicePaths = new Set(
-      deviceScan.entries
-        .filter((e) => e.kind === "file" && !isDeferred(e.relativePath, deferredFolders))
-        .map((e) => e.relativePath),
-    );
-  }
-  const scannedDeviceFiles = await hashScanFiles(
-    musicRoot,
-    deviceScan,
+  const key = libraryKey(library.rootPath);
+  const comparison = await compareInventories({
     profileId,
-    devicePaths,
-    (progress) =>
-      reportPlanProgress(
-        "hashing-device",
-        progress.completed,
-        progress.total,
-        progress.relativePath,
-      ),
+    playlistCache: fileHashCache,
+    mode: automatic ? "add-only" : mode,
+    library: startedScan,
+    device: deviceScan,
+    libraryKey: key,
+    managed: managedEntries,
+    rules,
+    required: desiredIdentities,
+    deferred: deferredFolders,
+    removal: removalScope,
     signal,
-  );
-  const deviceFiles = playlistOnly
-    ? restrictEvidence(scannedDeviceFiles, devicePaths ?? new Set())
-    : scannedDeviceFiles;
+    progress: (progress) => sendToWindow("plan:progress", progress),
+  });
+  const { library: libraryFiles, device: deviceFiles, inventoryOnly } = comparison;
   const deviceEvidence = indexEvidence(deviceFiles);
-  const libraryHashPaths = playlistOnly
-    ? new Set(desired.tracks)
-    : fastAddOnly
-      ? new Set<string>()
-      : (removalScope ?? new Set<string>());
-  if (!automatic && !addOnly && !playlistOnly && !removalScope) {
-    for (const entry of startedScan.entries) {
-      if (
-        entry.kind === "file" &&
-        !isDeferred(entry.relativePath, deferredFolders) &&
-        (desiredIdentities.has(pathIdentity(entry.relativePath)) ||
-          deviceEvidence.has(pathIdentity(entry.relativePath)) ||
-          managed.has(pathIdentity(entry.relativePath)))
-      )
-        libraryHashPaths.add(entry.relativePath);
-    }
-  }
-  if (!automatic) reportPlanProgress("hashing-library", 0, libraryHashPaths.size);
-  const scannedLibraryFiles = await hashScanFiles(
-    library.rootPath,
-    startedScan,
-    profileId,
-    libraryHashPaths,
-    (progress) =>
-      reportPlanProgress(
-        "hashing-library",
-        progress.completed,
-        progress.total,
-        progress.relativePath,
-      ),
-    signal,
-  );
-  const libraryFiles = playlistOnly
-    ? restrictEvidence(scannedLibraryFiles, libraryHashPaths)
-    : scannedLibraryFiles;
   const libraryEvidence = indexEvidence(libraryFiles);
   const baseline = new Map<string, FileEvidence>(
     managedEntries
@@ -821,6 +709,8 @@ async function buildPlanForDevice(
     device: deviceFiles,
     baseline,
     managed,
+    inventoryOnly,
+    libraryKey: key,
     automatic: fastAddOnly
       ? new Map(managedEntries.map((entry) => [pathIdentity(entry.relativePath), entry]))
       : undefined,
@@ -830,7 +720,7 @@ async function buildPlanForDevice(
   const operations: PlanOperation[] = domainResult.operations.map((operation) => ({
     ...operation,
     approved: false,
-    ...(!addOnly && desiredIdentities.has(pathIdentity(operation.relativePath))
+    ...(playlistOnly && desiredIdentities.has(pathIdentity(operation.relativePath))
       ? {
           playlistDependency: true,
           reason: operation.reason + " Required by an assigned playlist.",
@@ -887,28 +777,10 @@ async function buildPlanForDevice(
       });
     }
   }
-  if (removalScope) {
-    const confirmed = new Set(
-      operations
-        .filter(
-          (op) =>
-            op.action === "remove" &&
-            op.removeAndExclude &&
-            op.sourceSha256 &&
-            op.expectedDestinationSha256 === op.sourceSha256 &&
-            database.ownsVerifiedCopy(profileId, op.relativePath, op.sourceSha256),
-        )
-        .map((op) => pathIdentity(op.relativePath)),
-    );
-    for (const file of removalScope) {
-      if (!confirmed.has(pathIdentity(file)))
-        throw new Error(
-          `Cannot remove “${file}”. Refresh the device and choose unchanged managed copies with matching library originals.`,
-        );
-    }
-    if (confirmed.size !== operations.length)
-      throw new Error("Unexpected operation in removal review.");
-  }
+  const tagMatches =
+    mode === "review" && !automatic && catalogue?.scan === startedScan
+      ? await possibleTagMatches(musicRoot, operations, catalogue.index.rows, signal)
+      : undefined;
   const deviceCaps = await describeVolume(musicRoot);
   const libraryCaps = await describeVolume(library.rootPath);
   assignMethods(operations, deviceCaps, libraryCaps, automatic);
@@ -922,7 +794,7 @@ async function buildPlanForDevice(
   domainResult.blockReasons.push(...desired.conflicts);
   if (
     !automatic &&
-    !addOnly &&
+    playlistOnly &&
     !removalScope &&
     (lists.length || status.exports.some((e) => e.remove))
   ) {
@@ -1007,12 +879,50 @@ async function buildPlanForDevice(
     deviceEvidenceHash: hashEvidence(deviceFiles),
   });
   await assertMount();
-  if (currentScan !== startedScan) throw new Error("The library scan changed during planning.");
-  if (automatic) {
+  signal.throwIfAborted();
+  if (currentScan !== initialScan || database.getLibrary()?.rootPath !== library.rootPath)
+    throw new Error("The library scan changed during planning.");
+  if (!automatic) {
+    if ((await readDeviceMarker(musicRoot))?.markerId !== profile.markerId)
+      throw new Error("The device marker changed during planning.");
+    signal.throwIfAborted();
+    if (!fastAddOnly) {
+      const checks = checkedPairs(managedEntries, libraryEvidence, deviceEvidence);
+      // Playlist comparisons can use cached hashes. Keep any mismatch visible
+      // but only advance verification times after a fresh read of both files.
+      if (playlistOnly) for (const [name, pair] of checks) if (pair) checks.delete(name);
+      database.recordChecks(profileId, library.rootPath, checks);
+    }
+    if (removalScope) {
+      const confirmed = new Set(
+        operations
+          .filter(
+            (op) =>
+              op.action === "remove" &&
+              op.removeAndExclude &&
+              op.sourceSha256 &&
+              op.expectedDestinationSha256 === op.sourceSha256 &&
+              database.ownsVerifiedCopy(profileId, op.relativePath, op.sourceSha256),
+          )
+          .map((op) => pathIdentity(op.relativePath)),
+      );
+      for (const file of removalScope) {
+        if (!confirmed.has(pathIdentity(file)))
+          throw new Error(
+            `Cannot remove “${file}”. Refresh the device and choose unchanged managed copies with matching library originals.`,
+          );
+      }
+      if (confirmed.size !== operations.length)
+        throw new Error("Unexpected operation in removal review.");
+    }
+    if (startedScan !== initialScan) acceptLibraryScan(library, startedScan);
+  }
+  if (automatic || mode === "review" || (mode === "full" && !removalScope)) {
     // Share the verified mount's listing with the browser. No second device walk.
     for (const entry of deviceScan.entries)
       if (entry.kind === "file") entry.managed = managed.has(pathIdentity(entry.relativePath));
     sendToWindow("sync:inventory", {
+      manual: !automatic,
       profileId,
       volumeId,
       volumes: currentVolumes,
@@ -1020,7 +930,7 @@ async function buildPlanForDevice(
       library: startedScan,
       rules,
     });
-    if (!isSafeAutomaticAddPlan(plan)) return plan;
+    if (automatic && !isSafeAutomaticAddPlan(plan)) return plan;
   }
   for (const stored of plans.values()) {
     if (stored.profileId === profileId && !sessions.has(stored.id)) {
@@ -1033,7 +943,18 @@ async function buildPlanForDevice(
     removalOnly: !!removalScope,
     assertMount,
   });
-  return plan;
+  return {
+    ...plan,
+    checks: {
+      mode: removalScope ? "removal" : mode,
+      elapsedMs: performance.now() - start,
+      inventoryMs,
+      skippedPairs: inventoryOnly.size,
+      tagMatches,
+      library: comparison.libraryStats,
+      device: comparison.deviceStats,
+    },
+  };
 }
 
 async function executeStoredPlan(planId: string): Promise<ExecutionReport> {
@@ -1247,7 +1168,7 @@ async function runAutoSync({ profileIds, refreshLibrary }: AutoCheck): Promise<v
             plan.blocked
               ? `Automatic sync is blocked: ${plan.blockReasons[0] ?? "the plan needs review"}`
               : plan.operations.length === 0
-                ? "No new files to copy. Use Review changes to verify existing tracks."
+                ? "No new files to copy. Use Verify all files for a full content check."
                 : "Automatic sync found changes that require explicit review.",
             profile.id,
           );
@@ -1444,14 +1365,14 @@ handle("app:get-snapshot", async (event, waitForRefresh: unknown) => {
 });
 handle("library:choose", (event) => {
   assertTrustedSender(event);
-  if (startupRefresh || autoSyncRunning || sessions.busy)
+  if (startupRefresh || autoSyncRunning || sessions.busy || manualPlanning)
     throw new Error("Wait for the current check or transfer to finish.");
   return chooseLibrary();
 });
 handle("library:scan", (event) => {
   assertTrustedSender(event);
   if (startupRefresh) return startupRefresh.then(() => currentScan);
-  if (autoSyncRunning || sessions.busy)
+  if (autoSyncRunning || sessions.busy || manualPlanning)
     throw new Error("Wait for the current check or transfer to finish.");
   return scanCurrentLibrary().then((scan) => {
     if (scan) requestAutoSync();
@@ -1623,8 +1544,8 @@ handle(
     assertKnownProfile(profileId);
     if (manualPlanning || autoSyncRunning || sessions.busy)
       throw new Error("Wait for the current sync check to finish.");
-    const planMode = mode === undefined ? "full" : mode;
-    if (!(["full", "add-only", "playlist"] as const).includes(planMode as PlanMode))
+    const planMode = mode === undefined ? (paths === undefined ? "review" : "full") : mode;
+    if (!(["full", "add-only", "playlist", "review"] as const).includes(planMode as PlanMode))
       throw new Error("Invalid plan mode.");
     if (planMode !== "full" && paths !== undefined)
       throw new Error("Scoped add plans cannot remove files.");

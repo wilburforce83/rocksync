@@ -151,11 +151,12 @@ export async function sha256File(
   filePath: string,
   signal?: AbortSignal,
   evidence?: FileEvidence,
+  comparisonRoot?: ScanRootKind,
 ): Promise<string> {
   checkCancelled(signal);
   const handle = await openRegularFile(filePath);
   try {
-    const result = await streamFile(handle, undefined, signal);
+    const result = await streamFile(handle, undefined, signal, undefined, comparisonRoot);
     if (evidence) {
       const stat = await handle.stat();
       if (

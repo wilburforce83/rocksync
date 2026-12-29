@@ -4,7 +4,7 @@ import { promises as fs, type Stats } from "node:fs";
 import path from "node:path";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { openRegularFile } from "../filesystem/open";
-import type { CopyCheckpoint, CopyPhase, TransferMethod } from "../shared/types";
+import type { CopyCheckpoint, CopyPhase, PairDetails, TransferMethod } from "../shared/types";
 import { moveExclusive, streamFile } from "./io";
 
 export interface CopyOptions {
@@ -23,13 +23,11 @@ export interface CopyOptions {
   assertCurrentDevice?: () => Promise<void>;
 }
 
-export interface CopyResult {
+export interface CopyResult extends PairDetails {
   relativePath: string;
   bytes: bigint;
   sha256: string;
   backupPath?: string;
-  sourceVersion?: string;
-  deviceVersion?: string;
 }
 
 function checkCancelled(signal?: AbortSignal) {
@@ -309,6 +307,8 @@ async function copyVerifiedFileInternal(
       ...copied,
       sourceVersion: fileVersion(initial),
       deviceVersion: fileVersion(committed),
+      sourceModifiedAtMs: initial.mtimeMs,
+      deviceModifiedAtMs: committed.mtimeMs,
     };
   } finally {
     await source.close();

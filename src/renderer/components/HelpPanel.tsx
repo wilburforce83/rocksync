@@ -31,8 +31,15 @@ export default function HelpPanel({ close, openShortcuts }: HelpPanelProps) {
               <li>Select Synchronise, review the summary, then confirm the transfer.</li>
             </ol>
             <p>
-              RockSync compares file contents before copying. Unchanged songs are skipped, and your
-              library originals are never removed by a device sync.
+              Synchronise and Review changes check file details on both sides. RockSync skips
+              unchanged managed pairs, compares files that need attention and verifies every new
+              copy. Device sync never removes library originals.
+            </p>
+            <p>
+              Choose Verify all files in the Device pane to read every supported file. This can find
+              changes that preserve file size and timestamps. Compare the elapsed time and device
+              read rate with Review changes. Close either report without approving anything to leave
+              your music untouched.
             </p>
           </section>
 
@@ -103,8 +110,8 @@ export default function HelpPanel({ close, openShortcuts }: HelpPanelProps) {
             </p>
             <p>
               Use Devices… to assign a playlist and approve the catalogue on each player. Choose
-              Review changes to check the required audio transfers and tick the playlists to
-              publish. The Playlist… menu also imports and exports local files.
+              Review playlist changes to check the required audio transfers and tick the playlists
+              to publish. The Playlist… menu also imports and exports local files.
             </p>
           </section>
           <section>

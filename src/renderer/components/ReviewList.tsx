@@ -1,5 +1,6 @@
 import { useMemo, useState, type CSSProperties } from "react";
-import type { PlanOperation, SyncPlan } from "../../shared/types";
+import type { PlanOperation, PlanPreview } from "../../shared/types";
+import CheckReport from "./CheckReport";
 import { groupReview, reviewLevel, reviewTotals } from "../review-selection";
 import Icon from "./Icon";
 import { formatTransferSize } from "./TransferProgress";
@@ -182,10 +183,11 @@ function ReviewGroup({
   );
 }
 
-export default function ReviewList({ plan, ...selection }: Selection & { plan: SyncPlan }) {
+export default function ReviewList({ plan, ...selection }: Selection & { plan: PlanPreview }) {
   const groups = useMemo(() => groupReview(plan.operations), [plan.operations]);
   return (
     <div className="reviewList">
+      {plan.checks && <CheckReport stats={plan.checks} />}
       {plan.blocked && (
         <div className="planBlock" role="alert">
           <strong>Sync blocked</strong>

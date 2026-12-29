@@ -6,6 +6,8 @@ import { AppDatabase } from "../../src/db/database";
 import { MusicCatalogue } from "../../src/music/catalogue";
 import { scanDirectory } from "../../src/filesystem/scan";
 import { readCredits } from "../../src/organise/tags";
+import { possibleTagMatches } from "../../src/main/tag-matches";
+import type { PlanOperation } from "../../src/shared/types";
 import { tagged } from "../album-fixture.cjs";
 
 async function fixture(test: (root: string, db: AppDatabase) => Promise<void>) {
@@ -22,6 +24,34 @@ async function fixture(test: (root: string, db: AppDatabase) => Promise<void>) {
 }
 const scan = async (root: string) =>
   new MusicCatalogue(await scanDirectory(root, { rootKind: "library" }));
+it("only suggests unambiguous tag matches without changing transfer choices", () =>
+  fixture(async (root, db) => {
+    const data = tagged("Artist", "", "Album", false, ["TITLE=One", "TRACKNUMBER=1"]);
+    await fs.writeFile(path.join(root, "new.flac"), data);
+    const catalogue = await scan(root);
+    await catalogue.run(db.music);
+    const player = path.join(root, "player");
+    await fs.mkdir(player);
+    await fs.writeFile(path.join(player, "old.flac"), data);
+    const common = {
+      reason: "fixture",
+      requiresApproval: true,
+      approved: false,
+      bytes: BigInt(data.length),
+    };
+    const operations: PlanOperation[] = [
+      { ...common, id: "1", action: "add", direction: "outbound", relativePath: "new.flac" },
+      { ...common, id: "2", action: "import", direction: "inbound", relativePath: "old.flac" },
+    ];
+    const rows = catalogue.index.rows;
+    const suggest = () =>
+      possibleTagMatches(player, operations, rows, new AbortController().signal);
+    expect(await suggest()).toEqual([{ library: "new.flac", device: "old.flac" }]);
+    expect(operations.every((op) => !op.approved)).toBe(true);
+    operations.push({ ...operations[0], id: "3", relativePath: "other.flac" });
+    rows.push({ ...rows[0], relativePath: "other.flac" });
+    expect(await suggest()).toEqual([]);
+  }));
 it("ranks partial, accented and field queries and incrementally reads only changed tracks", () =>
   fixture(async (root, db) => {
     const track = path.join(root, "one.flac");

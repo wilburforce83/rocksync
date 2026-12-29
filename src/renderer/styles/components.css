@@ -228,6 +228,27 @@ dd {
     grid-template-columns: 1fr;
   }
 }
+.checkReport {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--app-background);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  user-select: text;
+}
+.checkReport strong {
+  color: var(--text);
+}
+.checkReport summary {
+  cursor: pointer;
+}
+.checkReport details div {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
 .reviewList,
 .recoveryList {
   min-height: 0;

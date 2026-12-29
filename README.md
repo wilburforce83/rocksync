@@ -30,7 +30,11 @@ Hardware support is not claimed until the documented physical-device matrix has 
 
 Use the toolbar to open or scan a library, choose a mounted device, refresh the player or review changes. **Settings** contains the theme, read-only volume filter, device name and automatic copying options. Dark is the default. The application remembers a manual theme choice and the pane widths.
 
-On opening, RockSync shows the saved library listing while it checks file details in the background. A cached listing cannot authorise a transfer. With **Copy new selections automatically** enabled, connecting the player checks names, sizes and file details for new selections. RockSync verifies each new copy. Use **Review changes** for a content comparison, including edits that leave the file size unchanged. On FAT32 and exFAT that can involve reading every track.
+On opening, RockSync shows the saved library listing while it checks file details in the background. A cached listing cannot authorise a transfer. With **Copy new selections automatically** enabled, connecting the player checks for new selections. RockSync verifies each new copy.
+
+**Synchronise** and **Review changes** check both inventories and skip reading unchanged managed pairs. Changed or uncertain pairs get a content comparison. Older records may need a first comparison to learn each file's timestamp. Edits that preserve size and timestamps can escape a quick check, especially on FAT32 and exFAT.
+
+**Verify all files** in the device pane reads every supported library and player file, including unselected tracks. To benchmark, run **Review changes**, then **Verify all files**, then **Review changes** again. Close each report without approving transfers. Compare the total time, number of files hashed and device MiB/s. The two readers can overlap, and the operating system may cache repeated reads.
 
 Click a folder name or its arrow to open or close it. Use the double arrows beside either search field to expand or collapse the entire tree. The player pane refreshes in batches as files finish copying.
 
@@ -72,7 +76,7 @@ Select rows with Shift or Cmd/Ctrl. Drag selections into a playlist, including r
 
 Double-click a track to listen. Space plays or pauses, Alt + Left/Right changes track and Esc stops playback. **Play playlist** queues the available tracks. Playback shuffle and repeat leave the saved order alone. Switching workspaces stops playback.
 
-**Playlist…** offers import, export, rename, duplication and deletion. Relink an unresolved entry by selecting it and the intended library track. **Devices…** assigns lists to registered players and authorises a separate catalogue. Use **Review changes** to select required transfers and playlist operations. Player conflicts require another filename or resolution outside RockSync. See the [sync contract](docs/sync-contract.md).
+**Playlist…** offers import, export, rename, duplication and deletion. Relink an unresolved entry by selecting it and the intended library track. **Devices…** assigns lists to registered players and authorises a separate catalogue. Use **Review playlist changes** to select required transfers and playlist operations. Player conflicts require another filename or resolution outside RockSync. See the [sync contract](docs/sync-contract.md).
 
 ## Checking tags for Rockbox
 
@@ -100,7 +104,7 @@ Saved choices follow the new paths for every profile. Automatic copying waits fo
 
 Expand an artist, album or disc in either pane to reach its songs. A folder checkbox selects the whole branch, including future files. Uncheck a subfolder or song to make an exception. Clicking the parent again replaces those exceptions. A mixed checkbox means some descendants are selected. The player remembers its own selection.
 
-The library shows **On device** in green for complete folders and **Partially on device** in red for incomplete ones. This compares the last complete scans by relative path, size and any available hashes, including supported companion files. It updates after committed copies. A badge describes the inventory. RockSync still checks contents before synchronising. On the right, shared items control the same selection. Device-only items can be marked for import and require a separate review.
+The library shows **On device** in green for complete folders and **Partially on device** in red for incomplete ones. This compares the last complete scans by relative path, size and any available hashes, including supported companion files. It updates after committed copies. A badge describes the inventory. RockSync checks current contents before replacing, removing or adopting a copy. On the right, shared items control the same selection. Device-only items can be marked for import and require a separate review.
 
 Use **Stop after this file** to finish the current item. Wait for the stopped message, then eject the player through your operating system. Reconnect, select the player and choose **Resume sync**. RockSync rebuilds the plan, checks what is already present and asks again about imports and destructive changes. **Cancel** interrupts the current copy and may require recovery. **Copy new selections automatically** is an opt-in setting for each player. A stopped player stays paused across restarts.
 

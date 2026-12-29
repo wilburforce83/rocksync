@@ -6,10 +6,12 @@ import { readDeviceMarker } from "../devices/registration";
 import { readCapacity } from "../filesystem/space";
 import { assertNoLinkComponents, resolveAuthorisedPath } from "../filesystem/paths";
 import { assertContained } from "../filesystem/path-guard";
+import { fileVersion } from "../filesystem/version";
 import type {
   CopyPhase,
   CopyCheckpoint,
   DeviceProfile,
+  PairDetails,
   PlanOperation,
   SyncPlan,
   SyncProgress,
@@ -96,7 +98,7 @@ async function executeOperation(
   context: ExecutePlanContext,
   operation: PlanOperation,
   onActivity: (phase: CopyPhase, bytes: bigint) => void,
-): Promise<{ bytes: bigint; sha256?: string }> {
+): Promise<PairDetails & { bytes: bigint; sha256?: string }> {
   checkCancelled(context.signal);
   await assertDeviceIdentity(context);
   const assertCurrentDevice = async () => {
@@ -303,14 +305,32 @@ async function executeOperation(
     if (!operation.sourceSha256 || operation.sourceSha256 !== operation.expectedDestinationSha256)
       throw new Error("Adoption needs matching reviewed hashes.");
     const { sha256File } = await import("../filesystem/scan");
+    const details: PairDetails = {};
     for (const root of [context.plan.libraryRoot, context.plan.deviceMusicRoot]) {
       const file = resolveAuthorisedPath(root, operation.relativePath);
       await assertNoLinkComponents(root, file, false);
-      if ((await sha256File(file, context.signal)) !== operation.sourceSha256)
-        throw new Error("Adoption contents changed.");
+      const stat = await fs.lstat(file);
+      const version = fileVersion(stat);
+      const digest = await sha256File(file, context.signal, {
+        relativePath: operation.relativePath,
+        kind: "file",
+        status: "complete",
+        bytes: operation.bytes,
+        modifiedAtMs: stat.mtimeMs,
+        changedAtMs: stat.ctimeMs,
+        version,
+      });
+      if (digest !== operation.sourceSha256) throw new Error("Adoption contents changed.");
+      if (root === context.plan.libraryRoot) {
+        details.sourceVersion = version;
+        details.sourceModifiedAtMs = stat.mtimeMs;
+      } else {
+        details.deviceVersion = version;
+        details.deviceModifiedAtMs = stat.mtimeMs;
+      }
     }
     await assertCurrentDevice();
-    return { bytes: operation.bytes, sha256: operation.sourceSha256 };
+    return { bytes: operation.bytes, sha256: operation.sourceSha256, ...details };
   }
   throw new Error(`Unsupported sync operation: ${operation.action}`);
 }

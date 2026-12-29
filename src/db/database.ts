@@ -1,12 +1,13 @@
 import { DevicePlaylists } from "./exports";
 import { PlaylistStore } from "./playlists";
-import { MusicCache } from "../music/catalogue";
+import { libraryKey, MusicCache } from "../music/catalogue";
 import { DatabaseSync } from "node:sqlite";
 import { deserialiseScan, serialiseScan } from "../shared/types";
 import type {
   DeviceProfile,
   LibraryRecord,
   ManagedEntry,
+  PairDetails,
   PlanOperation,
   TransferMethod,
   SelectionRule,
@@ -133,7 +134,14 @@ export class AppDatabase {
     for (const column of ["source_version", "device_version"])
       if (!managed.has(column))
         this.db.exec("ALTER TABLE managed_entry ADD COLUMN " + column + " TEXT");
-    this.db.exec("UPDATE schema_version SET version=3 WHERE version < 3");
+    for (const column of ["source_mtime", "device_mtime"])
+      if (!managed.has(column))
+        this.db.exec("ALTER TABLE managed_entry ADD COLUMN " + column + " REAL");
+    if (!managed.has("library_key"))
+      this.db.exec("ALTER TABLE managed_entry ADD COLUMN library_key TEXT");
+    if (!managed.has("needs_check"))
+      this.db.exec("ALTER TABLE managed_entry ADD COLUMN needs_check INTEGER NOT NULL DEFAULT 0");
+    this.db.exec("UPDATE schema_version SET version=7 WHERE version < 7");
   }
 
   public getLibrary(): LibraryRecord | undefined {
@@ -314,6 +322,10 @@ export class AppDatabase {
       device_sha256: string;
       source_version?: string;
       device_version?: string;
+      source_mtime?: number;
+      device_mtime?: number;
+      library_key?: string;
+      needs_check: number;
       bytes: string;
       verified_at_ms: number;
     }>;
@@ -324,6 +336,10 @@ export class AppDatabase {
       deviceSha256: row.device_sha256,
       sourceVersion: row.source_version ?? undefined,
       deviceVersion: row.device_version ?? undefined,
+      sourceModifiedAtMs: row.source_mtime ?? undefined,
+      deviceModifiedAtMs: row.device_mtime ?? undefined,
+      libraryKey: row.library_key ?? undefined,
+      needsCheck: !!row.needs_check,
       bytes: BigInt(row.bytes),
       verifiedAtMs: row.verified_at_ms,
     }));
@@ -332,12 +348,14 @@ export class AppDatabase {
   public upsertManagedEntry(entry: ManagedEntry): void {
     this.db
       .prepare(`
-      INSERT INTO managed_entry (profile_id, relative_path, source_sha256, device_sha256, bytes, verified_at_ms, source_version, device_version)
-      VALUES (@profileId, @relativePath, @sourceSha256, @deviceSha256, @bytes, @verifiedAtMs, @sourceVersion, @deviceVersion)
+      INSERT INTO managed_entry (profile_id, relative_path, source_sha256, device_sha256, bytes, verified_at_ms, source_version, device_version, source_mtime, device_mtime, library_key, needs_check)
+      VALUES (@profileId, @relativePath, @sourceSha256, @deviceSha256, @bytes, @verifiedAtMs, @sourceVersion, @deviceVersion, @sourceModifiedAtMs, @deviceModifiedAtMs, @libraryKey, @needsCheck)
       ON CONFLICT(profile_id, relative_path) DO UPDATE SET
         source_sha256 = excluded.source_sha256,
         device_sha256 = excluded.device_sha256,
         source_version=excluded.source_version,device_version=excluded.device_version,
+        source_mtime=excluded.source_mtime,device_mtime=excluded.device_mtime,
+        library_key=excluded.library_key,needs_check=excluded.needs_check,
         bytes = excluded.bytes,
         verified_at_ms = excluded.verified_at_ms
     `)
@@ -348,9 +366,48 @@ export class AppDatabase {
         deviceSha256: entry.deviceSha256,
         sourceVersion: entry.sourceVersion ?? null,
         deviceVersion: entry.deviceVersion ?? null,
+        sourceModifiedAtMs: entry.sourceModifiedAtMs ?? null,
+        deviceModifiedAtMs: entry.deviceModifiedAtMs ?? null,
+        libraryKey: entry.libraryKey ?? null,
+        needsCheck: entry.needsCheck ? 1 : 0,
         bytes: entry.bytes.toString(),
         verifiedAtMs: entry.verifiedAtMs,
       });
+  }
+
+  // Refresh hints for an existing pair only. Comparisons never create ownership
+  // or replace either verified hash, even if both sides changed together.
+  public recordChecks(profileId: string, root: string, checks: Map<string, PairDetails | null>) {
+    if (!checks.size) return;
+    const matched = this.db.prepare(`UPDATE managed_entry SET source_version=?,device_version=?,
+      source_mtime=?,device_mtime=?,library_key=?,verified_at_ms=?,needs_check=0
+      WHERE profile_id=? AND relative_path=?`);
+    const changed = this.db.prepare(
+      "UPDATE managed_entry SET needs_check=1 WHERE profile_id=? AND relative_path=?",
+    );
+    const key = libraryKey(root);
+    const now = Date.now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const [file, pair] of checks) {
+        if (!pair) changed.run(profileId, file);
+        else
+          matched.run(
+            pair.sourceVersion ?? null,
+            pair.deviceVersion ?? null,
+            pair.sourceModifiedAtMs ?? null,
+            pair.deviceModifiedAtMs ?? null,
+            key,
+            now,
+            profileId,
+            file,
+          );
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   public deleteManagedEntry(profileId: string, relativePath: string): void {
@@ -516,7 +573,7 @@ export class AppDatabase {
     jobId: string,
     profileId: string,
     operation: PlanOperation,
-    result: { bytes: bigint; sha256?: string; sourceVersion?: string; deviceVersion?: string },
+    result: PairDetails & { bytes: bigint; sha256?: string },
   ) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -524,6 +581,7 @@ export class AppDatabase {
       if (operation.playlist) this.exports.commit(profileId, operation, result.sha256);
       else if (operation.direction === "outbound" || operation.action === "adopt") {
         if (!result.sha256) throw new Error("Missing verified content hash.");
+        const root = this.getLibrary()?.rootPath;
         this.upsertManagedEntry({
           profileId,
           relativePath: operation.relativePath,
@@ -532,6 +590,9 @@ export class AppDatabase {
           deviceSha256: result.sha256,
           sourceVersion: result.sourceVersion,
           deviceVersion: result.deviceVersion,
+          sourceModifiedAtMs: result.sourceModifiedAtMs,
+          deviceModifiedAtMs: result.deviceModifiedAtMs,
+          libraryKey: root && libraryKey(root),
           verifiedAtMs: Date.now(),
         });
       } else if (operation.action === "remove") {

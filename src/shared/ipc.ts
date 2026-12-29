@@ -97,6 +97,7 @@ export interface RockSyncApi {
   onPlanProgress(callback: (progress: PlanProgress) => void): () => void;
   onAutomaticInventory(
     callback: (inventory: {
+      manual?: boolean;
       profileId: string;
       volumeId: string;
       volumes: MountedVolume[];

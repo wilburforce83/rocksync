@@ -23,6 +23,9 @@ type Pending = {
 // A long, synchronous stream on the copy worker must not starve volume checks.
 type Queue = { worker?: Worker; pending: Map<number, Pending> };
 const transfers: Queue = { pending: new Map() };
+// Independent read queues allow one comparison stream on each root. All writes
+// still share the single transfer queue, separate from mount discovery.
+const libraryReads: Queue = { pending: new Map() };
 const discovery: Queue = { pending: new Map() };
 let nextId = 0;
 function startWorker(queue: Queue) {
@@ -57,9 +60,12 @@ function startWorker(queue: Queue) {
   return instance;
 }
 
-function request<T>(task: Task, progress?: (bytes: bigint) => void): Promise<T> {
+function request<T>(
+  task: Task,
+  progress?: (bytes: bigint) => void,
+  queue = task.kind === "macMount" ? discovery : transfers,
+): Promise<T> {
   return new Promise((resolve, reject) => {
-    const queue = task.kind === "macMount" ? discovery : transfers;
     const { pending } = queue;
     const instance = (queue.worker ??= startWorker(queue));
     const id = ++nextId;
@@ -101,6 +107,7 @@ export async function streamFile(
   target?: FileHandle,
   signal?: AbortSignal,
   progress?: (bytes: bigint) => void,
+  comparisonRoot?: "library" | "device",
 ) {
   const cancel = new Int32Array(new SharedArrayBuffer(4));
   const stop = () => Atomics.store(cancel, 0, 1);
@@ -118,6 +125,7 @@ export async function streamFile(
           stop();
         }
       },
+      comparisonRoot === "library" && !target ? libraryReads : transfers,
     );
     if (observerError) throw observerError;
     if (signal?.aborted) throw new Error("Sync cancelled.");

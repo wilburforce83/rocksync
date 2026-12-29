@@ -213,6 +213,10 @@ const mixed = [
   })),
 ];
 let reviewPlan = plan;
+let emptyReview = false;
+ipcRenderer.on("fixture:empty-review", () => {
+  emptyReview = true;
+});
 let approvedIds = [];
 ipcRenderer.on("fixture:review", (_, mode) => {
   reviewPlan = { ...plan, id: mode, operations: mode === "restore" ? restores : mixed };
@@ -441,7 +445,30 @@ contextBridge.exposeInMainWorld("rocksync", {
           "Winter Light",
         ].map((relativePath) => ({ relativePath, state: "include", scope: "folder" }))
       : [],
-  buildPlan: async (profileId, _volumeId, removals) => {
+  buildPlan: async (profileId, _volumeId, removals, mode) => {
+    if (!removals && (mode === "full" || emptyReview)) {
+      if (emptyReview && mode !== "review") throw new Error("Expected a targeted check");
+      emptyReview = false;
+      const full = mode === "full";
+      const side = {
+        files: 8,
+        hashed: full ? 8 : 0,
+        bytes: full ? 8388608n : 0n,
+        elapsedMs: full ? 500 : 0,
+      };
+      return {
+        ...plan,
+        operations: [],
+        checks: {
+          mode,
+          elapsedMs: full ? 520 : 20,
+          inventoryMs: 18,
+          skippedPairs: full ? 0 : 8,
+          device: side,
+          library: side,
+        },
+      };
+    }
     if (removals) {
       if (removals.length !== 1 || removals[0] !== scan.entries[0].relativePath)
         throw new Error("Unexpected removal scope");

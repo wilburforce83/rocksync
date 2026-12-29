@@ -9,6 +9,8 @@ import { inspect, moveFolder } from "../../src/organise/folders";
 import { Mounts } from "../../src/devices/mounts";
 import { confirmVolumes, listMountedVolumes } from "../../src/devices/volumes";
 import { scanDirectory, sha256File } from "../../src/filesystem/scan";
+import { compareInventories } from "../../src/main/comparison";
+import type { ManagedEntry } from "../../src/shared/types";
 import { copyVerifiedFile, removeVerifiedCopy } from "../../src/sync/copy";
 import { describeVolume, readMacMount } from "../../src/sync/io";
 
@@ -71,13 +73,14 @@ it.runIf(process.platform === "darwin" && process.env.ROCKSYNC_MAC_IMAGES === "1
         const fresh = await confirmVolumes([volume], await listMountedVolumes());
         mounts.observe(fresh);
       };
+      const managed: ManagedEntry[] = [];
       for (const method of ["direct", "staged"] as const) {
         const name = "Album/" + method + ".flac";
         const data = Buffer.alloc(32 * 1024 * 1024 + 19, 37);
         await fs.mkdir(path.join(library, "Album"), { recursive: true });
         await fs.writeFile(path.join(library, name), data);
         poll = undefined;
-        await copyVerifiedFile(library, player, name, {
+        const result = await copyVerifiedFile(library, player, name, {
           method,
           assertCurrentDevice: check,
           onActivity() {
@@ -91,6 +94,14 @@ it.runIf(process.platform === "darwin" && process.env.ROCKSYNC_MAC_IMAGES === "1
           },
         });
         expect(poll).toBeDefined();
+        managed.push({
+          ...result,
+          profileId: "fixture",
+          libraryKey: "source",
+          verifiedAtMs: Date.now(),
+          sourceSha256: result.sha256,
+          deviceSha256: result.sha256,
+        });
         expect((await fs.readFile(path.join(player, name))).equals(data)).toBe(true);
       }
       // macOS can create AppleDouble metadata alongside files on FAT volumes.
@@ -102,6 +113,41 @@ it.runIf(process.platform === "darwin" && process.env.ROCKSYNC_MAC_IMAGES === "1
       expect(
         scan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.relativePath),
       ).toEqual(["Album/direct.flac", "Album/staged.flac"]);
+      const compare = async (mode: "review" | "full") => {
+        const start = performance.now();
+        const result = await compareInventories({
+          mode,
+          library: await scanDirectory(library, { rootKind: "library" }),
+          device: await scanDirectory(player, { rootKind: "device" }),
+          managed,
+          libraryKey: "source",
+          profileId: "fixture",
+          rules: [{ relativePath: "", state: "include", scope: "folder" }],
+          required: new Set(),
+          deferred: new Set(),
+          signal: new AbortController().signal,
+          progress: () => {},
+        });
+        if (process.env.ROCKSYNC_BENCH === "1")
+          console.log(
+            family,
+            mode,
+            Math.round(performance.now() - start),
+            "ms",
+            result.deviceStats,
+          );
+        return result;
+      };
+      const quick = await compare("review");
+      expect(quick.inventoryOnly.size).toBe(2);
+      expect(quick.deviceStats.hashed + quick.libraryStats.hashed).toBe(0);
+      const full = await compare("full");
+      expect(full.deviceStats.hashed).toBe(2);
+      expect(full.libraryStats.hashed).toBe(2);
+      for (const entry of managed) {
+        expect(full.device.get(entry.relativePath)?.sha256).toBe(entry.deviceSha256);
+        expect(full.library.get(entry.relativePath)?.sha256).toBe(entry.sourceSha256);
+      }
       const name = "Album/direct.flac";
       const original = path.join(library, name);
       const hash = await sha256File(original);

@@ -2,6 +2,10 @@
 
 ## Verified in this workspace
 
+On 29 December 2026 the Apple Silicon alpha.10 checks passed 161 tests across 33 files with `ROCKSYNC_MAC_IMAGES=1 ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 npm run check`. The optional 100,000-track search benchmark passed separately. The GUI, packaged application and ZIP extraction checks passed, including strict ad hoc signature verification and the extended playback matrix.
+
+An isolated manual review of 1,765 unchanged synthetic pairs took 99 ms on local storage with zero files hashed. Quick review skipped both verified 32 MiB files on each temporary FAT32 and exFAT image. Full verification read both copies on each side. These figures describe a local test host with filesystem caching. They do not predict physical USB rates.
+
 On 25 December 2026 the Apple Silicon host passed `ROCKSYNC_MAC_IMAGES=1 ROCKSYNC_RUN_50K=1 ROCKSYNC_BENCH=1 npm run check` with 145 tests in 27 files, including the optional scan of 50,000 generated files, mounted disk images and the isolated transfer comparison. TypeScript, Oxlint, formatting, Electron GUI and isolated unsigned packaging passed. The test library and player contain synthetic data only.
 
 The [dark](screenshots/workbench-dark.png) and [light](screenshots/workbench-light.png) previews come from Electron using `ROCKSYNC_CAPTURE_SCREENSHOTS=1 npm run test:e2e:gui`. The test expands a 2,500-file folder in a 4,100-song inventory and checks keyboard access to the last file with fewer than 75 rows rendered. It exercises all three device-presence filters and selection inside a filtered tree. The [removal view](screenshots/manage-device.png) uses synthetic tracks. The tests mark a nested artist, exclude a subfolder, cancel, then confirm a search-limited removal. They also check that committed files appear while the transfer is still running.
@@ -18,7 +22,7 @@ The organiser tests use generated FLAC comments and ID3 frames without audio. Th
 
 ## Recovery and sync regression tests
 
-- The startup test holds the live library scan open while the cached listing is visible and confirms planning is blocked. A separate test takes the library offline and checks stale rows are discarded. With `ROCKSYNC_BENCH=1`, an automatic check uses 1,764 generated files. It instruments content hashing during an unchanged connection and a reconnect with one new file, ignores unrelated mounts and verifies that manual review detects a same-size edit. The Electron test checks the device picker remains available and the automatic listing respects the selected player.
+- The startup test holds the live library scan open while the cached listing is visible and confirms planning is blocked. A separate test takes the library offline and checks stale rows are discarded. With `ROCKSYNC_BENCH=1`, an automatic check uses 1,764 generated files. It instruments content hashing during an unchanged connection and a reconnect with one new file, ignores unrelated mounts and verifies that full verification detects a same-size edit. The next quick review checks just that pair. The Electron test checks the device picker remains available and the automatic listing respects the selected player.
 - `npm run test:e2e:gui` builds the production renderer in isolated Electron user data with a synthetic preload. It checks the folder tree, theme, device selector, setup, all three recovery entry points, retry after a journal error, cleanup, sync confirmation and a blocked 1,763-item review at 900 × 600. Tests check the controls with browser hit testing, including after scrolling to the last row.
 - `npm run package` followed by `npm run test:e2e:package` loads the packaged ASAR in the development Electron runtime. It exercises the packaged main process, native discovery, preload, SQLite and renderer with a fresh profile and an offline interruption. It requests a drive lookup during quit. This does not validate signing, distribution, physical transfers or launching through Finder.
 - `npm run make` followed by `python3 scripts/verify-release.py` checks the final archive or installer and runs its own executable in a temporary profile. See [release preparation](release-preparation.md) for platform checks and the limits of ad hoc signing.
@@ -67,9 +71,9 @@ Each size used a fresh local SQLite file and synthetic FLAC headers with comment
 
 On 29 December 2026, `npm run check` passed 152 tests, with 5 platform-conditional skips, in 32 files, together with type checking, linting and formatting on macOS Apple Silicon. The separate Electron GUI and packaged smoke tests also passed.
 
-The latest playlist-scoped review regression passed as part of the suite. It scans the complete synthetic device inventory, hashes the two assigned tracks and one required library transfer, and does not read an unrelated device or library track. The normal Synchronisation workspace uses the safe-add-only plan, while Review changes retains full file comparison.
+The playlist-scoped review regression scans the complete synthetic device inventory, hashes the assigned copies and one required library transfer, and skips unrelated device and library tracks. Both Synchronise and Review changes use a targeted comparison. Only Verify all files requests a complete read of both roots.
 
-The add-only regression passed as part of the suite. It found a new synthetic library track, proposed one add operation and performed zero content reads of an existing device track. The full comparison path remains covered by the manual review and removal tests.
+The add-only regression found a new synthetic library track, proposed one add operation and performed zero content reads of an existing device track. Approving that operation triggered no further inventory or comparison pass. Editing a library file after the scan caused just one pair to be hashed on the next review.
 
 The Unicode regression passed as part of the suite. It matches the synthetic `Sigur RÃ³s` and decomposed `Sigur RÃ³s` path spellings across two roots, while still blocking duplicate equivalent names within one root.
 

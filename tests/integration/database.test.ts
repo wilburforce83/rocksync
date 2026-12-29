@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppDatabase } from "../../src/db/database";
 import { SqliteJournal, pendingJournalEntry } from "../../src/sync/journal";
@@ -15,6 +16,48 @@ afterEach(async () => {
 });
 
 describe("local SQLite records", () => {
+  it("upgrades old ownership without losing hashes and retains conflicts across restarts", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "rocksync-upgrade-"));
+    roots.push(root);
+    const filename = path.join(root, "fixture.sqlite");
+    const old = new DatabaseSync(filename);
+    old.exec(`CREATE TABLE managed_entry (
+      profile_id TEXT NOT NULL,relative_path TEXT NOT NULL,source_sha256 TEXT NOT NULL,
+      device_sha256 TEXT NOT NULL,bytes TEXT NOT NULL,verified_at_ms INTEGER NOT NULL,
+      source_version TEXT,device_version TEXT,PRIMARY KEY(profile_id,relative_path));
+      INSERT INTO managed_entry VALUES('player','one.flac','original','original','10',20,NULL,NULL)`);
+    old.close();
+    const db = new AppDatabase(filename);
+    try {
+      expect(db.getManagedEntries("player")[0]).toMatchObject({
+        bytes: 10n,
+        verifiedAtMs: 20,
+        needsCheck: false,
+        deviceModifiedAtMs: undefined,
+      });
+      db.recordChecks(
+        "player",
+        root,
+        new Map([["one.flac", { sourceModifiedAtMs: 100.25, deviceModifiedAtMs: 200 }]]),
+      );
+      db.recordChecks("player", root, new Map([["one.flac", null]]));
+    } finally {
+      db.close();
+    }
+    const reopened = new AppDatabase(filename);
+    try {
+      expect(reopened.getManagedEntries("player")[0]).toMatchObject({
+        sourceSha256: "original",
+        deviceSha256: "original",
+        needsCheck: true,
+        sourceModifiedAtMs: 100.25,
+        deviceModifiedAtMs: 200,
+      });
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("keeps a paused player paused after a separate removal job", () => {
     const database = new AppDatabase(":memory:");
     try {
